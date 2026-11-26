@@ -22,6 +22,12 @@
 3. **判断可行性**：确认功能是否符合预期、数据是否正确、性能与交互是否可接受。
 4. **决定后续动作**：是否提交、发布、回滚，或把问题退回给 agent 继续修改。
 
+## 前端 UI 约定
+
+- **不使用浏览器默认 UI**：不用 `<datalist>`、原生 `alert` / `confirm` / `prompt`、浏览器自带日期选择器等承载业务交互。
+- 网点 / 名称候选统一用项目内的 `.po-suggestions` 候选面板（`mousedown` 选中、失焦延迟收起）；确认与提示用 `Dialog.confirm` / `Dialog.choice` / `Dialog.alert`；日期用 `CalendarPopup`。
+- 表单控件复用现有类名（`.form-input` / `.form-select` / `.btn-primary` / `.btn-secondary`），不要为单个页面另造一套外观。
+
 ## 禁止事项（除非用户明确要求）
 
 - ❌ 不主动运行测试套件、冒烟测试、回归脚本。

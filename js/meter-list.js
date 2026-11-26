@@ -8,10 +8,13 @@
  * 「从日戳记录移植」时被读一次，之后两边的修改互不影响
  * （业务约定：邮资机戳一律在本页维护）。
  *
- * 列表列 = 型号 / 编号 / 上环 / 下环 / 表头 / 打印日期 / 打印网点 / 备注。
+ * 列表列 = 型号 / 编号 / 上环 / 下环 / 表头 / 打印日期 / 打印网点。
+ * 备注不占列：行内「详情」打开记录详情弹窗（与日戳记录共用 RecordDetail），
+ * 完整 Markdown 排版在详情弹窗查看。
  * 「打印网点」由 省 → 市 → 县 三级选定后再填网点名称，候选建议与「录入日戳」同源：
  * 先给本机日戳记录里已录入的邮局，再补 base 参考库的匹配项。
  * 列表支持按不同要素升降序排序（选择记在 localStorage，下次打开保持）。
+ * 列表按每页 16 条分页，避免一次插入大量行。
  *
  * 对外接口（app.js 使用）: window.MeterList
  */
@@ -23,9 +26,15 @@
   /** 排序偏好的存储键（与侧边栏折叠状态一样，属于界面偏好，不进记录） */
   const SORT_PREF_KEY = 'postmark_meter_sort';
 
+  /** 每页展示的邮资机戳条数（分页渲染，避免一次插入过多行） */
+  const METER_PAGE_SIZE = 16;
+
   let els = null;
   let formOpen = false;
   let searchTerm = '';
+
+  /** 当前页码（1 起）；搜索 / 排序变化时回到第 1 页 */
+  let pageNo = 1;
 
   /** 排序要素与方向（默认打印日期新的在前） */
   let sortKey = 'printDate';
@@ -56,6 +65,11 @@
       importBtn: $('btn-meter-import'),
       importFile: $('f-meter-import-file'),
       tbody: $('meter-tbody'),
+      tbodyScroll: $('meter-tbody-scroll'),
+      pager: $('meter-pager'),
+      pagerInfo: $('meter-pager-info'),
+      pagerPrev: $('btn-meter-prev'),
+      pagerNext: $('btn-meter-next'),
       overlay: $('meter-form-overlay'),
       form: $('meter-form'),
       formTitle: $('meter-form-title'),
@@ -93,14 +107,11 @@
     return d.innerHTML;
   }
 
-  /**
-   * 属性值转义。
-   * esc() 走的是 textContent → innerHTML，只转 & < >，**不转引号**；
-   * 值要塞进 title="..." 之类的属性时必须再转一次，否则备注里的一个引号
-   * 就能把属性截断、把后面的内容变成新的属性（注入）。
-   */
-  function escAttr(s) {
-    return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  /** 打开某条邮资机戳的详情（记录详情弹窗与日戳记录共用一套） */
+  function openDetail(id) {
+    if (typeof RecordDetail !== 'undefined' && typeof RecordDetail.openMeter === 'function') {
+      RecordDetail.openMeter(id);
+    }
   }
 
   /** 打印日期显示：兼容 10 位整数与旧格式 YYYY.MM.DD.HH */
@@ -359,7 +370,11 @@
     list.forEach(c => {
       const item = document.createElement('div');
       item.className = 'po-suggestion-item';
-      const loc = [c.province, c.city, c.district].filter(Boolean).join('/');
+      // 直辖市参考库把区县写进「市」，映射后省 / 市 同名的部分只留一次
+      const city = PostmarkData.normalizeMunicipalityCity(c.province, c.city);
+      const locParts = [c.province, city, c.district].filter(Boolean)
+        .filter((p, i, arr) => p !== arr[i - 1]);
+      const loc = locParts.join('/');
       item.innerHTML =
         `<span class="po-si-name">${esc(c.name)}</span>` +
         `<span class="po-si-code">${esc(c.postalCode || '')}</span>` +
@@ -378,7 +393,8 @@
       updateCities();
     }
     if (c.city && !els.fCity.value) {
-      setSelectValue(els.fCity, c.city);
+      // 直辖市的参考库把区县写进「市」，回填时映射回直辖市名
+      setSelectValue(els.fCity, PostmarkData.normalizeMunicipalityCity(c.province, c.city));
       updateDistricts();
     }
     if (c.district && !getDistrictValue()) setDistrictValue(c.district);
@@ -467,13 +483,20 @@
       : `共 ${total} 条${seeded}`;
 
     if (list.length === 0) {
-      els.tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:#999;padding:20px;">${
+      els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#999;padding:20px;">${
         total === 0 ? '暂无邮资机戳，可点「+ 新增」录入，或「从日戳记录移植」' : '没有匹配的记录'
       }</td></tr>`;
+      renderPager(1, 1, 0);
       return;
     }
 
-    els.tbody.innerHTML = list.map(r => `
+    const totalPages = Math.max(1, Math.ceil(list.length / METER_PAGE_SIZE));
+    if (pageNo > totalPages) pageNo = totalPages;
+    if (pageNo < 1) pageNo = 1;
+    const start = (pageNo - 1) * METER_PAGE_SIZE;
+    const pageRows = list.slice(start, start + METER_PAGE_SIZE);
+
+    els.tbody.innerHTML = pageRows.map(r => `
       <tr>
         <td>${esc(r.meterModel) || '-'}</td>
         <td>${esc(r.meterNo) || '-'}</td>
@@ -482,14 +505,17 @@
         <td>${esc(r.meterHeader) || '-'}</td>
         <td>${fmtPrintDate(r.printDate)}</td>
         <td>${officeCell(r)}</td>
-        <td class="meter-notes-cell" title="${escAttr(r.notes)}">${esc(r.notes) || '-'}</td>
         <td class="rec-actions">
+          <button type="button" class="btn-detail" data-id="${r.id}">详情</button>
           <button type="button" class="btn-edit" data-id="${r.id}">编辑</button>
           <button type="button" class="btn-del" data-id="${r.id}">删除</button>
         </td>
       </tr>
     `).join('');
 
+    els.tbody.querySelectorAll('.btn-detail').forEach(btn => {
+      btn.addEventListener('click', () => openDetail(btn.dataset.id));
+    });
     els.tbody.querySelectorAll('.btn-edit').forEach(btn => {
       btn.addEventListener('click', () => openForm(MeterStore.getById(btn.dataset.id)));
     });
@@ -503,6 +529,24 @@
         }
       });
     });
+
+    renderPager(pageNo, totalPages, list.length);
+    if (els.tbodyScroll) els.tbodyScroll.scrollTop = 0;
+  }
+
+  /** 底部分页信息与上一页 / 下一页按钮 */
+  function renderPager(page, totalPages, total) {
+    if (!els || !els.pager) return;
+    if (!total) {
+      els.pager.hidden = true;
+      return;
+    }
+    els.pager.hidden = false;
+    if (els.pagerInfo) {
+      els.pagerInfo.textContent = `第 ${page} / ${totalPages} 页 · 共 ${total} 条`;
+    }
+    if (els.pagerPrev) els.pagerPrev.disabled = page <= 1;
+    if (els.pagerNext) els.pagerNext.disabled = page >= totalPages;
   }
 
   // ============================================================
@@ -625,6 +669,7 @@
     els.fLower.value = isEdit ? rec.meterLowerRing : '';
     els.fHeader.value = isEdit ? rec.meterHeader : '';
     els.fNotes.value = isEdit ? rec.notes : '';
+    if (typeof Markdown !== 'undefined') Markdown.refresh(els.fNotes);
     meterPhotos = isEdit && Array.isArray(rec.photos) ? rec.photos.slice() : [];
     renderMeterPhotos();
     hideSuggestions();
@@ -694,6 +739,8 @@
       // 移植来源等辅助字段原样保留，不在表单里出现
       MeterStore.update(id, data);
     } else {
+      // 新增后回到第 1 页，避免新记录落在看不到的页码
+      pageNo = 1;
       MeterStore.add(data);
     }
     closeForm();
@@ -719,6 +766,7 @@
     );
     if (!ok) return;
     const r = MeterStore.seedFromRecords();
+    pageNo = 1;
     render();
     await Dialog.alert(`已移植 ${r.added} 条，跳过 ${r.skipped} 条（之前已移植）。`);
   }
@@ -747,6 +795,8 @@
         const list = JSON.parse(ev.target.result);
         if (!Array.isArray(list)) throw new Error('格式错误：应为记录数组');
         let imported = 0;
+        // 导入后回到第 1 页，新记录不至于落在当前看不到的页码
+        pageNo = 1;
         list.forEach(r => {
           if (!r || typeof r !== 'object') return;
           // 至少要有一个能认出来的字段，避免把无关 JSON 灌进来
@@ -770,6 +820,8 @@
     cacheEls();
     if (!els.page) return;
 
+    if (typeof Markdown !== 'undefined') Markdown.preview(els.fNotes);
+
     if (typeof CalendarPopup !== 'undefined' && CalendarPopup && CalendarPopup.create) {
       cal = CalendarPopup.create({
         popup: els.calPopup,
@@ -788,19 +840,39 @@
 
     els.search.addEventListener('input', () => {
       searchTerm = els.search.value;
+      pageNo = 1;
       render();
     });
     els.sortSel.addEventListener('change', () => {
       sortKey = els.sortSel.value;
       saveSortPref();
+      pageNo = 1;
       render();
     });
     els.sortDirBtn.addEventListener('click', () => {
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
       saveSortPref();
       renderSortUI();
+      pageNo = 1;
       render();
     });
+
+    // 底部分页：上一页 / 下一页
+    if (els.pagerPrev) {
+      els.pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        render();
+      });
+    }
+    if (els.pagerNext) {
+      els.pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(currentList().length / METER_PAGE_SIZE));
+        if (pageNo >= totalPages) return;
+        pageNo++;
+        render();
+      });
+    }
 
     els.addBtn.addEventListener('click', () => openForm(null));
     els.seedBtn.addEventListener('click', handleSeed);
@@ -866,6 +938,7 @@
     if (!els) cacheEls();
     searchTerm = '';
     els.search.value = '';
+    pageNo = 1;
     render();
   }
 

@@ -12,10 +12,11 @@
  * 版式
  * ----
  *   每个展示区由「图片 + 图片下方独立说明区」两部分组成：
- *   日戳与邮资机戳图片使用**相同高度**，宽度按各自比例展开 ——
- *   日戳 1:1（宽 = 高），邮资机戳 5:2（宽 = 高 × 2.5）。
+ *   日戳图片 1:1（160px 高），邮资机戳图片 100px 高、250px 宽。
  *   图片 object-fit: cover 裁切填满，文字说明不再压在图片上。
- *   单击展示区打开详情：大图 + 该图片所属记录的字段；← / → 在筛选结果里逐张翻阅。
+ *   页面分「日戳图片 / 邮资机图片」两个标签页，日戳每页 24 张、邮资机每页 20 张，
+ *   避免一次把全部图片节点插进 DOM。
+ *   单击展示区打开详情：大图 + 该图片所属记录的字段；← / → 在当前标签的筛选结果里逐张翻阅。
  *
  * 对外接口（app.js 使用）: window.GalleryPage
  */
@@ -41,7 +42,19 @@
     temporary: '临时邮局',
   };
 
+  /** 每页展示的图片数（日戳 24 张 / 邮资机 20 张，分页加载避免一次插入过多节点） */
+  const GALLERY_PAGE_SIZE = 24;
+  const GALLERY_METER_PAGE_SIZE = 20;
+
+  /** 当前标签对应的每页图片数 */
+  function pageSize() {
+    return activeTab === 'meter' ? GALLERY_METER_PAGE_SIZE : GALLERY_PAGE_SIZE;
+  }
+
   let els = null;
+
+  /** 当前标签：record = 日戳图片，meter = 邮资机图片 */
+  let activeTab = 'record';
 
   /** 全部图片（摊平后的 { record, relPath, fileName, photoIndex, photoCount }） */
   let allItems = [];
@@ -54,6 +67,9 @@
 
   let detailIndex = -1;
   let detailOpen = false;
+
+  /** 当前页码（1 起）；筛选 / 搜索 / 排序变化时回到第 1 页 */
+  let pageNo = 1;
 
   let searchTimer = null;
 
@@ -102,6 +118,12 @@
     return Boolean(it && it.kind === 'meter');
   }
 
+  /** 当前标签下的全部图片（日戳 / 邮资机） */
+  function itemsOfTab() {
+    const wantMeter = activeTab === 'meter';
+    return allItems.filter((it) => isMeterItem(it) === wantMeter);
+  }
+
   /** 日戳记录看 postOffice / cancelDate，邮资机戳看 printOffice / printDate */
   function itemOffice(it) {
     return isMeterItem(it) ? it.record.printOffice : it.record.postOffice;
@@ -125,11 +147,19 @@
     els = {
       page: $('gallery-page'),
       count: $('gallery-count'),
+      tabs: $('gallery-tabs'),
+      tabBtns: Array.from(document.querySelectorAll('#gallery-tabs [data-gallery-tab]')),
+      tabCountRecord: $('gallery-tab-count-record'),
+      tabCountMeter: $('gallery-tab-count-meter'),
       province: $('f-gallery-province'),
       search: $('f-gallery-search'),
       sortSel: $('f-gallery-sort'),
       grid: $('gallery-grid'),
       empty: $('gallery-empty'),
+      pager: $('gallery-pager'),
+      pagerInfo: $('gallery-pager-info'),
+      pagerPrev: $('btn-gallery-prev'),
+      pagerNext: $('btn-gallery-next'),
       overlay: $('gallery-detail-overlay'),
       figure: $('gallery-detail-figure'),
       detailTitle: $('gallery-detail-title'),
@@ -161,6 +191,9 @@
           fileName: fileNameOf(relPath),
           photoIndex: i + 1,
           photoCount: photos.length,
+          photoKindId: kind === 'record' && typeof PhotoKind !== 'undefined'
+            ? PhotoKind.idOf(rec.photoKinds, relPath)
+            : '',
         });
       });
     }
@@ -190,6 +223,8 @@
       rec.postOffice, rec.printOffice, rec.institutionCode, rec.postalCode,
       rec.notes, rec.province, rec.city, rec.district,
     ];
+    const photoKind = photoKindOf(it);
+    if (photoKind) parts.push(photoKind.label);
     if (isMeterItem(it)) {
       parts.push(rec.meterModel, rec.meterNo, rec.meterUpperRing, rec.meterLowerRing, rec.meterHeader);
     } else {
@@ -211,8 +246,9 @@
       else if (!dy) result = -1;
       else if (dx === dy) result = 0;
       else {
-        const sign = dx < dy ? 1 : -1;
-        result = sortKey === 'date-desc' ? -sign : sign;
+        // dx / dy 都是纯数字串，直接比较大小；cmp < 0 表示 a 的日期更早
+        const cmp = dx < dy ? -1 : 1;
+        result = sortKey === 'date-desc' ? -cmp : cmp;
       }
     } else if (sortKey === 'office-asc') {
       result = String(itemOffice(a) || '').localeCompare(String(itemOffice(b) || ''), 'zh-Hans-CN');
@@ -227,7 +263,7 @@
 
   function currentView() {
     const term = keyword.trim().toLowerCase();
-    const list = allItems.filter((it) => {
+    const list = itemsOfTab().filter((it) => {
       if (provinceFilter && it.record.province !== provinceFilter) return false;
       if (!term) return true;
       return haystack(it).includes(term);
@@ -241,7 +277,8 @@
   // ============================================================
   function renderProvinceOptions() {
     if (!els || !els.province) return;
-    const present = new Set(allItems.map((it) => it.record.province).filter(Boolean));
+    const tabItems = itemsOfTab();
+    const present = new Set(tabItems.map((it) => it.record.province).filter(Boolean));
 
     // 按行政区划顺序排列（取不到 PostmarkData 时退回字典序）
     let names = [];
@@ -262,11 +299,18 @@
   // ============================================================
   // 画廊渲染
   // ============================================================
+  /** 当前图片的戳种类定义；邮资机图片或未标记时返回 null */
+  function photoKindOf(it) {
+    if (typeof PhotoKind === 'undefined' || !it || !it.photoKindId) return null;
+    return PhotoKind.get(it.photoKindId);
+  }
+
   function tileHtml(it, idx) {
     const r = it.record;
     const meter = isMeterItem(it);
     const office = itemOffice(it);
     const date = fmtCancelDate(itemDate(it));
+    const photoKind = photoKindOf(it);
     const extra = meter
       ? [r.meterModel, r.meterNo].filter(Boolean).join(' · ')
       : stampText(r, ',');
@@ -274,21 +318,35 @@
     const countBadge = it.photoCount > 1
       ? `<span class="gallery-tile-count">${it.photoIndex}/${it.photoCount}</span>`
       : '';
+    const kindBadge = photoKind
+      ? `<span class="photo-kind-badge">${esc(photoKind.short || photoKind.label)}</span>`
+      : '';
+    // 已撤销网点没有单独的状态位，在图片左上角加标签区分
+    const closedBadge = !meter && (r.status || 'open') === 'closed'
+      ? '<span class="gallery-closed-badge">已撤销</span>'
+      : '';
+    const kindClass = photoKind ? ' has-photo-kind' : '';
+    const kindStyle = photoKind ? ` style="${escAttr(PhotoKind.styleVars(photoKind))}"` : '';
     const tip = [
       office || '(无名称)',
       date || (meter ? '未记录打印日期' : '未记录盖销日期'),
+      photoKind ? `戳种类：${photoKind.label}` : '',
       locOf(r),
     ].filter(Boolean).join('\n');
 
     return `
-      <button type="button" class="gallery-tile${meter ? ' gallery-tile-meter' : ''}" data-idx="${idx}" title="${escAttr(tip)}">
+      <button type="button" class="gallery-tile${meter ? ' gallery-tile-meter' : ''}${kindClass}" data-idx="${idx}"${kindStyle} title="${escAttr(tip)}">
         <span class="gallery-tile-media">
           <img src="${escAttr(photoUrl(it.relPath))}" alt="${escAttr(office || '邮戳图片')}" loading="lazy">
           <span class="gallery-tile-fallback">图片缺失</span>
+          ${closedBadge}
           ${countBadge}
         </span>
         <span class="gallery-tile-cap">
-          <span class="gallery-tile-name">${esc(office) || '(无名称)'}</span>
+          <span class="gallery-tile-name-row">
+            <span class="gallery-tile-name">${esc(office) || '(无名称)'}</span>
+            ${kindBadge}
+          </span>
           <span class="gallery-tile-meta">${esc(date) || (meter ? '未记录打印日期' : '未记录盖戳日期')}${esc(extraText)}</span>
         </span>
       </button>`;
@@ -308,13 +366,24 @@
     });
   }
 
-  function render() {
+  /**
+   * 重画当前页。
+   * @param {{reset?: boolean}} [options] reset=true 时回到第 1 页（筛选 / 搜索 / 排序变化时用）
+   */
+  function render(options) {
+    const opts = options || {};
+    if (opts.reset) pageNo = 1;
     if (!els) cacheEls();
     if (!els.grid) return;
 
+    // 邮资机图片标签用更高的 5:2 展示区（180px），日戳保持 1:1
+    els.grid.classList.toggle('gallery-grid-meter', activeTab === 'meter');
+
     viewItems = currentView();
-    const totalImages = allItems.length;
-    const totalRecords = new Set(allItems.map((it) => `${it.kind}:${it.record.id}`)).size;
+    const tabItems = itemsOfTab();
+    const totalImages = tabItems.length;
+    const totalRecords = new Set(tabItems.map((it) => `${it.kind}:${it.record.id}`)).size;
+    updateTabs();
 
     if (totalImages === 0) {
       els.count.textContent = '共 0 张';
@@ -328,20 +397,67 @@
       els.grid.innerHTML = '';
       els.empty.style.display = 'block';
       els.empty.textContent = totalImages === 0
-        ? '暂无邮戳图片。请先在「录入日戳 → 日戳图片」或「邮资机戳 → 邮资机戳图片」里上传图片并保存记录。'
+        ? (activeTab === 'meter'
+          ? '暂无邮资机图片。请先在「邮资机戳 → 邮资机戳图片」里上传图片并保存记录。'
+          : '暂无日戳图片。请先在「录入日戳 → 日戳图片」里上传图片并保存记录。')
         : '没有符合条件的图片';
+      renderPager(1, 0);
       // 结果变了，原来打开的详情可能已经对不上号
       if (detailOpen) closeDetail();
       return;
     }
 
+    const size = pageSize();
+    const totalPages = Math.max(1, Math.ceil(viewItems.length / size));
+    if (pageNo > totalPages) pageNo = totalPages;
+    if (pageNo < 1) pageNo = 1;
+    const start = (pageNo - 1) * size;
+    const pageItems = viewItems.slice(start, start + size);
+
     els.empty.style.display = 'none';
-    els.grid.innerHTML = viewItems.map((it, idx) => tileHtml(it, idx)).join('');
+    // data-idx 用全量结果里的下标，详情翻页才能跨页继续
+    els.grid.innerHTML = pageItems.map((it, i) => tileHtml(it, start + i)).join('');
     bindTiles();
+    renderPager(pageNo, totalPages);
 
     if (detailOpen) {
       if (detailIndex >= viewItems.length) closeDetail();
       else renderDetail();
+    }
+  }
+
+  /** 底部分页信息与上一页 / 下一页按钮 */
+  function renderPager(page, totalPages) {
+    if (!els || !els.pager) return;
+    if (!totalPages) {
+      els.pager.hidden = true;
+      return;
+    }
+    els.pager.hidden = false;
+    if (els.pagerInfo) {
+      els.pagerInfo.textContent = `第 ${page} / ${totalPages} 页 · 共 ${viewItems.length} 张`;
+    }
+    if (els.pagerPrev) els.pagerPrev.disabled = page <= 1;
+    if (els.pagerNext) els.pagerNext.disabled = page >= totalPages;
+  }
+
+  /** 标签页：高亮当前标签，并更新日戳 / 邮资机图片数量 */
+  function updateTabs() {
+    if (!els) return;
+    let recordCount = 0;
+    let meterCount = 0;
+    allItems.forEach((it) => {
+      if (isMeterItem(it)) meterCount++;
+      else recordCount++;
+    });
+    if (els.tabCountRecord) els.tabCountRecord.textContent = recordCount;
+    if (els.tabCountMeter) els.tabCountMeter.textContent = meterCount;
+    if (els.tabBtns) {
+      els.tabBtns.forEach((btn) => {
+        const on = btn.dataset.galleryTab === activeTab;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
     }
   }
 
@@ -364,6 +480,8 @@
 
     els.detailTitle.textContent = office || '邮戳图片';
     if (els.figure) els.figure.classList.remove('gallery-detail-missing');
+    // 日戳图片固定 450px 高；邮资机戳图片仍按容器自适应
+    els.detailImg.classList.toggle('gallery-detail-img-stamp', !meter);
     els.detailImg.src = photoUrl(it.relPath);
     els.detailImg.alt = office || '邮戳图片';
     els.detailPos.textContent = `第 ${detailIndex + 1} / ${viewItems.length} 张`
@@ -378,14 +496,19 @@
       `<div class="gallery-detail-office">${esc(office) || '(无名称)'}</div>`
       + `<div class="gallery-detail-loc">${esc(locOf(r)) || '-'}</div>`;
 
-    /** 值为空且没有占位文案时整行不渲染；有占位文案则显示成灰色说明 */
-    function row(label, value, placeholder) {
+    /**
+     * 值为空且没有占位文案时整行不渲染；有占位文案则显示成灰色说明。
+     * opts.md = true 时按 Markdown 渲染（备注）；值容器用 div 承载块级元素。
+     */
+    function row(label, value, placeholder, opts) {
       const text = value == null ? '' : String(value).trim();
       if (!text && !placeholder) return '';
+      const useMd = Boolean(opts && opts.md && text && typeof Markdown !== 'undefined');
+      const valueHtml = useMd ? Markdown.render(text) : esc(text || placeholder);
       return `<div class="gallery-detail-line">`
         + `<span class="gallery-detail-label">${esc(label)}</span>`
-        + `<span class="gallery-detail-value${text ? '' : ' gallery-detail-empty'}">`
-        + `${esc(text || placeholder)}</span></div>`;
+        + `<div class="gallery-detail-value${text ? '' : ' gallery-detail-empty'}${useMd ? ' md-body' : ''}">`
+        + `${valueHtml}</div></div>`;
     }
 
     const rows = [];
@@ -398,13 +521,15 @@
       rows.push(row('表头', r.meterHeader, '-'));
       rows.push(row('打印网点', r.printOffice, '-'));
       rows.push(row('图片文件', it.fileName));
-      rows.push(row('备注', r.notes, '无'));
+      rows.push(row('备注', r.notes, '无', { md: true }));
     } else {
       rows.push(row('邮政编码', r.postalCode, '-'));
       rows.push(row('机构号', r.institutionCode, '-'));
       rows.push(row('邮局类型/状态', STATUS_LABEL[r.status] || r.status, '-'));
       rows.push(row('盖销日期', fmtCancelDate(r.cancelDate), '-'));
       rows.push(row('戳号 / 材质', stampText(r, '、')));
+      const photoKind = photoKindOf(it);
+      rows.push(row('戳种类', photoKind ? photoKind.label : '', '未标记'));
       if (r.hasScenicPostmark) {
         rows.push(row('风景（文化）日戳',
           Array.isArray(r.scenicNames) ? r.scenicNames.join('、') : '', '（已标记，未填名称）'));
@@ -415,7 +540,7 @@
         rows.push(row('邮资机', meterInfo, '（已标记，未填型号 / 编号）'));
       }
       rows.push(row('图片文件', it.fileName));
-      rows.push(row('备注', r.notes, '无'));
+      rows.push(row('备注', r.notes, '无', { md: true }));
     }
 
     els.detailList.innerHTML = rows.join('');
@@ -483,7 +608,7 @@
       els.sortSel.addEventListener('change', () => {
         sortKey = els.sortSel.value;
         saveSortPref();
-        render();
+        render({ reset: true });
       });
     }
 
@@ -491,17 +616,54 @@
       els.search.addEventListener('input', () => {
         keyword = els.search.value;
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(render, 200);
+        searchTimer = setTimeout(() => render({ reset: true }), 200);
       });
       els.search.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { clearTimeout(searchTimer); render(); }
+        if (e.key === 'Enter') { clearTimeout(searchTimer); render({ reset: true }); }
       });
     }
 
     if (els.province) {
       els.province.addEventListener('change', () => {
         provinceFilter = els.province.value;
+        render({ reset: true });
+      });
+    }
+
+    // 日戳图片 / 邮资机图片标签切换：回到第 1 页，并收起可能对不上号的详情
+    if (els.tabs) {
+      els.tabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-gallery-tab]');
+        if (!btn) return;
+        const tab = btn.dataset.galleryTab === 'meter' ? 'meter' : 'record';
+        if (tab === activeTab) return;
+        activeTab = tab;
+        pageNo = 1;
+        if (detailOpen) closeDetail();
+        // 省份下拉只列当前标签出现过的省；原筛选在新标签里不存在时会自动清空
+        renderProvinceOptions();
         render();
+      });
+    }
+
+    // 底部分页：翻页后回到页面顶部
+    if (els.pagerPrev) {
+      els.pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        render();
+        const content = $('app-content');
+        if (content) content.scrollTop = 0;
+      });
+    }
+    if (els.pagerNext) {
+      els.pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(viewItems.length / pageSize()));
+        if (pageNo >= totalPages) return;
+        pageNo++;
+        render();
+        const content = $('app-content');
+        if (content) content.scrollTop = 0;
       });
     }
 
@@ -581,6 +743,8 @@
     if (!els) cacheEls();
     keyword = '';
     provinceFilter = '';
+    pageNo = 1;
+    activeTab = 'record';
     if (els.search) els.search.value = '';
     refresh();
   }

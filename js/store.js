@@ -27,6 +27,8 @@
  *   scenicNames: string[], // 风景/文化日戳名称列表
  *   notes: string,
  *   photos: string[],     // 已保存图片相对路径（相对 images/，见 img-export.js）
+ *   photoKinds: object,   // 图片相对路径 → 戳种类 id（receipt / computer / delivery / scenic / culture / temporary）
+ *                         //   只记录有标记的图片；为空时不写这个字段
  *   createdAt: string     // ISO 时间戳
  * }
  */
@@ -101,6 +103,30 @@ function syncLegacyStampFields(record) {
   record.material = materials.join('、');
 }
 
+/**
+ * 归一化图片戳种类映射：只保留仍被 photos 引用的路径，值必须是非空字符串。
+ * 全部为空时删掉字段，旧记录不会被凭空塞一个空对象。
+ */
+function normalizePhotoKinds(record) {
+  const photos = Array.isArray(record && record.photos) ? record.photos : [];
+  const raw = record && record.photoKinds;
+  const out = {};
+
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    photos.forEach((relPath) => {
+      if (typeof relPath !== 'string' || !relPath) return;
+      const value = raw[relPath];
+      if (typeof value === 'string' && value.trim()) out[relPath] = value.trim();
+    });
+  }
+
+  if (record) {
+    if (Object.keys(out).length > 0) record.photoKinds = out;
+    else delete record.photoKinds;
+  }
+  return out;
+}
+
 const RecordStore = {
 
   // ==========================================================
@@ -149,6 +175,7 @@ const RecordStore = {
     syncLegacyStampFields(rec);
     if (!Array.isArray(rec.scenicNames)) rec.scenicNames = [];
     if (!Array.isArray(rec.photos)) rec.photos = [];
+    normalizePhotoKinds(rec);
     return rec;
   },
 
@@ -258,17 +285,9 @@ const RecordStore = {
   // CRUD
   // ==========================================================
 
-  /** 生成机构号: 6位邮编 + 1位随机数 + 1位校验位 (=8位) */
-  generateInstCode(postalCode) {
-    const prefix = postalCode.slice(0, 6);
-    const rand = Math.floor(Math.random() * 10);
-    const digits = prefix.split('').map(Number);
-    digits.push(rand);
-    const weights = [6, 5, 4, 7, 2, 8, 3];
-    const sum = digits.reduce((s, d, i) => s + d * weights[i], 0);
-    const checkDigit = sum % 10;
-    return `${prefix}${rand}${checkDigit}`;
-  },
+  // 机构号不再由本地生成：旧实现按「邮编 + 随机位 + 校验位」造号，与真实机构号无关。
+  // 现在一律按网点名称查 11185（js/form.js 录入时查、js/app.js 导入前查），
+  // 查不到的记录留空并标 instCodePending，进待核清单。见 TODO.md「机构号」。
 
   /** 获取所有记录 */
   getAll() {
@@ -321,6 +340,7 @@ const RecordStore = {
     syncLegacyStampFields(record);
     if (!record.scenicNames) record.scenicNames = [];
     if (!record.photos) record.photos = [];
+    normalizePhotoKinds(record);
     records.push(record);
     this._save(records);
     return record;
@@ -357,6 +377,7 @@ const RecordStore = {
     }
 
     syncLegacyStampFields(merged);
+    normalizePhotoKinds(merged);
     records[idx] = merged;
     this._save(records);
     return records[idx];
@@ -526,8 +547,10 @@ const RecordStore = {
       }
 
       const rec = { ...raw };
-      if (!rec.institutionCode && rec.postalCode) {
-        rec.institutionCode = this.generateInstCode(rec.postalCode);
+      // 缺机构号时不再本地造号：留空并标记待核，由调用方（js/app.js 导入前的名称查询）补齐。
+      if (!/^\d{8}$/.test(String(rec.institutionCode || '').trim())) {
+        rec.institutionCode = '';
+        rec.instCodePending = true;
       }
 
       const hitId = rec.id && byId.has(rec.id) ? byId.get(rec.id) : -1;

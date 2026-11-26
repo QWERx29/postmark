@@ -133,9 +133,10 @@ async function main() {
   console.log('\n[3] 应用自身文件');
   const appFiles = ['main.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
                     'crawler-intelligent.js',
-                    'img-export.js', 'uprins.js',
+                    'img-export.js', 'uprins.js', 'orgcode.js',
                     'preload.js', 'index.html', 'css/style.css',
                     'js/crawler.js', 'js/postodb.js', 'js/data.js', 'js/idb.js',
+                    'js/orgcode.js',
                     'js/postal-store.js', 'js/postal-page.js',
                     'js/image.js', 'js/image-editor.js', 'js/img-naming.js'];
   for (const f of appFiles) {
@@ -210,6 +211,17 @@ async function main() {
     packedHtml.includes('tool-uprins-image-wrap') &&
     packedHtml.includes('tool-uprins-image') &&
     packedCss.includes('.tool-uprins-image'),
+    '疑似陈旧构建：请重新 npm run build');
+
+  // 机构号查询：server require 的查询模块 + 前端封装 + 表单提示缺一不可
+  check('打包的 server.js 已接入机构号查询模块',
+    readApp('server.js').includes("require('./orgcode") &&
+    readApp('server.js').includes("'/api/orgcode/lookup'") &&
+    readApp('orgcode.js').includes('findWddNetPointByLocation'),
+    '疑似陈旧构建：请重新 npm run build');
+  check('打包的 js/orgcode.js 已接入页面',
+    packedHtml.includes('js/orgcode.js') &&
+    readApp('js/orgcode.js').includes('/api/orgcode/lookup'),
     '疑似陈旧构建：请重新 npm run build');
 
   // 引擎侧：details 字段是弹窗的数据来源

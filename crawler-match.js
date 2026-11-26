@@ -257,6 +257,10 @@ function districtCompatible(postDistrict, spbDistrict) {
  *
  * 阶1 精确匹配 → 阶2 标准/增强归一化 → 阶3 公共子串 →
  * 阶4 模糊匹配（可选）→ 阶5 跨区县末次匹配
+ *
+ * 应用侧已不再启用阶4：横向对比只跑精确 / 归一化 / 疑似 / 跨区县四阶。
+ * 实现保留是为了与 crawler.py 逐阶对齐，scripts/regression-cross-match.js
+ * 仍按 --fuzzy 开关做 JS 与 Python 两侧的桶级比对。
  */
 function crossMatch(postRecords, spbRecords, options = {}) {
   const enableFuzzy = !!options.enableFuzzy;

@@ -1950,7 +1950,6 @@ function buildCrossDetails(allResults, cap = 100) {
       exact: result.matchedExact.length,
       normalized: result.matchedNormalized.length,
       suspected: result.matchedSuspected.length,
-      fuzzy: result.matchedFuzzy.length,
       crossDistrict: result.matchedCrossDistrict.length,
       postOnly: result.postOnly.length,
       spbOnly: result.spbOnly.length,
@@ -1964,12 +1963,7 @@ function buildCrossDetails(allResults, cap = 100) {
         { common: item[2] || '', note: item[3] || '' },
         pairRow(item[0], item[1])
       )),
-      // 阶4：多一列相似度
-      fuzzy: result.matchedFuzzy.slice(0, cap).map(([post, spb, ratio]) => Object.assign(
-        { ratio: Number(ratio) || 0 },
-        pairRow(post, spb)
-      )),
-      // 阶5：为报告可读性另取双方区县
+      // 阶4：为报告可读性另取双方区县
       crossDistrict: result.matchedCrossDistrict.slice(0, cap).map(([post, spb, method]) => ({
         method: method || '',
         postName: post.name,
@@ -2005,16 +1999,13 @@ function trimRecord(r) {
 
 /**
  * 横向对比作业：按省份交叉比对 POST 与 SPB 的网点名称。
+ * 匹配阶次为精确 → 归一化 → 疑似（公共子串）→ 跨区县末次。
  * @param {object} opts
  * @param {boolean} opts.useBase     true 用 base/ 下的 {prefix}+base.csv
  * @param {string[]} opts.provinces  限定省份短名（空则全部）
- * @param {boolean} opts.enableFuzzy 是否启用阶4模糊匹配
- * @param {number}  opts.fuzzyThreshold
  */
 function startCrossCompare(opts = {}) {
   const useBase = !!opts.useBase;
-  const enableFuzzy = !!opts.enableFuzzy;
-  const fuzzyThreshold = Number.isFinite(+opts.fuzzyThreshold) ? +opts.fuzzyThreshold : 0.8;
   const wanted = Array.isArray(opts.provinces) && opts.provinces.length
     ? new Set(opts.provinces)
     : null;
@@ -2068,12 +2059,12 @@ function startCrossCompare(opts = {}) {
     reportLines.push('横向对比报告 — 邮政(中国邮政官网) vs 邮管局(国家邮政局备案)');
     reportLines.push(`生成时间: ${humanTime()}`);
     reportLines.push(`数据目录: ${path.resolve(dataDir)}`);
-    reportLines.push('匹配模式: 精确 + 归一化' + (enableFuzzy ? ' + 模糊' : ''));
+    reportLines.push('匹配模式: 精确 + 归一化 + 疑似 + 跨区县末次');
     reportLines.push('='.repeat(70));
 
     const grand = {
       postTotal: 0, spbTotal: 0,
-      exact: 0, normalized: 0, suspected: 0, fuzzy: 0, cross: 0,
+      exact: 0, normalized: 0, suspected: 0, cross: 0,
     };
     const summary = [];
 
@@ -2090,9 +2081,7 @@ function startCrossCompare(opts = {}) {
         continue;
       }
 
-      const result = Matcher.crossMatch(postRecords, spbRecords, {
-        enableFuzzy, fuzzyThreshold,
-      });
+      const result = Matcher.crossMatch(postRecords, spbRecords);
       allResults.push({ province, abbr, postFile, spbFile, result });
 
       const nPost = postRecords.length;
@@ -2100,9 +2089,8 @@ function startCrossCompare(opts = {}) {
       const nExact = result.matchedExact.length;
       const nNorm = result.matchedNormalized.length;
       const nSuspected = result.matchedSuspected.length;
-      const nFuzzy = result.matchedFuzzy.length;
       const nCross = result.matchedCrossDistrict.length;
-      const nMatch = nExact + nNorm + nSuspected + nFuzzy + nCross;
+      const nMatch = nExact + nNorm + nSuspected + nCross;
       const nPostOnly = result.postOnly.length;
       const nSpbOnly = result.spbOnly.length;
 
@@ -2111,7 +2099,6 @@ function startCrossCompare(opts = {}) {
       grand.exact += nExact;
       grand.normalized += nNorm;
       grand.suspected += nSuspected;
-      grand.fuzzy += nFuzzy;
       grand.cross += nCross;
 
       const postPct = nPost ? (nMatch / nPost * 100) : 0;
@@ -2123,7 +2110,7 @@ function startCrossCompare(opts = {}) {
 
       summary.push({
         province, abbr, postCount: nPost, spbCount: nSpb, matchCount: nMatch,
-        exact: nExact, normalized: nNorm, suspected: nSuspected, fuzzy: nFuzzy,
+        exact: nExact, normalized: nNorm, suspected: nSuspected,
         cross: nCross, postOnly: nPostOnly, spbOnly: nSpbOnly,
         matchRate: postPct,
       });
@@ -2149,10 +2136,6 @@ function startCrossCompare(opts = {}) {
       if (nSuspected) {
         reportLines.push(`  疑似匹配                 : ${nSuspected}` +
           (nPost ? ` (${(nSuspected / nPost * 100).toFixed(1)}%)` : ''));
-      }
-      if (nFuzzy) {
-        reportLines.push(`  模糊匹配                 : ${nFuzzy}` +
-          (nPost ? ` (${(nFuzzy / nPost * 100).toFixed(1)}%)` : ''));
       }
       if (nCross) {
         reportLines.push(`  跨区县末次匹配           : ${nCross}` +
@@ -2293,28 +2276,11 @@ function startCrossCompare(opts = {}) {
           );
         }
       }
-
-      // ── 模糊匹配 ──
-      if (result.matchedFuzzy.length) {
-        reportLines.push('');
-        reportLines.push(`=== 模糊匹配 — 需人工确认 (${nFuzzy}对) ===`);
-        reportLines.push(
-          `  ${'相似度'.padEnd(8)} ${'邮政名称'.padEnd(30)} → ${'邮管名称'.padEnd(30)}`
-        );
-        reportLines.push(
-          `  ${'-'.repeat(8)} ${'-'.repeat(30)}   ${'-'.repeat(30)}`
-        );
-        for (const [postR, spbR, ratio] of result.matchedFuzzy) {
-          reportLines.push(
-            `  ${ratio.toFixed(3)}   ${postR.name.padEnd(30)} → ${spbR.name.padEnd(30)}`
-          );
-        }
-      }
     }
 
     // ── 多省汇总 ──
     if (provincePairs.length > 1) {
-      const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.fuzzy + grand.cross;
+      const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.cross;
       reportLines.push('');
       reportLines.push('='.repeat(70));
       reportLines.push('多省汇总');
@@ -2330,7 +2296,7 @@ function startCrossCompare(opts = {}) {
 
       for (const { province, abbr, result } of allResults) {
         const nMatch = result.matchedExact.length + result.matchedNormalized.length +
-                       result.matchedSuspected.length + result.matchedFuzzy.length +
+                       result.matchedSuspected.length +
                        result.matchedCrossDistrict.length;
         const nPost = result.postOnly.length + nMatch;
         const nSpb = result.spbOnly.length + nMatch;
@@ -2379,7 +2345,7 @@ function startCrossCompare(opts = {}) {
       }
     }
 
-    const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.fuzzy + grand.cross;
+    const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.cross;
     log(job, '  ' + '-'.repeat(50));
     if (reportPath) log(job, `  横向对比报告已保存: ${reportPath}`);
     log(job, `  共对比 ${provincePairs.length} 个省份`);

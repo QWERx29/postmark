@@ -11,6 +11,7 @@
  *   resources/app/zip-lite.js    备份包用到的 ZIP 读写（无第三方依赖）
  *   resources/app/crawler-*.js   爬虫引擎与匹配逻辑
  *   resources/app/uprins.js      UPRINS 扫码链接解析
+ *   resources/app/orgcode.js     按网点名称查机构号（11185 网点接口）
  *   resources/app/index.html     前端
  *   resources/app/js|css|geo|postal 前端资源与港澳台采集模块
  *   resources/app/base/*.csv     网点参考数据
@@ -45,6 +46,7 @@ const APP_FILES = [
   'backup.js',
   'zip-lite.js',
   'uprins.js',
+  'orgcode.js',
   'index.html',
   'txt_compare.exe',
 ];

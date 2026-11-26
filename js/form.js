@@ -6,11 +6,12 @@
  *
  * 功能:
  *   1. 省/市/县三级联动下拉框
- *   2. 机构号根据邮政编码自动生成
+ *   2. 机构号按网点名称查询（11185 网点数据），查不到时按邮编生成兜底
  *   3. 戳号动态增删（每把日戳单独选材质，戳号留空 = 无戳号）
  *   4. 邮资机条件字段
  *   5. 风景/文化日戳条件字段 + 动态名称增删
  *   6. 日戳图片上传 / 保存（ImageUpload 直接落盘，不进入编辑器）
+ *   7. 图片戳种类标记（单击缩略图选择，六类戳按颜色区分）
  */
 
 const EntryForm = (function () {
@@ -27,6 +28,12 @@ const EntryForm = (function () {
   // ============================================================
   let isEditMode = false;
   let editId = null;
+  /** 机构号是否由用户手填（手填值不被名称查询覆盖） */
+  let instCodeManual = false;
+  /** 名称查询的请求序号：异步返回时只认最后一次 */
+  let instLookupToken = 0;
+  /** 最近一次名称查询的结果，用于机构号下方的小字提示 */
+  let instLookupState = null;
 
   // ============================================================
   // DOM 引用 (初始化时设置)
@@ -48,6 +55,7 @@ const EntryForm = (function () {
       postalCode:   document.getElementById('f-postalcode'),
       postalCodeHint: document.getElementById('f-postalcode-hint'),
       instCode:     document.getElementById('f-instcode'),
+      instCodeHint: document.getElementById('f-instcode-hint'),
       status:     document.getElementById('f-status'),
       dateInput:    document.getElementById('date-input'),
       dateText:     document.getElementById('date-text'),
@@ -85,6 +93,11 @@ const EntryForm = (function () {
     };
     // 缓存原始的区县 select 元素引用
     dom._originalDistrictSelect = document.querySelector('#f-district-container select');
+  }
+
+  /** 备注框的 Markdown 实时预览（编辑回填 / 恢复草稿 / 重置后手动刷新） */
+  function refreshNotesPreview() {
+    if (typeof Markdown !== 'undefined' && dom.notes) Markdown.refresh(dom.notes);
   }
 
   // ============================================================
@@ -279,6 +292,8 @@ const EntryForm = (function () {
 
     function onDistrictChange() {
       updatePostalCodeHint();
+      // 区县变化会影响「同名网点」的归属判断，名称已填时重新查一次
+      scheduleInstLookup();
     }
 
     if (dists.length > 0) {
@@ -325,12 +340,81 @@ const EntryForm = (function () {
   }
 
   // ============================================================
-  // 机构号自动生成 (8位数字)
   // ============================================================
-  function autoGenerateInstCode() {
-    const pc = dom.postalCode.value.trim();
-    if (pc.length === 6) {
-      dom.instCode.value = RecordStore.generateInstCode(pc);
+  // 机构号：按网点名称查询（不做随机生成）
+  // ============================================================
+  /**
+   * 机构号状态：
+   *   - 输入框颜色：绿 = 名称匹配到的机构号；橙 = 查过但没对上（或手填值与匹配结果不同）
+   *   - 小字只保留「机构号前 6 位与邮编不一致」这一条检查提醒，不拦截保存
+   */
+  function updateInstCodeHint() {
+    const el = dom.instCodeHint;
+    const input = dom.instCode;
+    const code = input ? input.value.trim() : '';
+    const hasCode = /^\d{8}$/.test(code);
+    const matched = Boolean(instLookupState && instLookupState.matched);
+    const checked = Boolean(instLookupState && instLookupState.checked);
+    const isMatched = hasCode && matched && instLookupState.orgCode === code;
+    const isUnmatched = hasCode && ((matched && !isMatched) || (checked && !matched));
+
+    if (input) {
+      input.classList.toggle('instcode-matched', isMatched);
+      input.classList.toggle('instcode-unmatched', isUnmatched);
+    }
+
+    if (!el) return;
+    const postal = dom.postalCode.value.trim();
+    const mismatch = (typeof OrgCode !== 'undefined' && OrgCode.mismatch)
+      ? OrgCode.mismatch(code, postal)
+      : null;
+    if (mismatch) {
+      el.textContent = `机构号前 6 位 ${mismatch.codePrefix} 与邮编 ${mismatch.postalCode} 不一致，请核对`;
+      el.className = 'instcode-hint is-warn';
+      el.style.display = 'block';
+    } else {
+      el.textContent = '';
+      el.className = 'instcode-hint';
+      el.style.display = 'none';
+    }
+  }
+
+  let instLookupTimer = null;
+
+  /** 延迟触发查询：区县输入框逐字触发时合并请求 */
+  function scheduleInstLookup(delay) {
+    clearTimeout(instLookupTimer);
+    instLookupTimer = setTimeout(lookupInstCode, delay == null ? 400 : delay);
+  }
+
+  /**
+   * 按当前「省 / 市 / 县 + 网点名称」查一次机构号。
+   * 查到就写入机构号（手填过的不覆盖）；查不到只改颜色，不动已有内容。
+   * 查询由服务端代发（见 orgcode.js），同一网点有缓存。
+   */
+  async function lookupInstCode() {
+    if (typeof OrgCode === 'undefined') return;
+    const province = dom.province.value;
+    const city = dom.city.value;
+    const name = dom.postOffice.value.trim();
+    const district = getDistrictValue();
+    if (!province || !city || name.length < 2) return;
+
+    const token = ++instLookupToken;
+    try {
+      const res = await OrgCode.lookup({ province, city, district, name });
+      if (token !== instLookupToken) return; // 已有更新的查询，丢弃这次结果
+      if (res && res.matched && res.orgCode) {
+        instLookupState = res;
+        if (!instCodeManual) dom.instCode.value = res.orgCode;
+      } else {
+        instLookupState = { ...(res || {}), checked: true };
+      }
+      updateInstCodeHint();
+    } catch (e) {
+      if (token !== instLookupToken) return;
+      instLookupState = { matched: false, checked: true, error: e && e.message };
+      updateInstCodeHint();
     }
   }
 
@@ -356,6 +440,18 @@ const EntryForm = (function () {
     if (el) { el.style.display = 'none'; el.innerHTML = ''; }
   }
 
+  /**
+   * 建议项里的行政区文本。
+   * 参考库的「市」在直辖市存的是区县（北京市 / 东城区 / 东城区），
+   * 显示前先映射成记录口径，省 / 市 同名的部分只留一次。
+   */
+  function poLocationText(record) {
+    const province = record.province || '';
+    const city = PostmarkData.normalizeMunicipalityCity(province, record.city);
+    const parts = [province, city, record.district].filter(Boolean);
+    return parts.filter((p, i) => p !== parts[i - 1]).join('/');
+  }
+
   function showPOSuggestions(matches) {
     const container = poEnsureSuggestionsEl();
     if (matches.length === 0) { hidePOSuggestions(); return; }
@@ -366,7 +462,7 @@ const EntryForm = (function () {
       item.className = 'po-suggestion-item';
       item.innerHTML = `<span class="po-si-name">${escHtml(m.name)}</span>` +
         `<span class="po-si-code">${m.postalCode || ''}</span>` +
-        `<span class="po-si-loc">${m.province}/${m.city}/${m.district}</span>`;
+        `<span class="po-si-loc">${escHtml(poLocationText(m))}</span>`;
       item.addEventListener('mousedown', (e) => {
         e.preventDefault(); // 阻止 blur 先触发
         applyPOFill(m, true);
@@ -391,9 +487,9 @@ const EntryForm = (function () {
       dom.province.value = record.province;
       updateCities();
     }
-    // 市 — 未选择时自动补齐
+    // 市 — 未选择时自动补齐；直辖市的参考库把区县写进「市」，这里映射回直辖市名
     if (record.city && !dom.city.value) {
-      dom.city.value = record.city;
+      dom.city.value = PostmarkData.normalizeMunicipalityCity(record.province, record.city);
       updateDistricts();
     }
     // 区 — 未选择时自动补齐
@@ -407,9 +503,10 @@ const EntryForm = (function () {
     // 邮编 — 仅空时填充
     if (record.postalCode && !dom.postalCode.value.trim()) {
       dom.postalCode.value = record.postalCode;
-      autoGenerateInstCode();
     }
     updatePostalCodeHint();
+    // 名称已就位：按名称查一次机构号（异步）
+    if (dom.postOffice.value.trim().length >= 2) lookupInstCode();
   }
 
   /** 触发器 A: 邮编精确匹配（限定已选行政区） */
@@ -577,7 +674,10 @@ const EntryForm = (function () {
   // 记录只在点「保存」时把这些路径写进 photos 字段。
 
   let photoSaved = [];                 // 已保存的相对路径
+  let photoKinds = {};                 // 相对路径 → 戳种类 id（见 photo-kind.js）
   let imagesDir = '';                  // 服务端图片根目录（用于提示里显示完整路径）
+  let kindPopover = null;              // 戳种类选择浮层
+  let kindPopoverCleanup = null;       // 浮层的全局事件解绑函数
 
   function imagesBase() {
     return '/images/';
@@ -602,15 +702,171 @@ const EntryForm = (function () {
     dom.photoCount.classList.remove('has-pending');
   }
 
+  /** 取一张图片的戳种类定义；模块未加载或未标记时返回 null */
+  function photoKindOf(relPath) {
+    if (typeof PhotoKind === 'undefined') return null;
+    return PhotoKind.of(photoKinds, relPath);
+  }
+
+  function closeKindPopover() {
+    if (kindPopover && kindPopover.parentNode) kindPopover.parentNode.removeChild(kindPopover);
+    kindPopover = null;
+    if (kindPopoverCleanup) {
+      const cleanup = kindPopoverCleanup;
+      kindPopoverCleanup = null;
+      cleanup();
+    }
+  }
+
+  function setPhotoKind(relPath, kindId) {
+    if (!relPath) return;
+    if (kindId && typeof PhotoKind !== 'undefined' && PhotoKind.get(kindId)) {
+      photoKinds[relPath] = kindId;
+    } else {
+      delete photoKinds[relPath];
+    }
+    renderPhotos();
+  }
+
+  /** 浮层里的一行：kind 传 null 表示「清除种类」 */
+  function makeKindOption(kind, active, onPick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'photo-kind-option'
+      + (active ? ' is-active' : '')
+      + (kind ? '' : ' photo-kind-clear');
+    if (kind && typeof PhotoKind !== 'undefined') btn.setAttribute('style', PhotoKind.styleVars(kind));
+    btn.setAttribute('role', 'menuitemradio');
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+
+    const dot = document.createElement('span');
+    dot.className = 'photo-kind-dot';
+
+    const label = document.createElement('span');
+    label.className = 'photo-kind-option-label';
+    label.textContent = kind ? kind.label : '清除种类';
+
+    btn.append(dot, label);
+
+    if (active && kind) {
+      const check = document.createElement('span');
+      check.className = 'photo-kind-check';
+      check.textContent = '✓';
+      btn.appendChild(check);
+    }
+
+    btn.addEventListener('click', onPick);
+    return btn;
+  }
+
+  /**
+   * 在缩略图旁边打开戳种类选择浮层。
+   * 浮层挂到 body 上并用 fixed 定位，避免被表单容器的 overflow 裁掉。
+   */
+  function openKindPopover(relPath, anchor) {
+    if (typeof PhotoKind === 'undefined' || !anchor) return;
+    closeKindPopover();
+
+    const currentId = PhotoKind.idOf(photoKinds, relPath);
+    const pop = document.createElement('div');
+    pop.className = 'photo-kind-popover';
+    pop.setAttribute('role', 'menu');
+    pop.setAttribute('aria-label', '选择戳种类');
+
+    const title = document.createElement('div');
+    title.className = 'photo-kind-popover-title';
+    title.textContent = '选择戳种类';
+    pop.appendChild(title);
+
+    PhotoKind.KINDS.forEach((kind) => {
+      pop.appendChild(makeKindOption(kind, kind.id === currentId, () => {
+        closeKindPopover();
+        setPhotoKind(relPath, kind.id);
+      }));
+    });
+
+    if (currentId) {
+      const sep = document.createElement('div');
+      sep.className = 'photo-kind-sep';
+      pop.appendChild(sep);
+      pop.appendChild(makeKindOption(null, false, () => {
+        closeKindPopover();
+        setPhotoKind(relPath, '');
+      }));
+    }
+
+    // 先挂上去量尺寸，再决定往上还是往下弹
+    pop.style.visibility = 'hidden';
+    document.body.appendChild(pop);
+
+    const rect = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth;
+    const ph = pop.offsetHeight;
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - pw - margin);
+    const left = Math.min(Math.max(margin, rect.left), maxLeft);
+    let top = rect.bottom + 6;
+    if (top + ph > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - ph - 6);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.visibility = '';
+
+    const onPointerDown = (e) => {
+      if (pop.contains(e.target) || anchor.contains(e.target)) return;
+      closeKindPopover();
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      // 先关浮层，别让 Esc 继续把整个录入表单关掉
+      e.preventDefault();
+      e.stopPropagation();
+      closeKindPopover();
+    };
+    const onScroll = (e) => {
+      if (pop.contains(e.target)) return;
+      closeKindPopover();
+    };
+    const onResize = () => closeKindPopover();
+    const onFocusIn = (e) => {
+      // 键盘 Tab 走到浮层外时顺手收起，避免菜单留在屏幕上
+      if (pop.contains(e.target) || anchor.contains(e.target)) return;
+      closeKindPopover();
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+
+    kindPopover = pop;
+    kindPopoverCleanup = () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }
+
   function makePhotoThumb(entry) {
+    const kind = photoKindOf(entry.relPath);
     const thumb = document.createElement('div');
-    thumb.className = 'photo-thumb';
+    thumb.className = 'photo-thumb photo-thumb-kindable' + (kind ? ' has-photo-kind' : '');
+    if (kind && typeof PhotoKind !== 'undefined') thumb.setAttribute('style', PhotoKind.styleVars(kind));
+    thumb.tabIndex = 0;
+    thumb.setAttribute('role', 'button');
+    thumb.setAttribute('aria-haspopup', 'menu');
+    thumb.setAttribute('aria-label',
+      `${entry.name}，${kind ? kind.label : '未选择戳种类'}，单击选择戳种类`);
 
     const img = document.createElement('img');
     img.alt = entry.name;
     img.loading = 'lazy';
     img.src = imagesBase() + String(entry.relPath).split('/').map(encodeURIComponent).join('/');
-    img.title = entry.name;
+    img.title = `${entry.name}\n单击选择戳种类`;
 
     const bar = document.createElement('div');
     bar.className = 'photo-thumb-bar';
@@ -627,10 +883,30 @@ const EntryForm = (function () {
     btn.addEventListener('click', () => removeSavedPhoto(entry.relPath));
 
     thumb.append(img, bar, btn);
+
+    if (kind) {
+      const badge = document.createElement('span');
+      badge.className = 'photo-kind-badge';
+      badge.textContent = kind.label;
+      thumb.appendChild(badge);
+    }
+
+    thumb.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.photo-thumb-del')) return;
+      openKindPopover(entry.relPath, thumb);
+    });
+    thumb.addEventListener('keydown', (e) => {
+      if (e.target !== thumb) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      openKindPopover(entry.relPath, thumb);
+    });
+
     return thumb;
   }
 
   function renderPhotos() {
+    closeKindPopover();
     if (!dom.photoList) return;
     dom.photoList.innerHTML = '';
 
@@ -647,7 +923,10 @@ const EntryForm = (function () {
 
   function removeSavedPhoto(relPath) {
     const i = photoSaved.indexOf(relPath);
-    if (i >= 0) photoSaved.splice(i, 1);
+    if (i >= 0) {
+      photoSaved.splice(i, 1);
+      delete photoKinds[relPath];
+    }
     // 服务端文件不在这里删：记录还没保存，删了文件反而会让"取消"无法回退。
     // 文件清理交给记录删除流程（或在编辑保存时按 photos 差集处理）。
     renderPhotos();
@@ -732,16 +1011,44 @@ const EntryForm = (function () {
 
   function resetPhotos() {
     photoSaved = [];
+    photoKinds = {};
     renderPhotos();
   }
 
-  function setPhotos(list) {
-    photoSaved = Array.isArray(list) ? list.slice() : [];
+  /**
+   * 回填图片列表。
+   * @param {string[]} list 图片相对路径
+   * @param {object} [kinds] 相对路径 → 戳种类 id
+   */
+  function setPhotos(list, kinds) {
+    photoSaved = Array.isArray(list)
+      ? list.filter(p => typeof p === 'string' && p.trim())
+      : [];
+    photoKinds = {};
+
+    if (kinds && typeof kinds === 'object' && !Array.isArray(kinds)) {
+      photoSaved.forEach((relPath) => {
+        const value = kinds[relPath];
+        if (typeof value === 'string' && value.trim()) photoKinds[relPath] = value.trim();
+      });
+    }
+
     renderPhotos();
   }
 
   function getPhotoPaths() {
     return photoSaved.slice();
+  }
+
+  /** 只返回仍被当前图片列表引用的种类标记 */
+  function getPhotoKinds() {
+    if (typeof PhotoKind === 'undefined') return {};
+    const out = {};
+    photoSaved.forEach((relPath) => {
+      const kind = PhotoKind.of(photoKinds, relPath);
+      if (kind) out[relPath] = kind.id;
+    });
+    return out;
   }
 
   // ============================================================
@@ -828,7 +1135,7 @@ const EntryForm = (function () {
 
     dom.province.value = state.province || '';
     updateCities();
-    dom.city.value = state.city || '';
+    dom.city.value = PostmarkData.normalizeMunicipalityCity(state.province, state.city);
     updateDistricts();
     setDistrictValue(state.district || '');
 
@@ -859,24 +1166,23 @@ const EntryForm = (function () {
     toggleScenicFields();
 
     dom.notes.value = state.notes || '';
+    refreshNotesPreview();
 
-    // 草稿里可能只有邮编（机构号还没生成）：补一个，免得恢复后保存被拦
-    const pc = dom.postalCode.value.trim();
-    if (!dom.instCode.value && /^\d{6}$/.test(pc)) {
-      dom.instCode.value = RecordStore.generateInstCode(pc);
-    }
+    instCodeManual = false;
+    instLookupState = null;
 
     updatePostalCodeHint();
+    updateInstCodeHint();
   }
 
   // ============================================================
-  // 保存并继续：保留省 / 市 / 县 / 日期，清掉网点名称、邮编、机构号等录入字段
+  // 保存并继续：保留省 / 市 / 日期，区/县回到「请选择」，
+  // 清掉网点名称、邮编、机构号等录入字段
   // ============================================================
   function resetForNextRecord() {
     const keep = {
       province: dom.province.value,
       city: dom.city.value,
-      district: getDistrictValue(),
       status: dom.status.value,
       cancelDate: getCancelDateValue(),
     };
@@ -889,6 +1195,9 @@ const EntryForm = (function () {
     dom.postOffice.value = '';
     dom.postalCode.value = '';
     dom.instCode.value = '';
+    instCodeManual = false;
+    instLookupState = null;
+    updateInstCodeHint();
     dom.stampList.innerHTML = '';
     addStampRow('', '', true);
 
@@ -904,14 +1213,16 @@ const EntryForm = (function () {
     toggleScenicFields();
 
     dom.notes.value = '';
+    refreshNotesPreview();
     resetPhotos();
 
-    // 恢复位置 / 日期；邮编与机构号留空，由下一张重新填写（填 6 位邮编时会自动生成机构号）
+    // 恢复省 / 市 / 日期；区/县每次重新选，邮编与机构号留空由下一张填写
+    // （填 6 位邮编时会自动生成机构号）
     dom.province.value = keep.province;
     updateCities();
     dom.city.value = keep.city;
     updateDistricts();
-    setDistrictValue(keep.district);
+    setDistrictValue('');
     dom.status.value = keep.status;
     if (keep.cancelDate) setCancelDateValue(keep.cancelDate);
     updatePostalCodeHint();
@@ -931,16 +1242,12 @@ const EntryForm = (function () {
     const last = records.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
     populateForm(last);
 
-    // 复制出来的是一张新记录：清掉 id 与图片引用，机构号按邮编重新生成
+    // 复制出来的是一张新记录：清掉 id 与图片引用，机构号沿用该网点的值
     isEditMode = false;
     editId = null;
     dom.saveId.value = '';
     dom.title.textContent = '录入日戳记录（复制自上一条）';
     setPhotos([]);
-    const pc = dom.postalCode.value.trim();
-    if (/^\d{6}$/.test(pc)) {
-      dom.instCode.value = RecordStore.generateInstCode(pc);
-    }
 
     dom.postOffice.focus();
     dom.postOffice.select();
@@ -995,14 +1302,17 @@ const EntryForm = (function () {
     if (!record) return;
     dom.province.value = record.province || '';
     updateCities();
-    dom.city.value = record.city || '';
+    dom.city.value = PostmarkData.normalizeMunicipalityCity(record.province, record.city);
     updateDistricts();
     setDistrictValue(record.district || '');
     dom.postOffice.value = record.postOffice || '';
     dom.postalCode.value = record.postalCode || '';
     dom.instCode.value = record.institutionCode || '';
+    instCodeManual = false;
+    instLookupState = null;
     dom.status.value = record.status || 'open';
     updatePostalCodeHint();
+    updateInstCodeHint();
     if (dom.recentList) dom.recentList.hidden = true;
     dom.postOffice.focus();
   }
@@ -1035,7 +1345,19 @@ const EntryForm = (function () {
       if (p && !photos.includes(p)) { photos.push(p); photoAdded++; }
     });
 
-    RecordStore.update(existing.id, { stamps: merged, photos });
+    // 同网点追加时把新图片的戳种类一起带过去；已有图片的种类不覆盖
+    const mergedKinds = (existing.photoKinds && typeof existing.photoKinds === 'object')
+      ? { ...existing.photoKinds }
+      : {};
+    if (incoming.photoKinds && typeof incoming.photoKinds === 'object') {
+      Object.keys(incoming.photoKinds).forEach((relPath) => {
+        if (photos.includes(relPath) && incoming.photoKinds[relPath]) {
+          mergedKinds[relPath] = incoming.photoKinds[relPath];
+        }
+      });
+    }
+
+    RecordStore.update(existing.id, { stamps: merged, photos, photoKinds: mergedKinds });
 
     const head = added > 0
       ? `已把 ${added} 把日戳追加到「${existing.postOffice}」。`
@@ -1058,7 +1380,8 @@ const EntryForm = (function () {
     // 填充省份并触发城市更新
     dom.province.value = record.province;
     updateCities();
-    dom.city.value = record.city;
+    // 直辖市旧记录 / 参考库口径可能把区县写进「市」，回填时统一成直辖市名
+    dom.city.value = PostmarkData.normalizeMunicipalityCity(record.province, record.city);
     updateDistricts();
 
     // 区县 (可能是 input 或 select)
@@ -1069,6 +1392,9 @@ const EntryForm = (function () {
     dom.status.value = record.status || 'open';
     dom.postalCode.value = record.postalCode || '';
     dom.instCode.value = record.institutionCode || '';
+    instCodeManual = false;
+    instLookupState = null;
+    updateInstCodeHint();
     // 兼容新旧日期格式
     setCancelDateValue(record.cancelDate);
 
@@ -1098,9 +1424,20 @@ const EntryForm = (function () {
     toggleScenicFields();
 
     // 图片：记录里只存相对路径，界面按路径从 /images/ 取缩略图
-    setPhotos(record.photos);
+    setPhotos(record.photos, record.photoKinds);
 
     dom.notes.value = record.notes || '';
+    refreshNotesPreview();
+  }
+
+  /** 两条记录是否指同一个网点（省 + 市 + 县 + 邮局名） */
+  function isSameOffice(a, b) {
+    const norm = (v) => String(v == null ? '' : v).trim();
+    if (!a || !b) return false;
+    return norm(a.province) === norm(b.province)
+      && norm(a.city) === norm(b.city)
+      && norm(a.district) === norm(b.district)
+      && norm(a.postOffice) === norm(b.postOffice);
   }
 
   // ============================================================
@@ -1113,7 +1450,8 @@ const EntryForm = (function () {
 
   /**
    * 保存一条记录。
-   * @param {boolean} continueNext true = 保存并继续（保留省 / 市 / 县 / 日期，清空网点名称、邮编、机构号与戳号）
+   * @param {boolean} continueNext true = 保存并继续（保留省 / 市 / 日期，区/县回到「请选择」，
+   *        清空网点名称、邮编、机构号与戳号）
    */
   async function saveEntry(continueNext) {
     if (dom.recentList) dom.recentList.hidden = true;
@@ -1123,7 +1461,7 @@ const EntryForm = (function () {
     const city = dom.city.value;
     const po = dom.postOffice.value.trim();
     const pc = dom.postalCode.value.trim();
-    const ic = dom.instCode.value.trim();
+    let ic = dom.instCode.value.trim();
     const cd = getCancelDateValue();
     const stampValues = getStampValues();
 
@@ -1131,6 +1469,13 @@ const EntryForm = (function () {
     if (!city) { await Dialog.alert('请选择城市'); return; }
     if (!po)   { await Dialog.alert('请输入邮局名称'); return; }
     if (!pc || !/^\d{6}$/.test(pc)) { await Dialog.alert('请输入有效的6位邮政编码'); return; }
+
+    // 机构号还空着：保存前按名称补查一次，避免填完名称直接点保存时漏掉
+    if (!ic && po.length >= 2) {
+      await lookupInstCode();
+      ic = dom.instCode.value.trim();
+    }
+
     if (!ic || !/^\d{8}$/.test(ic)) { await Dialog.alert('机构号必须为8位数字'); return; }
     if (!cd || !/^\d{10}$/.test(cd)) { await Dialog.alert('请选择完整的盖销日期和时间'); return; }
     if (stampValues.length === 0) { await Dialog.alert('请至少保留一把日戳'); return; }
@@ -1157,6 +1502,7 @@ const EntryForm = (function () {
       hasScenicPostmark: dom.hasScenic.checked,
       scenicNames: dom.hasScenic.checked ? getScenicValues() : [],
       photos: getPhotoPaths(),
+      photoKinds: getPhotoKinds(),
       notes: dom.notes.value.trim(),
     };
 
@@ -1195,23 +1541,26 @@ const EntryForm = (function () {
         }
         if (choice === 'edit') {
           clearDraft();
-          openForm(existing, { extraStamps: record.stamps, extraPhotos: record.photos });
+          openForm(existing, {
+            extraStamps: record.stamps,
+            extraPhotos: record.photos,
+            extraPhotoKinds: record.photoKinds,
+          });
           return;
         }
 
-        // 仍然新建：机构号若与已有记录冲突，自动换一个（机构号本来就是邮编 + 随机 + 校验）
-        if (record.institutionCode && RecordStore.getByInstCode(record.institutionCode)) {
-          record.institutionCode = RecordStore.generateInstCode(record.postalCode);
-          dom.instCode.value = record.institutionCode;
-        }
+        // 仍然新建：机构号是网点本身的编码，同一网点就该同号，不再换值
       }
     }
 
-    // 重复机构号校验
+    // 重复机构号校验：同一网点的多条记录允许同号（机构号标识网点，不标识记录）；
+    // 不同网点撞号才提示，多半是邮编或手填的机构号有误。
     if (!isEditMode) {
       const existing = RecordStore.getByInstCode(record.institutionCode);
-      if (existing) {
-        await Dialog.alert(`机构号 "${record.institutionCode}" 已存在，请确认邮政编码是否正确`);
+      if (existing && !isSameOffice(existing, record)) {
+        await Dialog.alert(
+          `机构号 "${record.institutionCode}" 已被「${existing.postOffice || '其它网点'}」使用，请核对`
+        );
         return;
       }
     }
@@ -1267,7 +1616,16 @@ const EntryForm = (function () {
 
     if (Array.isArray(opts.extraPhotos) && opts.extraPhotos.length > 0) {
       const photos = Array.from(new Set([...(photoSaved || []), ...opts.extraPhotos.filter(Boolean)]));
-      setPhotos(photos);
+      // 带过来的图片可能已经选过种类：已有的标记优先，缺的才补
+      const mergedKinds = { ...photoKinds };
+      if (opts.extraPhotoKinds && typeof opts.extraPhotoKinds === 'object') {
+        Object.keys(opts.extraPhotoKinds).forEach((relPath) => {
+          if (photos.includes(relPath) && !mergedKinds[relPath] && opts.extraPhotoKinds[relPath]) {
+            mergedKinds[relPath] = opts.extraPhotoKinds[relPath];
+          }
+        });
+      }
+      setPhotos(photos, mergedKinds);
     }
   }
 
@@ -1304,8 +1662,10 @@ const EntryForm = (function () {
       updateCities();
     }
     if (city) {
-      ensureSelectOption(dom.city, city);
-      dom.city.value = city;
+      // 直辖市的参考库把区县写进「市」，预填时映射回直辖市名
+      const cityValue = PostmarkData.normalizeMunicipalityCity(province, city);
+      ensureSelectOption(dom.city, cityValue);
+      dom.city.value = cityValue;
       updateDistricts();
     }
     if (district) {
@@ -1315,11 +1675,11 @@ const EntryForm = (function () {
     if (name) dom.postOffice.value = name;
     if (postalCode) {
       dom.postalCode.value = postalCode;
-      if (/^\d{6}$/.test(postalCode)) {
-        dom.instCode.value = RecordStore.generateInstCode(postalCode);
-      }
     }
     updatePostalCodeHint();
+    updateInstCodeHint();
+    // 名称与行政区都来自网点参考库：进表单后直接按名称查一次真机构号
+    if (name && name.length >= 2 && province && city) lookupInstCode();
     dom.postOffice.focus();
     dom.postOffice.select();
   }
@@ -1346,6 +1706,9 @@ const EntryForm = (function () {
       dom.stampList.innerHTML = '';
       addStampRow('', '', true);
       dom.instCode.value = '';
+      instCodeManual = false;
+      instLookupState = null;
+      updateInstCodeHint();
       resetPhotos();
       // 默认日期为今天，时间为当前小时
       const now = new Date();
@@ -1375,6 +1738,9 @@ const EntryForm = (function () {
         }, 60);
       }
     }
+
+    // 新建时 form.reset() 清空了备注框，但不会触发 input 事件：手动刷新预览
+    refreshNotesPreview();
   }
 
   /** 某个独立模态层（图片编辑器 / Dialog）当前是否打开 */
@@ -1402,6 +1768,8 @@ const EntryForm = (function () {
   // ============================================================
   function init() {
     cacheDoms();
+
+    if (typeof Markdown !== 'undefined' && dom.notes) Markdown.preview(dom.notes);
 
     // 填充省份下拉
     const provs = PostmarkData.getAllProvinces();
@@ -1437,15 +1805,25 @@ const EntryForm = (function () {
     // 市 → 县 联动
     dom.city.addEventListener('change', updateDistricts);
 
-    // 邮政编码 → 机构号 + PO 自动填充
+    // 省 / 市 变化后，名称已填则重新按名称查机构号
+    dom.province.addEventListener('change', () => { if (dom.postOffice.value.trim().length >= 2) scheduleInstLookup(); });
+    dom.city.addEventListener('change', () => { if (dom.postOffice.value.trim().length >= 2) scheduleInstLookup(); });
+
+    // 邮政编码 → PO 自动填充（机构号只由网点名称查询，不再按邮编生成）
     dom.postalCode.addEventListener('input', function () {
-      autoGenerateInstCode();
+      updateInstCodeHint();
       const code = this.value.trim();
       if (code.length === 6 && /^\d{6}$/.test(code)) {
         poAutoFillByCode(code);
       } else {
         hidePOSuggestions();
       }
+    });
+
+    // 机构号手改：记下手填状态，避免被名称查询覆盖
+    dom.instCode.addEventListener('input', () => {
+      instCodeManual = true;
+      updateInstCodeHint();
     });
 
     // 网点名称 → PO 模糊搜索
@@ -1458,9 +1836,10 @@ const EntryForm = (function () {
         hidePOSuggestions();
       }
     });
-    // 网点名称失焦时隐藏建议 (延迟以允许点击)
+    // 网点名称失焦时隐藏建议 (延迟以允许点击)，并按名称查一次机构号
     dom.postOffice.addEventListener('blur', () => {
       setTimeout(hidePOSuggestions, 200);
+      lookupInstCode();
     });
     dom.postOffice.addEventListener('focus', function () {
       const query = this.value.trim();

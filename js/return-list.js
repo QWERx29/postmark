@@ -187,6 +187,9 @@
         <td class="mail-no-cell">${esc(r.exportOffice) || '-'}</td>
         <td class="mail-actions">
           <button type="button" class="btn-edit" data-act="edit" data-id="${escAttr(r.id)}">编辑</button>
+          ${String(r.mailNo || '').trim()
+            ? `<button type="button" class="btn-query" data-act="query" data-id="${escAttr(r.id)}" title="在「查询」页打开 17TRACK">查询</button>`
+            : ''}
           <button type="button" class="btn-del" data-act="del" data-id="${escAttr(r.id)}">删除</button>
         </td>
       </tr>`;
@@ -209,6 +212,7 @@
     if (!rec) { render(); return; }
 
     if (act === 'edit') { openForm(rec); return; }
+    if (act === 'query') { queryRecord(rec); return; }
 
     if (act === 'del') {
       const who = rec.mailNo || rec.countryZh || '该记录';
@@ -217,8 +221,16 @@
     }
   }
 
-  // 单号查询改由 17TRACK 自带组件承载（见 index.html 的 #YQNum / doTrack()），
-  // 它没有「预填单号」的公开接口，因此列表里的号码不再做成跳转按钮。
+  // ============================================================
+  // 单号查询：与「待发 / 在途 / 妥收」共用同一个 17TRACK 查询页
+  // ============================================================
+  /** 打开「查询」页并预填单号（由 app.js 监听 postmark-query-mail 事件） */
+  function queryRecord(rec) {
+    if (!rec || !String(rec.mailNo || '').trim()) return;
+    window.dispatchEvent(new CustomEvent('postmark-query-mail', {
+      detail: { mailNo: rec.mailNo, sourceLabel: '国际退信记录' },
+    }));
+  }
 
   // ============================================================
   // 寄达地详情弹窗：邮路信息 + 备注（这两项不在列表里占列）
@@ -265,7 +277,15 @@
           : `<div class="ret-detail-leg">↓${s.text ? ' ' + esc(s.text) : ''}</div>`
         )).join('');
 
-    els.detailNotes.textContent = rec.notes || '（无备注）';
+    // 备注按 Markdown 渲染；空备注仍显示灰色占位
+    const notesText = String(rec.notes || '').trim();
+    if (notesText && typeof Markdown !== 'undefined') {
+      els.detailNotes.innerHTML = Markdown.render(notesText);
+      els.detailNotes.classList.add('md-body');
+    } else {
+      els.detailNotes.textContent = notesText || '（无备注）';
+      els.detailNotes.classList.remove('md-body');
+    }
 
     detailOpen = true;
     els.detailOverlay.classList.add('active');
@@ -498,6 +518,7 @@
     els.fAccept.value = isEdit ? rec.acceptOffice : '';
     els.fExport.value = isEdit ? rec.exportOffice : '';
     els.fNotes.value = isEdit ? rec.notes : '';
+    if (typeof Markdown !== 'undefined') Markdown.refresh(els.fNotes);
     resetDates(isEdit ? rec : null);
 
     const route = isEdit ? ReturnStore._normalizeRoute(rec.route) : { nodes: [], legs: [] };
@@ -685,6 +706,8 @@
   function init() {
     cacheEls();
     if (!els.card) return;
+
+    if (typeof Markdown !== 'undefined') Markdown.preview(els.fNotes);
 
     if (typeof CalendarPopup !== 'undefined' && CalendarPopup && CalendarPopup.create) {
       cal = CalendarPopup.create({

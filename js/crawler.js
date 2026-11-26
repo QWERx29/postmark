@@ -684,13 +684,7 @@
     const statusEl = $('cross-status');
     const startBtn = $('btn-cross-start');
     const cancelBtn = $('btn-cross-cancel');
-    const fuzzyCb = $('cross-fuzzy');
-    const fuzzyThreshold = $('cross-fuzzy-threshold');
     const viewReportBtn = $('btn-cross-view-report');
-
-    fuzzyCb.addEventListener('change', () => {
-      fuzzyThreshold.disabled = !fuzzyCb.checked;
-    });
 
     $('cross-prov-all').addEventListener('click', () => setAllProvinces('cross-province', true));
     $('cross-prov-none').addEventListener('click', () => setAllProvinces('cross-province', false));
@@ -720,8 +714,6 @@
           kind: 'cross',
           useBase,
           provinces,
-          enableFuzzy: fuzzyCb.checked,
-          fuzzyThreshold: Number(fuzzyThreshold.value) || 0.8,
         },
         logEl,
         statusEl,
@@ -1231,12 +1223,6 @@
       desc: '存在公共中文字串，需人工确认',
       cols: ['公共字串', 'POST 名称', 'SPB 名称', '区县', '邮编'],
       row: (r) => [r.common, r.postName, r.spbName, r.district, r.postcode],
-    },
-    {
-      key: 'fuzzy', badge: '模糊匹配', cls: 'rm-badge-fuzzy',
-      desc: '相似度达到阈值，需人工确认',
-      cols: ['相似度', 'POST 名称', 'SPB 名称', '区县'],
-      row: (r) => [Number(r.ratio).toFixed(3), r.postName, r.spbName, r.district],
     },
     {
       key: 'crossDistrict', badge: '跨区县匹配', cls: 'rm-badge-cross',

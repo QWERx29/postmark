@@ -88,7 +88,6 @@ const MeterStore = {
     { key: 'meterUpperRing', label: '上环' },
     { key: 'meterLowerRing', label: '下环' },
     { key: 'meterHeader',    label: '表头' },
-    { key: 'notes',          label: '备注' },
     { key: 'createdAt',      label: '录入时间' },
   ],
 

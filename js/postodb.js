@@ -418,11 +418,30 @@ const PODatabase = (function () {
     }
   }
 
+  /**
+   * 「市」字段匹配 —— 直辖市要做一层映射。
+   * 参考库把区县写进「市」（北京市 / 东城区 / 东城区），日戳记录与录入表单
+   * 按「北京市 / 北京市 / 东城区」存，两种写法都要能对上：
+   *   · 按直辖市名查   → 该省记录全部命中；
+   *   · 按区县名查     → 参考库的「市」就是区县，直接相等即命中；
+   *   · 旧库把「市」写成直辖市名时，区县名也能命中。
+   * @param {object} record
+   * @param {string} cityName
+   * @returns {boolean}
+   */
+  function _cityMatches(record, cityName) {
+    if (!cityName) return true;
+    if (record.city === cityName) return true;
+    if (!MUNICIPALITIES.includes(record.province)) return false;
+    if (cityName === record.province) return true;
+    return record.city === record.province && record.district === cityName;
+  }
+
   function _applyFilter(matches, filter) {
     if (!filter) return matches;
     let result = matches;
     if (filter.province) result = result.filter(r => r.province === filter.province);
-    if (filter.city)     result = result.filter(r => r.city === filter.city);
+    if (filter.city)     result = result.filter(r => _cityMatches(r, filter.city));
     return result;
   }
 
@@ -853,7 +872,7 @@ const PODatabase = (function () {
         if (filter && filter.province && p.name !== filter.province) continue;
         const records = _getProvinceData(p.adcode);
         for (const r of records) {
-          if (filter && filter.city && r.city !== filter.city) continue;
+          if (filter && filter.city && !_cityMatches(r, filter.city)) continue;
           if (r.name.toLowerCase().includes(q)) {
             results.push(r);
             if (results.length >= (limit || 20)) return results;
@@ -876,7 +895,7 @@ const PODatabase = (function () {
       let results = _buildAllRecords();
       if (q.includeHistory !== false) results = results.concat(_historyData);
       if (q.province) results = results.filter(r => r.province === q.province);
-      if (q.city)     results = results.filter(r => r.city === q.city);
+      if (q.city)     results = results.filter(r => _cityMatches(r, q.city));
       if (q.district) results = results.filter(r => r.district === q.district);
       if (q.source)   results = results.filter(r => r.source === q.source);
       if (q.postalCode) {

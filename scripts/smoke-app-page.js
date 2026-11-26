@@ -255,14 +255,18 @@ try {
   const locAsc = MeterStore.getSorted('location', 'asc').map(r => r.meterModel).join('');
   if (locAsc !== 'ABC') issues.push('按省/市/县升序应为 ABC（北京市在前），实际 ' + locAsc);
 
-  // 侧边栏入口要真的切页，列表要渲染出 8 个字段 + 操作列
+  // 侧边栏入口要真的切页，列表要渲染出 7 个字段 + 操作列（备注不占列）
   document.getElementById('btn-show-meter').click();
   if (document.getElementById('meter-page').style.display === 'none') issues.push('点「邮资机戳」没有切到该页');
   const ths = document.querySelectorAll('#meter-table th');
-  if (ths.length !== 9) issues.push('邮资机戳表头应为 9 列（7 字段 + 备注 + 操作），实际 ' + ths.length);
+  if (ths.length !== 8) issues.push('邮资机戳表头应为 8 列（7 字段 + 操作），实际 ' + ths.length);
   const tbody = document.getElementById('meter-tbody');
   if (tbody.querySelectorAll('tr').length !== 3) issues.push('列表应有 3 行，实际 ' + tbody.querySelectorAll('tr').length);
   if (!tbody.textContent.includes('甲局') || !tbody.textContent.includes('乙局')) issues.push('列表未显示打印网点');
+  const firstRow = tbody.querySelector('tr');
+  if (firstRow && firstRow.children.length !== 8) {
+    issues.push('邮资机戳数据行应为 8 列，实际 ' + firstRow.children.length);
+  }
 
   // 排序控件：换要素 / 切换升降序要真的改变首行
   MeterList.setSort('printDate', 'desc');
@@ -341,8 +345,8 @@ try {
   document.getElementById('mf-city').value = '北京市';
 
   // 保存：备注与行政区要一起进库。
-  // 备注故意带引号 + 伪事件属性：备注会进备注列的 title 属性，
-  // esc() 不转引号，属性转义漏了就会注入出一个真的 onmouseover。
+  // 备注故意带引号 + 伪事件属性：备注不再进列表列，而是在详情弹窗里按 Markdown 渲染，
+  // 这里顺便验证详情里不会把引号变成真的 onmouseover。
   const NOTE_XSS = '备注" onmouseover="alert(1)';
   document.getElementById('mf-notes').value = NOTE_XSS;
   document.getElementById('mf-model').value = '新型号';
@@ -360,16 +364,25 @@ try {
   if (document.getElementById('meter-form-overlay').classList.contains('active')) issues.push('保存后表单应关闭');
   MeterList.closeForm();
 
-  // 保存结果要出现在列表的备注列里，且引号不能逃出属性
+  // 列表不再有备注列：行内「详情」应存在，备注在详情弹窗里按 Markdown 渲染且不执行注入
   MeterList.render();
-  const notesCell = document.querySelector('#meter-tbody tr td.meter-notes-cell');
-  if (!notesCell || notesCell.textContent.trim() !== NOTE_XSS) {
-    issues.push('备注列未按原文显示备注，实际 ' + (notesCell && notesCell.textContent.trim()));
-  } else {
-    if (notesCell.getAttribute('title') !== NOTE_XSS) {
-      issues.push('备注列 title 未按原文转义，实际 ' + notesCell.getAttribute('title'));
+  const detailBtn = document.querySelector('#meter-tbody tr .btn-detail');
+  if (!detailBtn) issues.push('邮资机戳行内应有「详情」按钮');
+  if (typeof RecordDetail === 'undefined' || typeof RecordDetail.openMeter !== 'function') {
+    issues.push('RecordDetail.openMeter 未导出');
+  } else if (saved) {
+    if (!RecordDetail.openMeter(saved.id)) {
+      issues.push('邮资机戳详情打不开');
+    } else {
+      const detailBody = document.getElementById('record-detail-body');
+      if (!detailBody.textContent.includes(NOTE_XSS)) {
+        issues.push('详情未显示备注原文');
+      }
+      if (detailBody.querySelector('[onmouseover]')) {
+        issues.push('详情备注里的引号逃出了转义（XSS 注入）');
+      }
+      RecordDetail.close();
     }
-    if (notesCell.hasAttribute('onmouseover')) issues.push('备注里的引号逃出了 title 属性（XSS 注入）');
   }
 } catch (e) {
   issues.push('邮资机戳读写/渲染抛出: ' + ((e && e.message) || e));

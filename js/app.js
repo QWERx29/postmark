@@ -268,6 +268,8 @@
   const RECORDS_PAGE_SIZE = 20;
   let recordsPageNo = 1;
   let recordsTotalPages = 1;
+  /** 离开页面时记下列表滚动位置，切回来再恢复（配合筛选 / 页码一起保持原貌） */
+  let recordsScrollTop = 0;
   let filterProvince = '';
   let filterCity = '';
   let filterDistrict = '';
@@ -327,7 +329,9 @@
     populateRecordsCity();
     // 填充区县筛选下拉
     populateRecordsDistrict();
-    renderRecordsTable(recordsSearch.value, { reset: true });
+    // 不重置页码和滚动位置：从别的页面切回来时保持上次的筛选与浏览位置
+    renderRecordsTable(recordsSearch.value.trim());
+    if (recordsTbodyScroll) recordsTbodyScroll.scrollTop = recordsScrollTop;
     setActiveNav('records');
   }
 
@@ -359,32 +363,21 @@
     if (filterDistrict) recordsDistrict.value = filterDistrict;
   }
 
+  /**
+   * 离开「全部记录」页只收界面，不动筛选条件：
+   * 关键字、省 / 市 / 县、高级筛选、页码、滚动位置都保留，切回来还是离开时的样子。
+   * 要清空请用工具栏的「清除筛选」。
+   */
   function hideRecordsPage() {
     recordsPageOpen = false;
     // 恢复主视图
     recordsPage.style.display = 'none';
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
-    // 重置筛选条件
-    filterProvince = '';
-    filterCity = '';
-    filterDistrict = '';
-    recordsProvince.value = '';
-    recordsCity.innerHTML = '<option value="">全部城市</option>';
-    recordsCity.disabled = true;
-    recordsDistrict.innerHTML = '<option value="">全部区县</option>';
-    recordsDistrict.disabled = true;
-    recordsSearch.value = '';
-    recordsPageNo = 1;
-    // 高级筛选也一并清掉（排序偏好保留，下次进入仍是用户选的顺序）
+    // 记住列表滚动位置（再次进入时恢复）
+    if (recordsTbodyScroll) recordsScrollTop = recordsTbodyScroll.scrollTop;
+    // 高级筛选是 fixed 遮罩，离开页面必须收起，否则会锁住滚动；筛选值本身留在 advancedFilter 里
     closeAdvancedFilter();
-    advancedFilter.status = '';
-    advancedFilter.dateFrom = '';
-    advancedFilter.dateTo = '';
-    advancedFilter.hasPhotos = false;
-    advancedFilter.hasMeter = false;
-    advancedFilter.hasScenic = false;
-    resetAdvancedFilterForm();
     setActiveNav('overview');
   }
 
@@ -576,7 +569,7 @@
     }
 
     recordsTbody.innerHTML = visible.map(r => `
-      <tr>
+      <tr${(r.status || 'open') === 'closed' ? ' class="is-closed"' : ''}>
         <td style="width:32px;"><input type="checkbox" class="rec-select" data-id="${r.id}"${selectedIds.has(r.id) ? ' checked' : ''}></td>
         <td style="width:110px;font-family:monospace;font-size:11px;">${escHtml(r.institutionCode || '')}</td>
         <td style="width:150px;">${escHtml(r.province)}</td>
@@ -701,6 +694,7 @@
       cb.checked = false;
     });
     disableBatchFields(true);
+    if (typeof Markdown !== 'undefined') Markdown.refresh(bf.notes);
   }
 
   function closeBatchModal() {
@@ -726,6 +720,8 @@
         if (el) {
           el.disabled = !cb.checked;
           if (!cb.checked) el.value = '';
+          // 备注框的 Markdown 预览要跟着启用 / 清空一起刷新
+          if (typeof Markdown !== 'undefined') Markdown.refresh(el);
         }
         if (field === 'province' && !cb.checked) {
           bf.city.value = '';
@@ -1273,7 +1269,7 @@
     mailQueryContext.hidden = false;
     mailQueryContext.textContent = rec
       ? `来自邮件记录：${rec.mailNo || '无号码'} · ${status}${rec.sendDate ? ` · 发出 ${rec.sendDate}` : ''}`
-      : `查询单号：${d.mailNo}`;
+      : (d.sourceLabel ? `来自${d.sourceLabel}：${d.mailNo}` : `查询单号：${d.mailNo}`);
 
     const canWriteBack = Boolean(rec && rec.status !== 'delivered');
     if (mailQueryActions) mailQueryActions.hidden = !canWriteBack;
@@ -1728,8 +1724,8 @@
     ['市', '必填', '地级市名；直辖市与省名相同'],
     ['县', '选填', '县 / 区 / 县级市名'],
     ['邮局名称', '必填', '例如：中南海邮政支局'],
-    ['邮政编码', '必填', '6 位数字；缺机构号时会据此生成'],
-    ['机构号', '选填', '8 位数字；留空则按邮编自动生成'],
+    ['邮政编码', '必填', '6 位数字；缺机构号时会据此生成兜底值'],
+    ['机构号', '选填', '8 位数字；留空则按邮编生成（建议按网点名称查询后填入）'],
     ['盖销日期', '必填', '支持 2026.09.30.15 / 2026093015 / 2026-09-30 三种写法'],
     ['戳号', '选填', '多把日戳用顿号或逗号分隔，例如：1、2、无戳号'],
     ['材质', '选填', '拨轮 / 字钉 / 回墨 / 储墨 / 光敏 / 其他；多把日戳会统一使用该材质'],
@@ -1758,6 +1754,79 @@
   $('btn-import-json').addEventListener('click', () => {
     $('f-import-file').click();
   });
+
+  /**
+   * 导入前按网点名称补齐机构号（JSON / Excel 共用）。
+   *
+   * 机构号已不再按邮编随机生成，导入时缺号就按「省 / 市 / 县 + 网点名称」查 11185：
+   *   - 唯一命中 → 写入真实机构号
+   *   - 查不到 / 多候选 / 接口失败 → 留空并标 instCodePending，进待核清单
+   *
+   * 逐条串行查询（接口对高频请求不友好），进度显示在启动用的 loading 遮罩上。
+   * 待核记录的后续处理见 TODO.md「机构号」。
+   *
+   * @param {Array<object>} records 待导入记录，会被就地修改
+   * @returns {Promise<{total:number, matched:number, pending:number, failed:number}>}
+   */
+  async function resolveInstCodesBeforeImport(records) {
+    const stat = { total: 0, matched: 0, pending: 0, failed: 0 };
+    const todo = (Array.isArray(records) ? records : []).filter(
+      (r) => r && typeof r === 'object' && !/^\d{8}$/.test(String(r.institutionCode || '').trim())
+    );
+    if (todo.length === 0) return stat;
+    stat.total = todo.length;
+
+    // 没有查询模块（理论上不会）：全部留空待核，不造号
+    if (typeof OrgCode === 'undefined') {
+      todo.forEach((r) => { r.institutionCode = ''; r.instCodePending = true; });
+      stat.pending = todo.length;
+      return stat;
+    }
+
+    const label = loadingEl ? loadingEl.querySelector('p') : null;
+    if (loadingEl) loadingEl.classList.add('active');
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const rec = todo[i];
+        if (label) label.textContent = `正在按网点名称匹配机构号 ${i + 1}/${todo.length}…`;
+        let res = null;
+        try {
+          res = await OrgCode.lookup({
+            province: rec.province,
+            city: rec.city,
+            district: rec.district,
+            name: rec.postOffice,
+          });
+        } catch (err) {
+          res = null;
+          stat.failed++;
+        }
+        const code = res && res.matched ? String(res.orgCode || '') : '';
+        if (/^\d{8}$/.test(code)) {
+          rec.institutionCode = code;
+          delete rec.instCodePending;
+          stat.matched++;
+        } else {
+          rec.institutionCode = '';
+          rec.instCodePending = true;
+        }
+      }
+    } finally {
+      if (loadingEl) loadingEl.classList.remove('active');
+      if (label) label.textContent = '正在加载地图数据...';
+    }
+    stat.pending = stat.total - stat.matched;
+    return stat;
+  }
+
+  /** 机构号匹配结果的补充说明 */
+  function instCodeReportText(stat) {
+    if (!stat || !stat.total) return '';
+    let text = `\n机构号按网点名称匹配：${stat.matched}/${stat.total} 条已补齐`;
+    if (stat.pending > 0) text += `，${stat.pending} 条未匹配已标待核`;
+    if (stat.failed > 0) text += `（其中 ${stat.failed} 条接口失败）`;
+    return text;
+  }
 
   /**
    * 导入前问一次重复处理方式（JSON / Excel 共用）。
@@ -1804,6 +1873,9 @@
         if (!Array.isArray(records)) throw new Error('格式错误');
         if (records.length === 0) { await Dialog.alert('文件里没有记录'); return; }
 
+        // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
+        const instStat = await resolveInstCodesBeforeImport(records);
+
         // 按 id / 机构号判重：同一份备份导两次不会翻倍
         const plan = RecordStore.planImport(records);
         let strategy = 'skip';
@@ -1814,7 +1886,7 @@
         }
 
         const result = RecordStore.importRecords(records, { strategy });
-        await Dialog.alert(`导入完成：${importReportText(result)}`);
+        await Dialog.alert(`导入完成：${importReportText(result)}${instCodeReportText(instStat)}`);
         renderRecordsTable(recordsSearch.value, { reset: true });
       } catch (err) {
         await Dialog.alert('导入失败: ' + err.message);
@@ -1923,14 +1995,15 @@
             }
             if (!record.province) throw new Error('缺少省份');
             if (!record.postOffice) throw new Error('缺少邮局名称');
-            if (!record.institutionCode && record.postalCode) {
-              record.institutionCode = RecordStore.generateInstCode(record.postalCode);
-            }
+            // 机构号不在本地生成，缺号留给导入前的名称查询补（见 resolveInstCodesBeforeImport）
             parsed.push(record);
           } catch (err) {
             errors.push(`第 ${i + 2} 行: ${err.message}`);
           }
         });
+
+        // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
+        const instStat = await resolveInstCodesBeforeImport(parsed);
 
         // 与 JSON 导入共用同一套去重逻辑（按 id / 机构号）
         let strategy = 'skip';
@@ -1947,7 +2020,7 @@
           ? RecordStore.importRecords(parsed, { strategy })
           : { added: 0, updated: 0, skipped: 0, invalid: 0 };
 
-        let msg = `导入完成：${importReportText(result)}`;
+        let msg = `导入完成：${importReportText(result)}${instCodeReportText(instStat)}`;
         if (errors.length > 0) {
           msg += `\n跳过 ${errors.length} 条:\n${errors.slice(0, 5).join('\n')}`;
           if (errors.length > 5) msg += `\n...及其他 ${errors.length - 5} 条`;
@@ -1983,6 +2056,7 @@
 
   // 初始化批量编辑模块
   cacheBatchDoms();
+  if (typeof Markdown !== 'undefined' && bf.notes) Markdown.preview(bf.notes);
   handleBatchToggle();
   initBatchProvinceLink();
 

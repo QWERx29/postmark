@@ -39,6 +39,7 @@ const Backup = require('./backup');
 const Postal = require('./postal');
 const PostalBase = require('./postal/base-updater');
 const Uprins = require('./uprins');
+const OrgCode = require('./orgcode');
 
 // ---- 常量 ----
 const DEFAULT_HOST = '127.0.0.1';
@@ -57,6 +58,9 @@ const POST_ROUTES = [
   '/api/backup/snapshot', '/api/backup/create', '/api/backup/inspect',
   '/api/backup/apply', '/api/backup/discard', '/api/backup/delete',
   '/api/tools/uprins',
+  '/api/orgcode/lookup',
+  '/api/orgcode/lookup-code',
+  '/api/orgcode/theme-by-postal',
 ];
 
 /** 请求体大小上限，防止异常客户端撑爆内存 */
@@ -672,6 +676,34 @@ function createRequestHandler(paths) {
         const status = e.statusCode || 500;
         if (status >= 500) console.error('[Postmark] 机戳查询接口异常:', e);
         return sendJson(res, status, { ok: false, error: e.message || String(e) });
+      }
+    }
+
+    // ---------- 机构号查询（按网点名称 / 按机构号 / 按邮编） ----------
+    // 11185 的网点接口不接受带 Origin 的请求（403），只能由服务端代发；
+    // 这里不落盘、不建表，只把单次查询结果回给渲染层。
+    if (urlPath === '/api/orgcode/lookup'
+        || urlPath === '/api/orgcode/lookup-code'
+        || urlPath === '/api/orgcode/theme-by-postal') {
+      try {
+        const body = await readJsonBody(req);
+        let result;
+        if (urlPath === '/api/orgcode/lookup-code') {
+          result = await OrgCode.lookupByCode(body || {});
+        } else if (urlPath === '/api/orgcode/theme-by-postal') {
+          result = await OrgCode.listThemeByPostal(body || {});
+        } else {
+          result = await OrgCode.lookup(body || {}, { root });
+        }
+        return sendJson(res, 200, result);
+      } catch (e) {
+        const status = e.statusCode || 500;
+        if (status >= 500) console.error('[Postmark] 机构号查询接口异常:', e);
+        return sendJson(res, status, {
+          ok: false,
+          matched: false,
+          error: e.message || String(e),
+        });
       }
     }
 

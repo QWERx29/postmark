@@ -37,7 +37,7 @@
 
 | 优先级 | 类别 | 事项 | 现状 / 问题 | 建议做法 | 涉及文件 | 工作量 |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | 录入 | ✅ 保存并继续 | 保存后 `closeForm()`，下一张要重选省市区和日期 | 保留省 / 市 / 县 / 日期，只清空邮局名与戳号 | [js/form.js](js/form.js#L889-L897) | 小 |
+| P1 | 录入 | ✅ 保存并继续 | 保存后 `closeForm()`，下一张要重选省市区和日期 | 保留省 / 市 / 日期，区/县回到「请选择」，只清空邮局名与戳号 | [js/form.js](js/form.js#L889-L897) | 小 |
 | P1 | 录入 | ✅ 同网点识别 / 追加戳号 | 机构号由邮编 + 随机数生成，重复校验只比机构号，同网点易录成两条 | 按「省 + 市 + 县 + 邮局名」提示已有记录，可选追加戳号 / 编辑 | [js/form.js](js/form.js#L880-L887)、[js/store.js](js/store.js#L144-L154) | 中 |
 | P1 | 录入 | ✅ 草稿与快捷键 | 关闭表单即丢；无 Ctrl+S | localStorage 草稿 + 保存 / 关闭快捷键 | [js/form.js](js/form.js) | 小 |
 | P1 | 录入 | ✅ 扫码枪与条码校验 | 邮件号手输，工具页的校验算法未接入 | 输入框接收扫描枪，即时校验 | [js/mail-list.js](js/mail-list.js)、[js/tools.js](js/tools.js#L76-L195) | 小 |
@@ -82,6 +82,26 @@
 | P3 | 跨平台 | 对比工具去 exe 化 | `txt_compare.exe` 仅 Windows | JS 重写 diff，去掉 asarUnpack 特例 | [crawler-engine.js](crawler-engine.js#L1342-L1360) | 大 |
 | P3 | 健壮性 | 损坏恢复 | `_load` 的 catch 返回 `[]`，损坏表现为「记录全没了」 | 保留原始串并提示导出 / 恢复 | [js/store.js](js/store.js#L127-L129) | 小 |
 | P3 | 维护 | 临时文件清理 | `scripts/_tmp_*`、根目录 `.smoke-*`、`debug.log` | 清理并确认忽略规则 | 仓库根 | 小 |
+
+## P1 — 机构号（批量导入匹配后的遗留项）
+
+> 2026-11-25：机构号改为按网点名称查 11185。录入表单、JSON 导入、Excel 导入都已接入，
+> 本地「邮编 + 随机位 + 校验位」的造号逻辑已删除（`js/store.js` 的 `generateInstCode`）。
+> 导入时缺号的记录先按名称查一次；查不到 / 多候选 / 接口失败则留空并标 `instCodePending`。
+> 以下为尚未处理的部分。
+
+| 优先级 | 类别 | 事项 | 现状 / 问题 | 建议做法 | 涉及文件 | 工作量 |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | 机构号 | 待核记录无界面入口 | 未匹配的记录只留 `instCodePending` 标记，应用内没有筛选 / 补录界面，目前靠离线清单 `output/instcode-fix/pending-review.csv` | 记录列表加「待核」筛选 + 行内补录机构号（用 `OrgCode.lookupByCode` 校验） | [js/app.js](js/app.js)、[js/record-detail.js](js/record-detail.js) | 中 |
+| P1 | 机构号 | 导入查询不可取消 | 导入时逐条查 11185，几百条要数分钟，只借启动遮罩显示进度，不能中途停止 | 加取消按钮 + 并发上限，失败条目重试一次 | [js/app.js](js/app.js) | 中 |
+| P1 | 机构号 | 空码记录的去重 | `planImport` 只按 id / 机构号判重，空码记录只能靠 id，同网点同日期可能重复入库 | 空码时回退到「省 + 市 + 县 + 网点名 + 盖销日期」 | [js/store.js](js/store.js) | 中 |
+| P2 | 机构号 | 空码记录的图片命名 | `img-naming` 以机构号打头，空码会生成「_日期_网点_序号」这种缺前缀的文件名 | 上传前提示先补机构号，或空码时改用记录 id 前缀 | [js/img-naming.js](js/img-naming.js)、[js/image-upload.js](js/image-upload.js) | 小 |
+| P2 | 机构号 | 表单对空码的硬拦截 | 空码记录进编辑页，保存时要求 8 位数字，不补码不能保存 | 允许「暂存待核」，或保存前自动按名称查一次 | [js/form.js](js/form.js) | 小 |
+| P3 | 机构号 | 回收站记录未校正 | 回收站那 1 条仍是旧随机码（长寿路邮政支局 `35000447`） | 恢复时按名称重查一次 | [js/store.js](js/store.js) | 小 |
+
+> 一次性校正工具（2026-11-25 全量刷 1346 条时写的，保留可复用）：
+> `scripts/fix-instcode.js` 分批查询并产出修正 JSON / 报告 / 变更日志；
+> `scripts/analyze-instcode-pending.js` 对待核记录做规则试算与冲突检查。
 
 ## 不建议现在做
 

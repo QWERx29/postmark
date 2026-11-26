@@ -1,7 +1,7 @@
 /**
  * 工具箱 — 常用小工具集
  * =======================
- * 依赖: RecordStore (机构号生成), PostmarkData (数据查询)
+ * 依赖: RecordStore / PostmarkData / PODatabase / OrgCode
  * 独立初始化，由 app.js 协调页面切换
  */
 (function () {
@@ -14,61 +14,743 @@
   let refreshRandomPO = () => {};
 
   // ============================================================
-  // 工具1: 机构号生成器
+  // 工具1: 机构号查询
   // ============================================================
+  /**
+   * 选省 / 市 / 县并输入网点名称，按 11185 网点数据查出真实机构号。
+   * 名称候选与「录入日戳」同源（PODatabase 网点参考库）；
+   * 查询本身由服务端代发（见 orgcode.js），这里只管交互。
+   */
   function initInstCodeTool() {
-    const input = $('tool-inst-input');
-    const btn = $('tool-inst-gen');
+    const provSel = $('tool-inst-prov');
+    const citySel = $('tool-inst-city');
+    const distSel = $('tool-inst-district');
+    const branchSel = $('tool-inst-branch');
+    const nameGroup = $('tool-inst-name-group');
+    const nameInput = $('tool-inst-name');
+    const btn = $('tool-inst-query');
     const result = $('tool-inst-result');
     const codeEl = $('tool-inst-code');
-    const listEl = $('tool-inst-list');
+    const detailEl = $('tool-inst-detail');
 
-    if (!btn) return;
+    if (!btn || !nameInput) return;
 
-    const history = JSON.parse(sessionStorage.getItem('tool_inst_history') || '[]');
+    let suggestTimer = null;
+    let suggestEl = null;
 
-    function renderHistory() {
-      listEl.innerHTML = history.length === 0
-        ? '<span style="color:#bbb;font-size:12px;">暂无历史</span>'
-        : history.slice().reverse().slice(0, 20).map(h =>
-            `<div class="tool-history-item">
-              <code style="font-size:15px;font-weight:600;color:#00991A;letter-spacing:2px;">${h.code}</code>
-              <span class="tool-hi-time">← ${h.postal}</span>
-            </div>`
-          ).join('');
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s == null ? '' : String(s);
+      return d.innerHTML;
     }
 
-    btn.addEventListener('click', () => {
-      const raw = input.value.trim();
-      if (!/^\d{6}$/.test(raw)) {
-        codeEl.textContent = '请输入 6 位数字邮编';
-        codeEl.style.color = '#ff4d4f';
-        result.style.display = 'flex';
-        result.style.borderColor = '#ffa39e';
-        result.style.background = '#fff2f0';
-        return;
+    // ---- 省 / 市 / 县联动（与录入表单同一套行政区数据） ----
+    function populateProvinces() {
+      provSel.innerHTML = '<option value="">请选择省份</option>' +
+        PostmarkData.getAllProvinces()
+          .map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`)
+          .join('');
+    }
+
+    /** 分公司 = 省级分公司，选项与省份一一对应（港澳台没有对应分公司，不列） */
+    function populateBranches() {
+      if (!branchSel) return;
+      const skip = ['香港特别行政区', '澳门特别行政区', '台湾省'];
+      branchSel.innerHTML = '<option value="">按分公司筛选（可选）</option>' +
+        PostmarkData.getAllProvinces()
+          .filter(p => !skip.includes(p.name))
+          .map(p => `<option value="${esc(p.name)}分公司">${esc(p.name)}分公司</option>`)
+          .join('');
+    }
+
+    /** 分公司选中时，省 / 市 / 县 三级让位（二选一） */
+    function setRegionMode(useBranch) {
+      const disabled = Boolean(useBranch);
+      provSel.disabled = disabled;
+      citySel.disabled = disabled || !provSel.value;
+      distSel.disabled = disabled || !citySel.value;
+    }
+
+    function populateCities() {
+      const province = provSel.value;
+      citySel.innerHTML = `<option value="">${province ? '全部城市' : '请先选择省份'}</option>`;
+      citySel.disabled = Boolean(branchSel && branchSel.value) || !province;
+      if (province) {
+        PostmarkData.getProvinceCityNames(province)
+          .forEach(c => { citySel.innerHTML += `<option value="${esc(c)}">${esc(c)}</option>`; });
       }
+    }
+
+    function populateDistricts() {
+      const city = citySel.value;
+      distSel.innerHTML = `<option value="">${city ? '全部区县' : '请先选择市'}</option>`;
+      distSel.disabled = Boolean(branchSel && branchSel.value) || !city;
+      if (city) {
+        PostmarkData.getDistricts(city)
+          .forEach(d => { distSel.innerHTML += `<option value="${esc(d)}">${esc(d)}</option>`; });
+      }
+    }
+
+    // ---- 网点候选：与「录入日戳」同源（PODatabase），省 / 市 / 县限制候选范围 ----
+    function ensureSuggestionsEl() {
+      if (!suggestEl && nameGroup) {
+        suggestEl = document.createElement('div');
+        suggestEl.id = 'tool-inst-suggestions';
+        suggestEl.className = 'po-suggestions';
+        nameGroup.appendChild(suggestEl);
+      }
+      return suggestEl;
+    }
+
+    function hideSuggestions() {
+      if (suggestEl) {
+        suggestEl.style.display = 'none';
+        suggestEl.innerHTML = '';
+      }
+    }
+
+    /** 选中的分公司对应的省（未选分公司时返回空串） */
+    function branchProvince() {
+      if (!branchSel || !branchSel.value) return '';
+      return branchSel.value.replace(/分公司$/, '');
+    }
+
+    function currentFilter() {
+      const branchProv = branchProvince();
+      if (branchProv) return { province: branchProv, city: '', district: '' };
+      return { province: provSel.value, city: citySel.value, district: distSel.value };
+    }
+
+    /**
+     * 候选网点：2 字以上按名称匹配（同「录入日戳」），再用省 / 市 / 县收窄；
+     * 关键字不足 2 字但已选行政区时，列出该辖区的网点供挑选。
+     */
+    function findCandidates(keyword) {
+      if (typeof PODatabase === 'undefined') return [];
+      const filter = currentFilter();
+      const kw = String(keyword || '').trim();
+
+      if (kw.length >= 2) {
+        const region = {};
+        if (filter.province) region.province = filter.province;
+        if (filter.city) region.city = filter.city;
+        const pool = PODatabase.searchByName(kw, 50, region);
+        if (!filter.district) return pool.slice(0, 8);
+        const strict = pool.filter(r => r.district === filter.district);
+        // 参考库的区县写法未必与行政区划表一致：按区县查空了就放宽到市
+        return (strict.length ? strict : pool).slice(0, 8);
+      }
+
+      if (!filter.province && !filter.city) return [];
+      const base = {
+        province: filter.province,
+        city: filter.city,
+        limit: 8,
+        includeHistory: false,
+      };
+      let found = PODatabase.search({ ...base, district: filter.district });
+      if (found.length === 0 && filter.district) found = PODatabase.search(base);
+      return found;
+    }
+
+    function showSuggestions(list) {
+      const container = ensureSuggestionsEl();
+      if (!container) return;
+      if (!list || list.length === 0) { hideSuggestions(); return; }
+
+      container.innerHTML = '<div class="po-suggestions-header">候选网点（点击选择）：</div>';
+      list.forEach((c) => {
+        const item = document.createElement('div');
+        item.className = 'po-suggestion-item';
+        // 直辖市参考库把区县写进「市」，映射后省 / 市 同名的部分只留一次
+        const city = PostmarkData.normalizeMunicipalityCity(c.province, c.city);
+        const loc = [c.province, city, c.district].filter(Boolean)
+          .filter((p, i, arr) => p !== arr[i - 1])
+          .join('/');
+        item.innerHTML =
+          `<span class="po-si-name">${esc(c.name)}</span>` +
+          `<span class="po-si-code">${esc(c.postalCode || '')}</span>` +
+          `<span class="po-si-loc">${esc(loc)}</span>`;
+        // mousedown：抢在 blur 之前处理，否则先收起就没得点了
+        item.addEventListener('mousedown', (e) => { e.preventDefault(); applyCandidate(c); });
+        container.appendChild(item);
+      });
+      container.style.display = 'block';
+    }
+
+    /** 选中候选：省 / 市 / 县一并补齐（与录入日戳一致）；分公司模式下只填名称 */
+    function applyCandidate(c) {
+      if (!branchProvince() && c.province) {
+        if (provSel.value !== c.province) {
+          provSel.value = c.province;
+          populateCities();
+        }
+        const city = PostmarkData.normalizeMunicipalityCity(c.province, c.city);
+        if (city && citySel.value !== city) {
+          citySel.value = city;
+          populateDistricts();
+        }
+        if (c.district && distSel.value !== c.district) {
+          distSel.value = c.district;
+        }
+      }
+      nameInput.value = c.name || '';
+      hideSuggestions();
+      runQuery();
+    }
+
+    function refreshSuggestions() {
+      const filter = currentFilter();
+      const query = nameInput.value.trim();
+      // 关键字太短又没有行政区条件时，全库扫描没有意义
+      if (query.length < 2 && !filter.province && !filter.city) { hideSuggestions(); return; }
+      showSuggestions(findCandidates(query));
+    }
+
+    function showMessage(text, kind) {
+      result.style.display = 'none';
+      detailEl.style.display = 'block';
+      detailEl.innerHTML = `<span class="is-${kind || 'warn'}">${esc(text)}</span>`;
+    }
+
+    /** 省 / 市 / 县或名称一变，上一次的查询结果就不再对应，先收起来 */
+    function clearResult() {
+      result.style.display = 'none';
+      detailEl.style.display = 'none';
+      detailEl.innerHTML = '';
+      detailEl._candidates = [];
+    }
+
+    function showResult(res) {
+      result.style.display = 'flex';
       result.style.borderColor = '#b7eb8f';
       result.style.background = '#f6ffed';
       codeEl.style.color = '#00991A';
-      const code = RecordStore.generateInstCode(raw);
-      codeEl.textContent = code;
-      result.style.display = 'flex';
-      history.push({ postal: raw, code, time: new Date().toLocaleTimeString() });
-      sessionStorage.setItem('tool_inst_history', JSON.stringify(history));
-      renderHistory();
+      codeEl.textContent = res.orgCode;
+
+      detailEl.style.display = 'block';
+      detailEl.innerHTML =
+        `<strong>${esc(res.orgName)}</strong><br>`
+        + `${esc(res.orgAddress)}`;
+    }
+
+    function showCandidates(res) {
+      result.style.display = 'none';
+      detailEl.style.display = 'block';
+      const head = `<span class="is-warn">${esc(res.message || '没有找到匹配的网点')}</span>`;
+      const candidates = res.candidates || [];
+      const list = candidates.map((c, i) =>
+        `<button type="button" class="tool-inst-candidate" data-idx="${i}">`
+        + `${esc(c.orgCode)} · ${esc(c.orgName)} · ${esc(c.orgAddress)}</button>`
+      ).join('');
+      detailEl.innerHTML = head + list;
+      detailEl._candidates = candidates;
+    }
+
+    // 候选点击：直接采用该网点的机构号
+    detailEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.tool-inst-candidate');
+      if (!btn) return;
+      const list = detailEl._candidates || [];
+      const picked = list[Number(btn.dataset.idx)];
+      if (!picked) return;
+      showResult({
+        orgCode: picked.orgCode,
+        orgName: picked.orgName,
+        orgAddress: picked.orgAddress,
+        postalCode: String(picked.orgCode || '').slice(0, 6),
+      });
     });
+
+    async function runQuery() {
+      hideSuggestions();
+      const region = currentFilter();
+      const name = nameInput.value.trim();
+
+      if (!region.province) { showMessage('请先选择省份，或选择一个分公司'); return; }
+      if (name.length < 2) { showMessage('请输入至少 2 个字的网点名称'); return; }
+
+      const payload = {
+        province: region.province,
+        city: region.city,
+        district: region.district,
+        name,
+      };
+      // 只按分公司（省）筛选时，查询半径要放大到覆盖全省
+      if (branchProvince()) payload.radius = 600000;
+
+      btn.disabled = true;
+      const label = btn.textContent;
+      btn.textContent = '查询中…';
+      try {
+        const res = await OrgCode.lookup(payload);
+        if (!res || res.ok === false) {
+          showMessage((res && (res.message || res.error)) || '查询失败');
+          return;
+        }
+        if (res.matched && res.orgCode) {
+          showResult(res);
+        } else {
+          showCandidates(res);
+        }
+      } catch (e) {
+        showMessage('查询失败：' + (e && e.message ? e.message : '网络异常'));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    }
+
+    // ---- 事件（候选交互与「录入日戳」同款：300ms 防抖 + 失焦延迟收起） ----
+    provSel.addEventListener('change', () => {
+      // 选了省 / 市 / 县就不再按分公司筛选
+      if (branchSel && branchSel.value) {
+        branchSel.value = '';
+        setRegionMode(false);
+      }
+      clearResult();
+      populateCities();
+      populateDistricts();
+      refreshSuggestions();
+    });
+    citySel.addEventListener('change', () => {
+      clearResult();
+      populateDistricts();
+      refreshSuggestions();
+    });
+    distSel.addEventListener('change', () => {
+      clearResult();
+      refreshSuggestions();
+    });
+
+    if (branchSel) {
+      branchSel.addEventListener('change', () => {
+        clearResult();
+        if (branchSel.value) {
+          // 分公司与省市县二选一：选分公司时清空三级
+          provSel.value = '';
+          populateCities();
+          populateDistricts();
+          setRegionMode(true);
+        } else {
+          setRegionMode(false);
+        }
+        refreshSuggestions();
+      });
+    }
+
+    nameInput.addEventListener('input', () => {
+      clearResult();
+      clearTimeout(suggestTimer);
+      suggestTimer = setTimeout(refreshSuggestions, 300);
+    });
+    nameInput.addEventListener('focus', refreshSuggestions);
+    nameInput.addEventListener('blur', () => { setTimeout(hideSuggestions, 200); });
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { clearTimeout(suggestTimer); runQuery(); }
+    });
+    btn.addEventListener('click', runQuery);
+
+    populateProvinces();
+    populateBranches();
+    populateCities();
+    populateDistricts();
+    setRegionMode(false);
+  }
+
+  // ============================================================
+  // 工具1b: 按机构号查网点
+  // ============================================================
+  /**
+   * 输入 8 位机构号，返回网点名称、所属省 / 市 / 区与地址。
+   * 省市区由「省名 + 地址」在行政区划表里反查（接口的 cityName 常为空）。
+   */
+  function initOrgCodeToOfficeTool() {
+    const input = $('tool-orgcode-input');
+    const btn = $('tool-orgcode-query');
+    const result = $('tool-orgcode-result');
+    const nameEl = $('tool-orgcode-name');
+    const detailEl = $('tool-orgcode-detail');
+
+    if (!input || !btn) return;
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s == null ? '' : String(s);
+      return d.innerHTML;
+    }
+
+    function showMessage(text) {
+      result.style.display = 'none';
+      detailEl.style.display = 'block';
+      detailEl.innerHTML = `<span class="is-warn">${esc(text)}</span>`;
+    }
+
+    function showOffice(res) {
+      const region = OrgCode.regionFromAddress(res.provName, res.orgAddress);
+      const loc = [region.province, region.city, region.district].filter(Boolean)
+        .filter((p, i, arr) => p !== arr[i - 1])
+        .join(' / ');
+
+      result.style.display = 'flex';
+      nameEl.textContent = res.orgName || '';
+      detailEl.style.display = 'block';
+      detailEl.innerHTML =
+        `机构号 ${esc(res.orgCode)}<br>`
+        + `所属：${esc(loc || '—')}<br>`
+        + `地址：${esc(res.orgAddress || '—')}`;
+    }
+
+    async function run() {
+      const code = input.value.trim();
+      if (!/^\d{8}$/.test(code)) { showMessage('请输入 8 位数字机构号'); return; }
+
+      btn.disabled = true;
+      const label = btn.textContent;
+      btn.textContent = '查询中…';
+      try {
+        const res = await OrgCode.lookupByCode(code);
+        if (!res || res.ok === false) {
+          showMessage((res && (res.message || res.error)) || '查询失败');
+          return;
+        }
+        if (res.matched && res.orgName) showOffice(res);
+        else showMessage(res.message || '没有找到该机构号对应的网点');
+      } catch (e) {
+        showMessage('查询失败：' + (e && e.message ? e.message : '网络异常'));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    }
 
     input.addEventListener('input', () => {
       input.value = input.value.replace(/\D/g, '');
+      result.style.display = 'none';
+      detailEl.style.display = 'none';
     });
-
-    // Enter 键触发
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') btn.click();
+      if (e.key === 'Enter') run();
+    });
+    btn.addEventListener('click', run);
+  }
+
+  // ============================================================
+  // 工具1c: 按邮编查机构列表（支持 * 模糊位）
+  // ============================================================
+  /**
+   * 输入 6 位邮编，可用 * 代表 0-9（最多 2 位），把展开后的每个邮编都试一遍 00~99 后缀。
+   * 机构号 = 邮编 + 2 位序号，所以一个邮编要查 100 次；主题邮局不在 orgType 5 里，
+   * 每个有命中的邮编再用一次邻近查询补上，避免再扫 100 次。
+   */
+  function initPostalSweepTool() {
+    const input = $('tool-postal-input');
+    const btn = $('tool-postal-query');
+    const progressEl = $('tool-postal-progress');
+    const resultEl = $('tool-postal-result');
+
+    if (!input || !btn || !resultEl) return;
+
+    const MAX_WILDCARDS = 2;
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    let runSeq = 0;
+    let activeRun = null;
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s == null ? '' : String(s);
+      return d.innerHTML;
+    }
+
+    function setProgress(text) {
+      if (progressEl) progressEl.textContent = text || '';
+    }
+
+    function showNote(text) {
+      resultEl.style.display = 'block';
+      resultEl.innerHTML = `<p class="tool-postal-summary">${esc(text)}</p>`;
+    }
+
+    /**
+     * 解析邮编模式：数字、*、[0-2] / [05] / [0-2,5] 各算一位，共 6 位。
+     * 返回 { positions, flexible } 或 { error }。
+     */
+    function parsePattern(pattern) {
+      const positions = [];
+      let i = 0;
+
+      while (i < pattern.length) {
+        const ch = pattern[i];
+
+        if (ch === '[') {
+          const end = pattern.indexOf(']', i + 1);
+          if (end < 0) return { error: '方括号没有闭合' };
+
+          const body = pattern.slice(i + 1, end);
+          const set = new Set();
+          for (const part of body.split(',')) {
+            const piece = part.trim();
+            if (!piece) continue;
+            const range = /^(\d)\s*-\s*(\d)$/.exec(piece);
+            if (range) {
+              const from = Number(range[1]);
+              const to = Number(range[2]);
+              if (from > to) return { error: `区间「${piece}」的起点大于终点` };
+              for (let digit = from; digit <= to; digit++) set.add(digit);
+            } else if (/^\d+$/.test(piece)) {
+              for (const digit of piece) set.add(Number(digit));
+            } else {
+              return { error: `无法识别「${piece}」` };
+            }
+          }
+          if (!set.size) return { error: '方括号里没有数字' };
+
+          positions.push([...set].sort((a, b) => a - b));
+          i = end + 1;
+        } else if (ch === '*') {
+          positions.push([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+          i++;
+        } else if (/\d/.test(ch)) {
+          positions.push([Number(ch)]);
+          i++;
+        } else {
+          return { error: `不支持的字符「${ch}」` };
+        }
+      }
+
+      if (positions.length !== 6) return { error: '邮编需要 6 位（方括号算一位）' };
+      const flexible = positions.filter((set) => set.length > 1).length;
+      return { positions, flexible };
+    }
+
+    /** 按位展开成所有可能的邮编（升序） */
+    function expandPositions(positions) {
+      let out = [''];
+      for (const set of positions) {
+        const next = [];
+        for (const prefix of out) {
+          for (const digit of set) next.push(prefix + digit);
+        }
+        out = next;
+      }
+      return out;
+    }
+
+    /** 结果按邮编分组，每组一张表 */
+    function renderGrouped(items, note) {
+      resultEl.style.display = 'block';
+      if (!items.length) {
+        resultEl.innerHTML = `<p class="tool-postal-summary">${esc(note || '没有查到机构')}</p>`;
+        return;
+      }
+
+      const groups = new Map();
+      items.forEach((it) => {
+        const postalCode = String(it.orgCode || '').slice(0, 6);
+        if (!groups.has(postalCode)) groups.set(postalCode, []);
+        groups.get(postalCode).push(it);
+      });
+
+      const postalCodes = [...groups.keys()].sort();
+      let html = `<p class="tool-postal-summary">共 ${items.length} 个机构，覆盖 ${postalCodes.length} 个邮编`
+        + `${note ? '，' + esc(note) : ''}</p>`;
+
+      postalCodes.forEach((postalCode) => {
+        const rows = groups.get(postalCode).map((it) => `
+          <tr>
+            <td class="tool-postal-code">${esc(it.orgCode)}</td>
+            <td>${esc(it.orgName)}${it.orgType === '9' ? '<span class="tool-postal-tag">主题邮局</span>' : ''}</td>
+            <td class="tool-postal-addr">${esc(it.orgAddress)}</td>
+          </tr>`).join('');
+        html += `<div class="tool-postal-group">
+          <p class="tool-postal-group-title">邮编 ${esc(postalCode)} · ${groups.get(postalCode).length} 个</p>
+          <table class="tool-postal-table">
+            <thead><tr><th style="width:110px;">机构号</th><th style="width:180px;">网点名称</th><th>地址</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+      });
+
+      resultEl.innerHTML = html;
+    }
+
+    /** 单个后缀查询：被限流时退避重试 */
+    async function lookupOne(code) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await OrgCode.lookupByCode(code, { orgTypes: ['5'] });
+        if (res && res.ok === false && res.reason === 'throttled') {
+          await sleep(700 * (attempt + 1));
+          continue;
+        }
+        return res;
+      }
+      return { ok: false, matched: false, reason: 'throttled', message: '接口繁忙，未能完成查询' };
+    }
+
+    async function run() {
+      const pattern = input.value.trim();
+      const parsed = parsePattern(pattern);
+      if (parsed.error) {
+        showNote(parsed.error);
+        return;
+      }
+      if (parsed.flexible > MAX_WILDCARDS) {
+        showNote(`最多支持 ${MAX_WILDCARDS} 位模糊（* 或 [0-2] 都算一位）`);
+        return;
+      }
+
+      const postalCodes = expandPositions(parsed.positions);
+      const totalCodes = postalCodes.length * 100;
+
+      // 模糊位多时请求量大，先确认一次
+      if (totalCodes > 2000 && typeof Dialog !== 'undefined' && Dialog.confirm) {
+        const ok = await Dialog.confirm(
+          `${pattern} 会展开成 ${postalCodes.length} 个邮编、共 ${totalCodes} 个机构号，`
+          + '预计需要数分钟，期间可点「停止」。是否继续？'
+        );
+        if (!ok) return;
+      }
+
+      if (activeRun) activeRun.cancelled = true;
+      const seq = ++runSeq;
+      const myRun = { cancelled: false };
+      activeRun = myRun;
+
+      btn.textContent = '停止';
+      btn.disabled = false;
+      resultEl.style.display = 'none';
+      setProgress(`0 / ${totalCodes}`);
+
+      const codes = [];
+      postalCodes.forEach((postalCode) => {
+        for (let i = 0; i < 100; i++) codes.push(postalCode + String(i).padStart(2, '0'));
+      });
+
+      // 请求越多越激进：小批量稳一点，大批量多开几路
+      const concurrency = totalCodes > 2000 ? 8 : (totalCodes > 200 ? 6 : 4);
+      const gap = totalCodes > 2000 ? 0 : 40;
+
+      const found = new Map();
+      let next = 0;
+      let done = 0;
+      let throttled = false;
+      let errors = 0;
+      let lastPaint = 0;
+
+      async function worker() {
+        while (true) {
+          if (myRun.cancelled) return;
+          const index = next++;
+          if (index >= codes.length) return;
+          const code = codes[index];
+
+          let res = null;
+          try {
+            res = await lookupOne(code);
+          } catch (e) {
+            res = null;
+          }
+          if (myRun.cancelled) return;
+
+          done++;
+          if (res && res.matched) found.set(res.orgCode + '|' + (res.orgType || ''), res);
+          else if (res && res.reason === 'throttled') throttled = true;
+          else if (!res || res.ok === false) errors++;
+
+          const now = Date.now();
+          if (done % 5 === 0 || now - lastPaint > 120) {
+            lastPaint = now;
+            setProgress(`${done} / ${totalCodes}`);
+          }
+          if (gap) await sleep(gap);
+        }
+      }
+
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      if (seq !== runSeq) return; // 已被新查询取代
+
+      let stopped = myRun.cancelled;
+
+      // 主题邮局：每个有命中的邮编用一次邻近查询补全
+      if (!stopped) {
+        const seeds = new Map();
+        found.forEach((item) => {
+          const postalCode = String(item.orgCode || '').slice(0, 6);
+          if (item.latitude && item.longitude && !seeds.has(postalCode)) seeds.set(postalCode, item);
+        });
+
+        const seedList = [...seeds.entries()];
+        let seedIndex = 0;
+        let themeDone = 0;
+
+        async function themeWorker() {
+          while (true) {
+            if (myRun.cancelled || seq !== runSeq) return;
+            const index = seedIndex++;
+            if (index >= seedList.length) return;
+            const [postalCode, seed] = seedList[index];
+            try {
+              const theme = await OrgCode.themeByPostal({
+                postalCode,
+                latitude: seed.latitude,
+                longitude: seed.longitude,
+              });
+              (theme && Array.isArray(theme.items) ? theme.items : []).forEach((item) => {
+                // 同一机构号可能同时有营业网点与主题邮局两条记录，按「机构号 + 类型」区分
+                const key = item.orgCode + '|' + (item.orgType || '');
+                if (!found.has(key)) found.set(key, item);
+              });
+            } catch (e) {
+              // 单个邮编的主题邮局查询失败不影响主列表
+            }
+            themeDone++;
+            setProgress(`主题邮局 ${themeDone} / ${seedList.length}`);
+            await sleep(30);
+          }
+        }
+
+        await Promise.all([themeWorker(), themeWorker(), themeWorker()]);
+      }
+      if (seq !== runSeq) return;
+
+      stopped = stopped || myRun.cancelled;
+      if (activeRun === myRun) activeRun = null;
+
+      const items = [...found.values()].sort((a, b) =>
+        a.orgCode.localeCompare(b.orgCode) || String(a.orgType).localeCompare(String(b.orgType))
+      );
+
+      btn.textContent = '查询';
+      btn.disabled = false;
+      setProgress('');
+
+      const notes = [];
+      if (stopped) notes.push('已停止，结果不完整');
+      if (throttled) notes.push('部分后缀因接口繁忙未查到');
+      if (errors) notes.push(`${errors} 次请求失败`);
+      renderGrouped(items, notes.join('；'));
+    }
+
+    btn.addEventListener('click', () => {
+      // 运行中再点一次 = 停止（保留已查到的结果）
+      if (activeRun) {
+        activeRun.cancelled = true;
+        btn.textContent = '停止中…';
+        btn.disabled = true;
+        return;
+      }
+      run();
     });
 
-    renderHistory();
+    input.addEventListener('input', () => {
+      input.value = input.value.replace(/[^\d*\[\],-]/g, '');
+      resultEl.style.display = 'none';
+      setProgress('');
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !activeRun) run();
+    });
   }
 
   // ============================================================
@@ -719,8 +1401,8 @@
   // ============================================================
   // 工具4: 网点检索
   // ============================================================
-  /** 未指定省级行政区时的展示上限；指定省份后不再截断 */
-  const SEARCH_LIMIT = 200;
+  /** 每页展示的网点数（检索结果分页展示，不再整体截断） */
+  const PO_SEARCH_PAGE_SIZE = 20;
 
   // ---- 网点详情弹窗用的模块级小工具 ----
 
@@ -880,12 +1562,21 @@
     const bodyEl = $('tool-po-search-body');
     const metaEl = $('tool-po-search-meta');
     const emptyEl = $('tool-po-search-empty');
+    const tableWrap = $('tool-po-search-table-wrap');
+    const pagerEl = $('po-search-pager');
+    const pagerInfoEl = $('po-search-pager-info');
+    const pagerPrev = $('btn-po-search-prev');
+    const pagerNext = $('btn-po-search-next');
 
     if (!provinceSel) return;
 
     let debounceTimer = null;
-    /** 当前表格里的结果，点击「网点名称」时按 data-idx 取（避免把整条记录塞进 DOM） */
+    /** 当前检索的全部结果（分页展示）；点击「网点名称」时按 data-idx 取，避免把整条记录塞进 DOM */
     let lastResults = [];
+    /** 最近一次检索的汇总数据（总数 / 历史 / 已收集），翻页时复用，不重复统计 */
+    let lastSummary = null;
+    /** 当前页码（1 起）；筛选条件变化时回到第 1 页 */
+    let pageNo = 1;
 
     function esc(s) {
       const d = document.createElement('div');
@@ -926,7 +1617,9 @@
     }
 
     // ---- 执行检索 ----
+    /** 检索并回到第 1 页（筛选条件变化时调用） */
     function runSearch() {
+      pageNo = 1;
       const withHistory = !historyCb || historyCb.checked;
       const query = {
         province: provinceSel.value,
@@ -936,32 +1629,52 @@
         keyword: keywordInput.value.trim(),
         // 历史归档（base_old）默认一起检索；取消勾选就只看当前有效网点
         includeHistory: withHistory,
-        // 已指定省级行政区时不再截断，有多少展示多少
-        limit: provinceSel.value ? Number.MAX_SAFE_INTEGER : SEARCH_LIMIT,
+        // 分页展示：检索结果不再截断，由 renderResults 每页取 20 条
+        limit: Number.MAX_SAFE_INTEGER,
       };
       const results = PODatabase.search(query);
       const total = PODatabase.count();
       const historyTotal = PODatabase.historyCount();
 
-      if (results.length === 0) {
-        lastResults = [];
+      let collectedCount = 0;
+      let historyCount = 0;
+      results.forEach((r) => {
+        if (!r.historical && isCollected(r)) collectedCount++;
+        if (r.historical) historyCount++;
+      });
+
+      lastResults = results;
+      lastSummary = { total, historyTotal, withHistory, collectedCount, historyCount };
+      renderResults();
+    }
+
+    /** 按当前页码渲染结果表格 + 底部分页 */
+    function renderResults() {
+      if (!lastSummary) return;
+      const { total, historyTotal, withHistory, collectedCount, historyCount } = lastSummary;
+
+      if (lastResults.length === 0) {
         bodyEl.innerHTML = '';
         emptyEl.style.display = 'block';
         emptyEl.textContent = total === 0
           ? '暂无网点数据，请确保 base 目录有数据并重启应用'
           : '没有符合条件的网点';
         metaEl.textContent = `网点总数 ${total} 条` + metaHistoryNote(historyTotal, withHistory);
+        if (pagerEl) pagerEl.hidden = true;
         return;
       }
 
-      lastResults = results;
-      let collectedCount = 0;
-      let historyCount = 0;
-      const rows = results.map((r, idx) => {
+      const totalPages = Math.max(1, Math.ceil(lastResults.length / PO_SEARCH_PAGE_SIZE));
+      if (pageNo > totalPages) pageNo = totalPages;
+      if (pageNo < 1) pageNo = 1;
+      const start = (pageNo - 1) * PO_SEARCH_PAGE_SIZE;
+      const pageResults = lastResults.slice(start, start + PO_SEARCH_PAGE_SIZE);
+
+      bodyEl.innerHTML = pageResults.map((r, i) => {
+        // data-idx 用全量结果里的下标，详情弹窗仍按 lastResults 取
+        const idx = start + i;
         // 省 + 区县 + 名称 + 邮编 与已收集记录一致的 POST 网点，名称标绿
         const hit = !r.historical && isCollected(r);
-        if (hit) collectedCount++;
-        if (r.historical) historyCount++;
         const badge = r.historical
           ? `<span class="po-history" title="${esc(historyTitle(r))}">历史</span>`
           : '';
@@ -978,12 +1691,18 @@
       }).join('');
 
       emptyEl.style.display = 'none';
-      const limitNote = provinceSel.value ? '' : `（最多显示 ${SEARCH_LIMIT} 条）`;
-      metaEl.textContent = `网点总数 ${total} 条，匹配 ${results.length} 条${limitNote}`
+      metaEl.textContent = `网点总数 ${total} 条，匹配 ${lastResults.length} 条`
         + (historyCount > 0 ? `，其中历史归档 ${historyCount} 条` : '')
         + (collectedCount > 0 ? `，${collectedCount} 条已收集` : '')
         + metaHistoryNote(historyTotal, withHistory);
-      bodyEl.innerHTML = rows;
+
+      if (pagerEl) {
+        pagerEl.hidden = false;
+        if (pagerInfoEl) pagerInfoEl.textContent = `第 ${pageNo} / ${totalPages} 页 · 共 ${lastResults.length} 条`;
+        if (pagerPrev) pagerPrev.disabled = pageNo <= 1;
+        if (pagerNext) pagerNext.disabled = pageNo >= totalPages;
+      }
+      if (tableWrap) tableWrap.scrollTop = 0;
     }
 
     /** 历史归档的提示语（取消勾选时说明为什么看不到旧网点） */
@@ -1033,6 +1752,23 @@
       populateDistricts();
       runSearch();
     });
+
+    // 底部分页：上一页 / 下一页
+    if (pagerPrev) {
+      pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        renderResults();
+      });
+    }
+    if (pagerNext) {
+      pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(lastResults.length / PO_SEARCH_PAGE_SIZE));
+        if (pageNo >= totalPages) return;
+        pageNo++;
+        renderResults();
+      });
+    }
 
     // 单击「网点名称」→ 弹出该网点的详细信息
     bodyEl.addEventListener('click', (e) => {
@@ -1290,6 +2026,8 @@
   }
   function init() {
     initInstCodeTool();
+    initOrgCodeToOfficeTool();
+    initPostalSweepTool();
     initBarcodeTool();
     initBarcodeDisplayTool();
     initUprinsTool();

@@ -1400,6 +1400,22 @@ function getDistricts(cityName) {
   return DISTRICT_MAP[cityName] || [];
 }
 
+/**
+ * 直辖市在参考库与日戳记录里对「市」的写法不同：
+ *   参考库（base 导入后）：北京市 / 东城区 / 东城区
+ *   日戳记录与录入表单：  北京市 / 北京市 / 东城区
+ * 把参考库这一侧的值映射成记录口径（直辖市回填直辖市名），
+ * 供录入表单回填、参考库检索匹配使用；非直辖市原样返回。
+ * @param {string} provinceName  省名（可靠）
+ * @param {string} cityName      参考库 / 记录里的市名
+ * @returns {string}
+ */
+function normalizeMunicipalityCity(provinceName, cityName) {
+  const city = cityName == null ? '' : String(cityName);
+  if (!city) return '';
+  return MUNICIPALITIES.includes(provinceName) ? provinceName : city;
+}
+
 // ============================================================
 // 4. 数据访问接口 (DataProvider)
 // ============================================================
@@ -1498,6 +1514,15 @@ const PostmarkData = {
   /** 获取区县列表 */
   getDistricts(cityName) {
     return getDistricts(cityName);
+  },
+
+  /**
+   * 参考库的「市」→ 日戳记录口径。
+   * 直辖市的参考库把区县写进「市」（北京市 / 东城区 / 东城区），
+   * 记录按「北京市 / 北京市 / 东城区」存，这里统一回直辖市名。
+   */
+  normalizeMunicipalityCity(provinceName, cityName) {
+    return normalizeMunicipalityCity(provinceName, cityName);
   },
 
   /** 获取全国汇总（total 为各省网点总数之和，优先取邮政官网条数） */

@@ -239,7 +239,8 @@
         </div>
         <div class="form-group instcode-group">
           <label>机构号 <span class="required">*</span></label>
-          <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，自动生成" maxlength="8">
+          <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8">
+          <div id="f-instcode-hint" class="instcode-hint" style="display:none;"></div>
         </div>
       </div>
 
@@ -339,7 +340,7 @@
           <div id="f-photo-list" class="photo-list"></div>
           <div class="photo-actions">
             <button type="button" id="f-photo-add" class="btn-small">+ 上传图片</button>
-            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存</span>
+            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存。单击图片可选择戳的种类，不同种类以颜色区分。</span>
           </div>
           <input type="file" id="f-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
         </div>
@@ -348,13 +349,13 @@
       <!-- 备注 -->
       <div class="form-group">
         <label>备注</label>
-        <textarea id="f-notes" class="form-textarea" rows="3" placeholder="备注信息（选填）"></textarea>
+        <textarea id="f-notes" class="form-textarea" rows="3" placeholder="备注信息（选填，支持 Markdown）"></textarea>
       </div>
 
       <!-- 按钮 -->
       <div class="form-actions">
         <button type="button" id="f-cancel" class="btn-cancel">取消</button>
-        <button type="button" id="f-submit-continue" class="btn-secondary" title="保存后只保留省 / 市 / 县 / 日期，清空网点名称、邮编、机构号，继续录入下一张">保存并继续</button>
+        <button type="button" id="f-submit-continue" class="btn-secondary" title="保存后保留省 / 市 / 日期，区/县回到「请选择」，清空网点名称、邮编、机构号，继续录入下一张">保存并继续</button>
         <button type="submit" id="f-submit" class="btn-primary">保存</button>
       </div>
     </form>
@@ -515,6 +516,13 @@
       <button id="btn-meter-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
+  <div id="meter-pager" class="records-pager" hidden>
+    <span id="meter-pager-info"></span>
+    <div class="records-pager-actions">
+      <button type="button" id="btn-meter-prev" class="btn-small" title="上一页">← 上一页</button>
+      <button type="button" id="btn-meter-next" class="btn-small" title="下一页">下一页 →</button>
+    </div>
+  </div>
   <div id="meter-table-wrapper">
     <table id="meter-table">
       <thead>
@@ -525,9 +533,8 @@
           <th style="width:100px;">下环</th>
           <th style="width:100px;">表头</th>
           <th style="width:130px;">打印日期</th>
-          <th style="width:200px;">打印网点</th>
-          <th>备注</th>
-          <th style="width:96px;">操作</th>
+          <th>打印网点</th>
+          <th style="width:150px;">操作</th>
         </tr>
       </thead>
     </table>
@@ -540,9 +547,8 @@
           <col style="width:100px;">
           <col style="width:100px;">
           <col style="width:130px;">
-          <col style="width:200px;">
           <col>
-          <col style="width:96px;">
+          <col style="width:150px;">
         </colgroup>
         <tbody id="meter-tbody"></tbody>
       </table>
@@ -556,6 +562,14 @@
     <h2>邮戳图片</h2>
     <button id="btn-gallery-back" class="btn-secondary">← 返回</button>
   </div>
+  <div id="gallery-tabs" class="gallery-tabs" role="tablist" aria-label="图片类型">
+    <button type="button" class="gallery-tab active" data-gallery-tab="record" role="tab" aria-selected="true">
+      日戳图片<span class="gallery-tab-count" id="gallery-tab-count-record">0</span>
+    </button>
+    <button type="button" class="gallery-tab" data-gallery-tab="meter" role="tab" aria-selected="false">
+      邮资机图片<span class="gallery-tab-count" id="gallery-tab-count-meter">0</span>
+    </button>
+  </div>
   <div id="gallery-toolbar">
     <span id="gallery-count">共 0 张</span>
     <select id="f-gallery-province" class="form-select" title="按省份筛选">
@@ -565,6 +579,13 @@
            placeholder="搜索网点名称 / 机构号 / 邮编 / 戳号 / 型号 / 编号 / 备注" autocomplete="off">
     <label class="meter-sort-label" for="f-gallery-sort">排序</label>
     <select id="f-gallery-sort" class="form-select" title="选择排序方式"></select>
+  </div>
+  <div id="gallery-pager" class="records-pager" hidden>
+    <span id="gallery-pager-info"></span>
+    <div class="records-pager-actions">
+      <button type="button" id="btn-gallery-prev" class="btn-small" title="上一页">← 上一页</button>
+      <button type="button" id="btn-gallery-next" class="btn-small" title="下一页">下一页 →</button>
+    </div>
   </div>
   <div id="gallery-body">
     <div id="gallery-grid"></div>
@@ -833,7 +854,7 @@
 
       <div class="form-group">
         <label>备注</label>
-        <textarea id="mf-notes" class="form-textarea" rows="2" placeholder="备注信息（选填）"></textarea>
+        <textarea id="mf-notes" class="form-textarea" rows="2" placeholder="备注信息（选填，支持 Markdown）"></textarea>
       </div>
 
       <div class="form-actions">
@@ -882,7 +903,7 @@
         </div>
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="notes"> 备注</label>
-          <textarea id="bf-notes" class="form-textarea" rows="2" placeholder="新备注内容" disabled></textarea>
+          <textarea id="bf-notes" class="form-textarea" rows="2" placeholder="新备注内容（支持 Markdown）" disabled></textarea>
         </div>
       </div>
 
@@ -956,8 +977,8 @@
     <div class="tools-grid">
       <button type="button" class="tool-entry" data-tool="inst">
         <span class="tool-entry-text">
-          <strong>机构号生成器</strong>
-          <small>根据 6 位邮政编码生成 8 位机构号</small>
+          <strong>机构号查询</strong>
+          <small>按名称查机构号、按机构号反查网点、按邮编列机构</small>
         </span>
         <span class="tool-entry-arrow">→</span>
       </button>
@@ -997,32 +1018,82 @@
   </div>
 </div>
 
-<!-- ===== 工具箱 · 机构号生成器 ===== -->
+<!-- ===== 工具箱 · 机构号查询 ===== -->
 <div id="tool-inst-page" class="tool-page" style="display:none;">
   <div class="tool-page-header">
-    <h2>工具箱 · 机构号生成器</h2>
+    <h2>工具箱 · 机构号查询</h2>
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
       <div class="tool-card-header">
-        <h3>机构号生成器</h3>
+        <h3>机构号查询</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">根据邮政编码生成 8 位机构号（6位邮编 + 1位随机 + 1位校验）</p>
+        <p class="tool-desc">输入网点名称，按 11185 网点数据查出 8 位机构号。所属地可以选省 / 市 / 县，也可以直接选「XX分公司」，两者二选一。名称候选与「录入日戳」同源：输入 2 个字以上自动匹配网点参考库，所属地会收窄候选范围。</p>
         <div class="tool-form-row">
-          <input type="text" id="tool-inst-input" class="form-input" placeholder="输入 6 位邮政编码" maxlength="6" style="width:200px;">
-          <button id="tool-inst-gen" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">生成</button>
+          <select id="tool-inst-prov" class="form-select" style="width:150px;">
+            <option value="">请选择省份</option>
+          </select>
+          <select id="tool-inst-city" class="form-select" style="width:150px;" disabled>
+            <option value="">请先选择省份</option>
+          </select>
+          <select id="tool-inst-district" class="form-select" style="width:150px;" disabled>
+            <option value="">请先选择市</option>
+          </select>
+          <span class="tool-inst-or">或</span>
+          <select id="tool-inst-branch" class="form-select" style="width:180px;">
+            <option value="">按分公司筛选（可选）</option>
+          </select>
+        </div>
+        <div class="tool-form-row">
+          <div class="tool-inst-name-group" id="tool-inst-name-group">
+            <input type="text" id="tool-inst-name" class="form-input"
+                   placeholder="输入 2 个字以上，或先选省 / 市后点开看候选" autocomplete="off">
+          </div>
+          <button id="tool-inst-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
         </div>
         <div class="tool-result" id="tool-inst-result" style="display:none;">
           <span class="tool-result-label">机构号：</span>
           <code id="tool-inst-code"></code>
           <button class="btn-small tool-copy" data-target="tool-inst-code" style="margin-left:8px;">复制</button>
         </div>
-        <div class="tool-history" id="tool-inst-history">
-          <h4>生成历史</h4>
-          <div id="tool-inst-list"></div>
+        <div class="tool-inst-detail" id="tool-inst-detail" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div class="tool-card" style="margin-top:14px;">
+      <div class="tool-card-header">
+        <h3>按机构号查网点</h3>
+      </div>
+      <div class="tool-card-body">
+        <p class="tool-desc">输入 8 位机构号，返回网点名称、所属省 / 市 / 区和地址。</p>
+        <div class="tool-form-row">
+          <input type="text" id="tool-orgcode-input" class="form-input" maxlength="8"
+                 placeholder="8 位机构号，如 20009204" autocomplete="off" style="width:220px;">
+          <button id="tool-orgcode-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
         </div>
+        <div class="tool-result" id="tool-orgcode-result" style="display:none;">
+          <span class="tool-result-label">网点：</span>
+          <strong id="tool-orgcode-name"></strong>
+        </div>
+        <div class="tool-inst-detail" id="tool-orgcode-detail" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div class="tool-card" style="margin-top:14px;">
+      <div class="tool-card-header">
+        <h3>按邮编查机构列表</h3>
+      </div>
+      <div class="tool-card-body">
+        <p class="tool-desc">输入 6 位邮编：可用 <code>*</code> 代表任意数字，或用 <code>[0-2]</code> 限定某一位的取值范围（两种写法都算一位模糊，最多 2 位）。程序会遍历展开后的每个邮编 × 00~99 后缀，列出存在的机构号与网点（营业网点，以及同邮编的主题邮局）。</p>
+        <div class="tool-form-row">
+          <input type="text" id="tool-postal-input" class="form-input" maxlength="24"
+                 placeholder="如 2153*1 或 2153[0-2]1" autocomplete="off" style="width:220px;">
+          <button id="tool-postal-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
+          <span id="tool-postal-progress" class="tool-postal-progress"></span>
+        </div>
+        <div id="tool-postal-result" style="display:none;"></div>
       </div>
     </div>
   </div>
@@ -1594,56 +1665,56 @@
     <button id="btn-po-search-back" class="btn-secondary">← 返回</button>
   </div>
   <div id="po-search-container">
-    <div class="tool-card">
-      <div class="tool-card-header">
-        <h3>网点检索</h3>
-      </div>
-      <div class="tool-card-body">
-        <p class="tool-desc">在邮政网点参考库中按行政区划、来源与关键字筛选检索网点，可选是否包括已归档的历史网点。</p>
+    <p class="tool-desc">在邮政网点参考库中按行政区划、来源与关键字筛选检索网点，可选是否包括已归档的历史网点。</p>
 
-        <div class="tool-section-title">筛选条件</div>
-        <div class="tool-form-row">
-          <select id="tool-po-search-province" class="form-select" style="flex:1;">
-            <option value="">全部省份</option>
-          </select>
-          <select id="tool-po-search-city" class="form-select" style="flex:1;" disabled>
-            <option value="">全部城市</option>
-          </select>
-          <select id="tool-po-search-district" class="form-select" style="flex:1;" disabled>
-            <option value="">全部区县</option>
-          </select>
-        </div>
-        <div class="tool-form-row">
-          <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编..." style="flex:1;">
-          <select id="tool-po-search-source" class="form-select" style="width:150px;">
-            <option value="">全部来源</option>
-            <option value="post">POST（邮政官网）</option>
-            <option value="spb">SPB（邮管局）</option>
-          </select>
-          <label class="crawler-check" title="取消勾选只看当前有效网点，历史归档不参与检索">
-            <input type="checkbox" id="tool-po-search-history" checked> 含历史归档
-          </label>
-          <button id="tool-po-search-clear" class="btn-secondary">重置</button>
-        </div>
+    <div class="tool-section-title">筛选条件</div>
+    <div class="tool-form-row">
+      <select id="tool-po-search-province" class="form-select" style="flex:1;">
+        <option value="">全部省份</option>
+      </select>
+      <select id="tool-po-search-city" class="form-select" style="flex:1;" disabled>
+        <option value="">全部城市</option>
+      </select>
+      <select id="tool-po-search-district" class="form-select" style="flex:1;" disabled>
+        <option value="">全部区县</option>
+      </select>
+    </div>
+    <div class="tool-form-row">
+      <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编..." style="flex:1;">
+      <select id="tool-po-search-source" class="form-select" style="width:150px;">
+        <option value="">全部来源</option>
+        <option value="post">POST（邮政官网）</option>
+        <option value="spb">SPB（邮管局）</option>
+      </select>
+      <label class="crawler-check" title="取消勾选只看当前有效网点，历史归档不参与检索">
+        <input type="checkbox" id="tool-po-search-history" checked> 含历史归档
+      </label>
+      <button id="tool-po-search-clear" class="btn-secondary">重置</button>
+    </div>
 
-        <div id="tool-po-search-meta" class="tool-import-status" style="color:#888;margin:2px 0 6px;"></div>
-        <div class="tool-po-table-wrap" style="max-height:520px;">
-          <table class="tool-po-table">
-            <thead>
-              <tr>
-                <th>网点名称</th>
-                <th>省 / 市 / 区</th>
-                <th>邮编</th>
-                <th>来源</th>
-              </tr>
-            </thead>
-            <tbody id="tool-po-search-body"></tbody>
-          </table>
-        </div>
-        <div id="tool-po-search-empty" style="display:none;color:#999;text-align:center;padding:16px;font-size:13px;"></div>
-        <div class="return-table-hint">提示：单击「网点名称」可查看该网点的详细信息（地址 / 开办业务 / 归档情况等）。</div>
+    <div id="tool-po-search-meta" class="tool-import-status" style="color:#888;margin:2px 0 6px;"></div>
+    <div id="po-search-pager" class="records-pager" hidden>
+      <span id="po-search-pager-info"></span>
+      <div class="records-pager-actions">
+        <button type="button" id="btn-po-search-prev" class="btn-small" title="上一页">← 上一页</button>
+        <button type="button" id="btn-po-search-next" class="btn-small" title="下一页">下一页 →</button>
       </div>
     </div>
+    <div id="tool-po-search-table-wrap" class="tool-po-table-wrap">
+      <table class="tool-po-table">
+        <thead>
+          <tr>
+            <th>网点名称</th>
+            <th>省 / 市 / 区</th>
+            <th>邮编</th>
+            <th>来源</th>
+          </tr>
+        </thead>
+        <tbody id="tool-po-search-body"></tbody>
+      </table>
+    </div>
+    <div id="tool-po-search-empty" style="display:none;color:#999;text-align:center;padding:16px;font-size:13px;"></div>
+    <div class="return-table-hint">提示：单击「网点名称」可查看该网点的详细信息（地址 / 开办业务 / 归档情况等）。</div>
   </div>
 </div>
 
@@ -1923,12 +1994,6 @@
         </div>
         <div id="cross-province-list" class="crawler-province-list"></div>
 
-        <div class="tool-form-row" style="margin-top:8px;">
-          <label class="crawler-check">
-            <input type="checkbox" id="cross-fuzzy"> 启用模糊匹配（较慢，结果需人工确认）
-          </label>
-        </div>
-
         <div class="tool-form-row" style="margin-top:10px;">
           <button id="btn-cross-start" class="btn-primary tool-btn-primary">开始横向对比</button>
           <button id="btn-cross-cancel" class="btn-secondary" disabled>取消</button>
@@ -2041,7 +2106,7 @@
               <col style="width:110px;">
               <col style="width:140px;">
               <col style="width:140px;">
-              <col style="width:120px;">
+              <col style="width:170px;">
             </colgroup>
             <thead>
               <tr>
@@ -2307,7 +2372,7 @@
 
       <div class="form-group">
         <label>备注</label>
-        <textarea id="mr-notes" class="form-textarea" rows="2" placeholder="备注信息（选填）"></textarea>
+        <textarea id="mr-notes" class="form-textarea" rows="2" placeholder="备注信息（选填，支持 Markdown）"></textarea>
       </div>
 
       <div class="form-actions">
@@ -2362,9 +2427,11 @@
 </div><!-- /#app-shell -->
 
 <script src="js/data.js"></script>
+<script src="js/photo-kind.js"></script>
 <script src="js/idb.js"></script>
 <script src="js/store.js"></script>
 <script src="js/export-utils.js"></script>
+<script src="js/markdown.js"></script>
 <script src="js/calendar.js"></script>
 <script src="js/mailstore.js"></script>
 <script src="js/countries.js"></script>
@@ -2376,6 +2443,7 @@
 <script src="js/statistics.js"></script>
 <script src="js/map.js"></script>
 <script src="js/img-naming.js"></script>
+<script src="js/orgcode.js"></script>
 <script src="js/image.js"></script>
 <script src="js/image-upload.js"></script>
 <script>

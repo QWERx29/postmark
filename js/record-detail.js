@@ -1,16 +1,22 @@
 /**
- * 记录详情弹窗
- * =============
- * 依赖: RecordStore / EntryForm / Dialog
+ * 记录详情弹窗（日戳 / 邮资机戳共用）
+ * ====================================
+ * 依赖: RecordStore / MeterStore / EntryForm / MeterList / Dialog
  *
  * 为什么单独做弹窗而不是直接进编辑表单
  * ------------------------------------
- * 编辑态会把「看」和「改」混在一起：只想核对照片 / 邮资机 / 备注时，
+ * 编辑态会把「看」和「改」混在一起：只想核对照片 / 字段 / 备注时，
  * 打开一个满屏表单既慢又容易误改。这里用居中弹窗集中展示：
- *   - 日戳字段与照片（点击看大图）
+ *   - 日戳或邮资机戳字段与照片（点击看大图）
  *   - 「编辑记录」后续动作
  *
+ * 两种记录的标题 / 字段不同，但照片区、大图查看、弹窗开关与按钮完全一致，
+ * 所以放在同一个模块里，按 currentType 分支渲染，避免复制一套弹窗 DOM。
+ *
  * 对外接口: window.RecordDetail
+ *   open(idOrRecord)       日戳记录
+ *   openMeter(idOrRecord)  邮资机戳记录
+ *   close()
  */
 (function () {
 
@@ -28,6 +34,8 @@
   let inited = false;
   let currentId = '';
   let currentPhotos = [];
+  /** 'record' = 日戳记录，'meter' = 邮资机戳 */
+  let currentType = 'record';
 
   // ============================================================
   // 小工具
@@ -87,15 +95,28 @@
       : [];
   }
 
+  /** 图片的戳种类（收寄 / 电脑 / 投递 / 风景 / 文化 / 临时） */
+  function photoKind(rec, relPath) {
+    if (typeof PhotoKind === 'undefined') return null;
+    return PhotoKind.of(rec.photoKinds, relPath);
+  }
+
   // ============================================================
   // 渲染
   // ============================================================
-  function row(label, value, placeholder) {
+  /**
+   * 详情行。
+   * opts.md = true 时按 Markdown 渲染（备注），其余字段仍按纯文本转义。
+   * 值容器用 div 而不是 span：Markdown 的段落 / 列表是块级元素，塞进 span 会被浏览器拆开。
+   */
+  function row(label, value, placeholder, opts) {
     const text = value == null ? '' : String(value).trim();
     if (!text && !placeholder) return '';
+    const useMd = Boolean(opts && opts.md && text && typeof Markdown !== 'undefined');
+    const valueHtml = useMd ? Markdown.render(text) : esc(text || placeholder || '—');
     return `<div class="record-detail-line">
       <span class="record-detail-label">${esc(label)}</span>
-      <span class="record-detail-value${text ? '' : ' is-empty'}">${esc(text || placeholder || '—')}</span>
+      <div class="record-detail-value${text ? '' : ' is-empty'}${useMd ? ' md-body' : ''}">${valueHtml}</div>
     </div>`;
   }
 
@@ -104,10 +125,24 @@
     if (photos.length === 0) {
       return '<div class="record-detail-empty">这条记录还没有图片</div>';
     }
-    return `<div class="record-detail-photos">${photos.map((p, i) => `
-      <button type="button" class="record-detail-photo" data-photo-idx="${i}" title="点击看大图">
-        <img src="${escAttr(photoUrl(p))}" alt="${escAttr(p)}" loading="lazy">
-      </button>`).join('')}</div>`;
+    // 只要有一条带种类，就给所有图片预留标签位，保证同一行图片顶部对齐
+    const hasAnyKind = photos.some((p) => Boolean(photoKind(rec, p)));
+    // 邮资机戳图片是横向长条（5:2），缩略图按同样比例展示，避免方形裁切掉两端
+    const meterClass = currentType === 'meter' ? ' record-detail-photos-meter' : '';
+    return `<div class="record-detail-photos${meterClass}">${photos.map((p, i) => {
+      const kind = photoKind(rec, p);
+      const kindStyle = kind ? ` style="${escAttr(PhotoKind.styleVars(kind))}"` : '';
+      const kindClass = kind ? ' has-photo-kind' : '';
+      const badge = kind ? `<span class="photo-kind-badge">${esc(kind.label)}</span>` : '';
+      const tag = hasAnyKind ? `<span class="record-detail-photo-tag">${badge}</span>` : '';
+      return `
+      <div class="record-detail-photo-item"${kindStyle}>
+        ${tag}
+        <button type="button" class="record-detail-photo${kindClass}" data-photo-idx="${i}" title="点击看大图">
+          <img src="${escAttr(photoUrl(p))}" alt="${escAttr(p)}" loading="lazy">
+        </button>
+      </div>`;
+    }).join('')}</div>`;
   }
 
   function render(rec) {
@@ -116,31 +151,63 @@
     const body = $('record-detail-body');
     if (!body) return;
 
+    const isMeter = currentType === 'meter';
     currentId = rec.id;
     currentPhotos = photoList(rec);
 
-    if (title) title.textContent = rec.postOffice || '(无名称)';
-    if (sub) {
-      sub.innerHTML = `${esc(locOf(rec)) || '—'}`
-        + `<span class="record-detail-status">${esc(STATUS_LABEL[rec.status] || rec.status || '—')}</span>`;
+    if (title) {
+      title.textContent = isMeter
+        ? (rec.printOffice || '(无打印网点)')
+        : (rec.postOffice || '(无名称)');
     }
 
-    const meter = rec.hasPostageMeter
-      ? [rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing].filter(Boolean).join(' · ')
-      : '';
-    const scenic = Array.isArray(rec.scenicNames) ? rec.scenicNames.filter(Boolean) : [];
+    if (sub) {
+      const loc = esc(locOf(rec)) || '—';
+      if (isMeter) {
+        const date = rec.printDate ? fmtDate(rec.printDate) : '';
+        sub.innerHTML = loc + (date ? `<span class="record-detail-status">${esc(date)}</span>` : '');
+      } else {
+        sub.innerHTML = loc
+          + `<span class="record-detail-status">${esc(STATUS_LABEL[rec.status] || rec.status || '—')}</span>`;
+      }
+    }
 
-    const rows = [
-      row('机构号', rec.institutionCode),
-      row('邮政编码', rec.postalCode),
-      row('盖销日期', fmtDate(rec.cancelDate)),
-      row('戳号 / 材质', stampText(rec)),
-      rec.hasPostageMeter ? row('邮资机', meter, '（已标记，未填型号 / 编号）') : '',
-      rec.hasScenicPostmark ? row('风景 / 文化日戳', scenic.join('、'), '（已标记，未填名称）') : '',
-      row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
-      row('录入时间', fmtTime(rec.createdAt)),
-      row('备注', rec.notes, '无'),
-    ].filter(Boolean).join('');
+    if (els && els.editBtn) {
+      els.editBtn.textContent = isMeter ? '编辑邮资机戳' : '编辑记录';
+    }
+
+    let rows;
+    let sectionTitle;
+    if (isMeter) {
+      rows = [
+        row('型号', rec.meterModel),
+        row('编号', rec.meterNo),
+        row('上环', rec.meterUpperRing),
+        row('下环', rec.meterLowerRing),
+        row('表头', rec.meterHeader),
+        row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
+        row('录入时间', fmtTime(rec.createdAt)),
+        row('备注', rec.notes, '无', { md: true }),
+      ].filter(Boolean).join('');
+      sectionTitle = '邮资机信息';
+    } else {
+      const meter = rec.hasPostageMeter
+        ? [rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing].filter(Boolean).join(' · ')
+        : '';
+      const scenic = Array.isArray(rec.scenicNames) ? rec.scenicNames.filter(Boolean) : [];
+      rows = [
+        row('机构号', rec.institutionCode),
+        row('邮政编码', rec.postalCode),
+        row('盖销日期', fmtDate(rec.cancelDate)),
+        row('戳号 / 材质', stampText(rec)),
+        rec.hasPostageMeter ? row('邮资机', meter, '（已标记，未填型号 / 编号）') : '',
+        rec.hasScenicPostmark ? row('风景 / 文化日戳', scenic.join('、'), '（已标记，未填名称）') : '',
+        row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
+        row('录入时间', fmtTime(rec.createdAt)),
+        row('备注', rec.notes, '无', { md: true }),
+      ].filter(Boolean).join('');
+      sectionTitle = '日戳信息';
+    }
 
     body.innerHTML = `
       <section class="record-detail-section">
@@ -148,7 +215,7 @@
         ${renderPhotos(rec)}
       </section>
       <section class="record-detail-section">
-        <h3>日戳信息</h3>
+        <h3>${sectionTitle}</h3>
         <div class="record-detail-lines">${rows}</div>
       </section>
     `;
@@ -193,20 +260,37 @@
     };
   }
 
-  function open(idOrRecord) {
+  function openAs(idOrRecord, type) {
     if (!inited) init();
+    const isMeter = type === 'meter';
+    const store = isMeter
+      ? (typeof MeterStore !== 'undefined' ? MeterStore : null)
+      : (typeof RecordStore !== 'undefined' ? RecordStore : null);
     const rec = typeof idOrRecord === 'object' && idOrRecord
       ? idOrRecord
-      : (typeof RecordStore !== 'undefined' ? RecordStore.getById(idOrRecord) : null);
+      : (store ? store.getById(idOrRecord) : null);
     if (!rec) {
-      if (typeof Dialog !== 'undefined') Dialog.alert('记录不存在，可能已被删除。');
+      if (typeof Dialog !== 'undefined') {
+        Dialog.alert(isMeter ? '邮资机戳不存在，可能已被删除。' : '记录不存在，可能已被删除。');
+      }
       return false;
     }
     if (!els || !els.overlay) return false;
+    currentType = isMeter ? 'meter' : 'record';
     render(rec);
     els.overlay.classList.add('active');
     document.body.style.overflow = 'hidden';
     return true;
+  }
+
+  /** 打开日戳记录详情 */
+  function open(idOrRecord) {
+    return openAs(idOrRecord, 'record');
+  }
+
+  /** 打开邮资机戳详情 */
+  function openMeter(idOrRecord) {
+    return openAs(idOrRecord, 'meter');
   }
 
   function close() {
@@ -216,6 +300,7 @@
     els.overlay.classList.remove('active');
     document.body.style.overflow = '';
     currentId = '';
+    currentType = 'record';
     return wasOpen;
   }
 
@@ -241,6 +326,16 @@
 
     if (els.editBtn) {
       els.editBtn.addEventListener('click', () => {
+        if (currentType === 'meter') {
+          const meter = currentId && typeof MeterStore !== 'undefined' ? MeterStore.getById(currentId) : null;
+          if (!meter) { close(); return; }
+          close();
+          if (typeof MeterList !== 'undefined' && typeof MeterList.openForm === 'function') {
+            MeterList.openForm(meter);
+          }
+          return;
+        }
+
         const rec = currentId && typeof RecordStore !== 'undefined' ? RecordStore.getById(currentId) : null;
         if (!rec) { close(); return; }
         close();
@@ -253,6 +348,7 @@
 
   window.RecordDetail = {
     open,
+    openMeter,
     close,
   };
 
