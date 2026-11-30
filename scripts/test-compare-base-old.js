@@ -9,7 +9,7 @@
  *   - hasRevokedMark / archivedLookupKey / makeArchivedRevokedFilter 的判定
  *   - intelligentCompare 的 ignoreNew：summary.new、报告文本、明细列表
  *   - startCompare 集成：output 的撤销记录在 base_old 里时不计新增
- *     （本环境 txt_compare.exe 可能 spawn EPERM，不影响智能判别部分）
+ *     （对比改用 csv-compare.js，纯 JS，不再依赖外部 exe）
  *
  * 用法:
  *   node scripts/test-compare-base-old.js
@@ -218,13 +218,7 @@ async function testStartCompare(tmpDir) {
   Engine.configure({
     outputDir: outDir,
     baseDir: baseDir,
-    compareExeCandidates: [path.join(ROOT, 'txt_compare.exe')],
   });
-
-  if (!Engine.resolveCompareExe()) {
-    check('定位到 txt_compare.exe', false, '未找到');
-    return;
-  }
 
   const job = Engine.startCompare();
   await job.done;

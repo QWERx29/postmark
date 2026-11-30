@@ -97,7 +97,7 @@
     calY = y; calM = m; calD = d;
     dateValue = `${y}-${pad2(m)}-${pad2(d)}`;
     els.dateText.textContent = `${y}年${pad2(m)}月${pad2(d)}日`;
-    els.dateText.style.color = '#333';
+    els.dateText.style.color = 'var(--text)';
     if (!silent) closeCalendar();
   }
 

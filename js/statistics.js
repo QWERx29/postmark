@@ -259,7 +259,7 @@ const StatisticsPage = (function () {
         text,
         left: 'center',
         top: 'middle',
-        textStyle: { color: '#b3b3b3', fontSize: 13, fontWeight: 'normal' },
+        textStyle: { color: ChartTheme.color('text5'), fontSize: 13, fontWeight: 'normal' },
       },
       xAxis: { show: false },
       yAxis: { show: false },
@@ -516,9 +516,8 @@ const StatisticsPage = (function () {
   // ============================================================
   // 收集网点分布（统计页地图）
   // ------------------------------------------------------------
-  // 记录里只有省 / 市 / 县，没有经纬度。这里用本地 GeoJSON 的
-  // properties.center / centroid 作为城市中心点，按城市聚合计数后画散点。
-  // 港澳台 / 直辖市用区县名匹配，匹配不到时退回省级中心点。
+  // 点位构建（真实 11185 坐标 + 没有坐标时按城市中心估算）统一在
+  // js/geo-points.js；这里只负责画图与点击查看。
   // ============================================================
   const PANEL_CHART_KEYS = {
     overview: ['province', 'trend', 'geomap', 'calendar'],
@@ -527,147 +526,7 @@ const StatisticsPage = (function () {
     province: ['prov-district', 'prov-trend', 'prov-status', 'prov-stamp'],
   };
 
-  let nationGeo = null;
-  let chinaGeoReady = false;
-  let chinaGeoPromise = null;
   let geoRenderToken = 0;
-  const provinceCentersCache = new Map();
-
-  async function ensureChinaGeo() {
-    if (chinaGeoReady) return true;
-    if (typeof echarts === 'undefined') return false;
-    if (typeof echarts.getMap === 'function' && echarts.getMap('china')) {
-      const existing = echarts.getMap('china');
-      nationGeo = (existing && existing.geoJson) ? existing.geoJson : existing;
-      chinaGeoReady = true;
-      return true;
-    }
-    if (!chinaGeoPromise) {
-      chinaGeoPromise = fetch('geo/100000_full.json')
-        .then((resp) => {
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          return resp.json();
-        })
-        .then((geo) => {
-          echarts.registerMap('china', geo);
-          nationGeo = geo;
-          chinaGeoReady = true;
-          return true;
-        })
-        .catch((err) => {
-          console.warn('[Statistics] 全国地图加载失败:', err);
-          chinaGeoPromise = null;
-          return false;
-        });
-    }
-    return chinaGeoPromise;
-  }
-
-  async function loadProvinceCenters(adcode) {
-    const key = String(adcode);
-    if (provinceCentersCache.has(key)) return provinceCentersCache.get(key);
-
-    const map = new Map();
-    try {
-      const resp = await fetch(`geo/${key}_full.json`);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const geo = await resp.json();
-      (geo.features || []).forEach((feature) => {
-        const p = (feature && feature.properties) || {};
-        const center = p.center || p.centroid;
-        if (p.name && Array.isArray(center) && center.length >= 2) {
-          map.set(String(p.name), [Number(center[0]), Number(center[1])]);
-        }
-      });
-    } catch (e) {
-      // 单个省加载失败不影响其它省；退回省级中心点
-    }
-    provinceCentersCache.set(key, map);
-    return map;
-  }
-
-  function provinceAdcode(name) {
-    if (typeof PostmarkData === 'undefined') return null;
-    try {
-      const prov = typeof PostmarkData.getProvinceByName === 'function'
-        ? PostmarkData.getProvinceByName(name)
-        : null;
-      return prov && prov.adcode ? prov.adcode : null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function nationProvinceCenter(name) {
-    if (!nationGeo) return null;
-    const target = shortProvince(name);
-    const feature = (nationGeo.features || []).find((f) => {
-      const p = (f && f.properties) || {};
-      return shortProvince(p.name) === target;
-    });
-    const p = (feature && feature.properties) || {};
-    const center = p.center || p.centroid;
-    return Array.isArray(center) && center.length >= 2
-      ? [Number(center[0]), Number(center[1])]
-      : null;
-  }
-
-  async function buildGeoPoints(records) {
-    const groups = new Map();
-
-    (records || []).forEach((r) => {
-      if (!r || typeof r !== 'object') return;
-      const province = clean(r.province);
-      if (!province) return;
-
-      const shortP = shortProvince(province);
-      const isMunicipality = MUNICIPALITY_SHORT.has(shortP);
-      const city = clean(r.city);
-      const district = clean(r.district);
-      const place = isMunicipality
-        ? (district || city || shortP)
-        : (city || district || shortP);
-      if (!place) return;
-
-      const key = `${province}|${place}`;
-      if (!groups.has(key)) groups.set(key, { province, place, records: [] });
-      groups.get(key).records.push(r);
-    });
-
-    if (!groups.size) return [];
-    const mapReady = await ensureChinaGeo();
-    if (!mapReady) return [];
-
-    // 先把涉及的省份 GeoJSON 并发取回来（每个省只取一次），再逐点匹配
-    const adcodes = Array.from(new Set(
-      Array.from(groups.values())
-        .map((g) => provinceAdcode(g.province))
-        .filter(Boolean)
-    ));
-    await Promise.all(adcodes.map((adcode) => loadProvinceCenters(adcode)));
-
-    const points = [];
-    for (const group of groups.values()) {
-      let coord = null;
-      const adcode = provinceAdcode(group.province);
-      if (adcode) {
-        const centers = provinceCentersCache.get(String(adcode)) || new Map();
-        coord = centers.get(group.place)
-          || centers.get(group.place.replace(/[市县区旗]$/, ''))
-          || null;
-      }
-      if (!coord) coord = nationProvinceCenter(group.province);
-      if (!coord) continue;
-
-      points.push({
-        name: group.place,
-        province: group.province,
-        value: [coord[0], coord[1], group.records.length],
-        records: group.records,
-      });
-    }
-    return points;
-  }
 
   async function renderGeoMap(data) {
     const note = $('stat-geomap-note');
@@ -675,24 +534,97 @@ const StatisticsPage = (function () {
     if (note) note.textContent = '加载地图数据…';
 
     try {
-      const points = await buildGeoPoints(data.records);
+      if (typeof GeoPoints === 'undefined') {
+        setChart('geomap', emptyOption('地图点位组件未加载'));
+        if (note) note.textContent = '';
+        return;
+      }
+      // 已撤销的网点不在图上展示（其它统计维度仍按全部记录计）
+      const allRecords = data.records || [];
+      const mapRecords = allRecords.filter((r) => !r || r.status !== 'closed');
+      const closedCount = allRecords.length - mapRecords.length;
+      const points = await GeoPoints.build(mapRecords);
       if (token !== geoRenderToken) return;
 
       if (!points.length) {
         setChart('geomap', emptyOption('暂无可定位的收集记录'));
-        if (note) note.textContent = '';
+        if (note) {
+          note.textContent = '';
+          note.title = '';
+        }
         return;
       }
 
-      const max = Math.max(1, ...points.map((p) => p.value[2]));
-      setChart('geomap', {
+      const realPoints = points.filter((p) => !p.approx);
+      const approxPoints = points.filter((p) => p.approx);
+
+      const series = [];
+      if (realPoints.length > 0) {
+        series.push({
+          name: '11185 网点',
+          type: 'scatter',
+          coordinateSystem: 'geo',
+          data: realPoints,
+          symbolSize(value) {
+            return Math.max(8, Math.min(34, 7 + Math.sqrt(Number(value[2]) || 1) * 4));
+          },
+          itemStyle: {
+            opacity: 0.88,
+            borderColor: ChartTheme.color('border'),
+            borderWidth: 1,
+          },
+          emphasis: { scale: 1.5 },
+          label: { show: false },
+          zlevel: 2,
+        });
+      }
+      if (approxPoints.length > 0) {
+        series.push({
+          name: '城市中心（估算）',
+          type: 'scatter',
+          coordinateSystem: 'geo',
+          data: approxPoints,
+          symbolSize(value) {
+            return Math.max(6, Math.min(24, 5 + Math.sqrt(Number(value[2]) || 1) * 3));
+          },
+          itemStyle: {
+            // 估算点统一灰色，和真实点位区分开
+            color: ChartTheme.isDark() ? '#7c887e' : '#b0bec5',
+            opacity: 0.72,
+            borderColor: ChartTheme.color('border'),
+            borderWidth: 1,
+          },
+          emphasis: { scale: 1.4 },
+          label: { show: false },
+          zlevel: 1,
+        });
+      }
+
+      const option = {
         tooltip: {
           trigger: 'item',
-          renderMode: 'richText',
-          confine: true,
+          // 浮层挂在 body 上、位置固定在点位上方：不被图表容器裁掉，也不被其它元素盖住
+          appendTo: 'body',
+          confine: false,
+          enterable: false,
+          backgroundColor: ChartTheme.color('surface'),
+          borderColor: ChartTheme.color('border'),
+          borderWidth: 1,
+          padding: [7, 11],
+          textStyle: { color: ChartTheme.color('text'), fontSize: 12, lineHeight: 18 },
+          extraCssText: 'z-index: 990; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.16);',
+          position(point, params, dom, rect, size) {
+            const content = (size && size.contentSize) || [0, 0];
+            const view = (size && size.viewSize) || [0, 0];
+            let left = point[0] - content[0] / 2;
+            if (view[0]) left = Math.max(4, Math.min(left, view[0] - content[0] - 4));
+            return [left, point[1] - content[1] - 14];
+          },
           formatter(p) {
             if (!p.data) return '';
-            return `${p.data.province} · ${p.data.name}\n收集 ${p.data.value[2]} 条（点击查看）`;
+            const where = p.data.province ? `${p.data.province} · ` : '';
+            const tail = p.data.approx ? '（城市中心估算）' : '';
+            return `${where}${p.data.name}\n收集 ${p.data.value[2]} 条${tail}（点击查看）`;
           },
         },
         geo: {
@@ -701,16 +633,24 @@ const StatisticsPage = (function () {
           zoom: 1.15,
           top: 8,
           bottom: 8,
-          itemStyle: { areaColor: '#f6f8f6', borderColor: '#dbe4db' },
+          itemStyle: {
+            areaColor: ChartTheme.isDark() ? '#1f2622' : '#f6f8f6',
+            borderColor: ChartTheme.color('border'),
+          },
           emphasis: {
-            itemStyle: { areaColor: '#e8f5e9' },
+            itemStyle: { areaColor: ChartTheme.isDark() ? '#24402c' : '#e8f5e9' },
             label: { show: false },
           },
           select: { disabled: true },
         },
-        visualMap: {
+        series,
+      };
+
+      // 只有真实点位按条数着色；估算点保持灰色，不参与 visualMap
+      if (realPoints.length > 0) {
+        option.visualMap = {
           min: 1,
-          max,
+          max: Math.max(1, ...realPoints.map((p) => p.value[2])),
           calculable: false,
           orient: 'vertical',
           right: 8,
@@ -718,27 +658,15 @@ const StatisticsPage = (function () {
           itemWidth: 8,
           itemHeight: 60,
           text: ['多', '少'],
-          textStyle: { fontSize: 10, color: '#888' },
-          inRange: { color: ['#a5d6a7', '#00991A'] },
-        },
-        series: [{
-          name: '收集网点',
-          type: 'scatter',
-          coordinateSystem: 'geo',
-          data: points,
-          symbolSize(value) {
-            return Math.max(8, Math.min(36, 8 + Math.sqrt(Number(value[2]) || 1) * 4));
+          textStyle: { fontSize: 10, color: ChartTheme.color('text4') },
+          inRange: {
+            color: ChartTheme.isDark() ? ['#2f6b3c', '#35c759'] : ['#a5d6a7', '#00991A'],
           },
-          itemStyle: {
-            opacity: 0.85,
-            borderColor: '#fff',
-            borderWidth: 1,
-          },
-          emphasis: { scale: 1.5 },
-          label: { show: false },
-          zlevel: 2,
-        }],
-      });
+          seriesIndex: 0,
+        };
+      }
+
+      setChart('geomap', option);
 
       const chart = ensureChart('geomap');
       if (chart) {
@@ -751,7 +679,13 @@ const StatisticsPage = (function () {
       }
       if (note) {
         const mapped = points.reduce((sum, p) => sum + (Number(p.value[2]) || 0), 0);
-        note.textContent = `${points.length} 个城市 · ${mapped} 条记录`;
+        const bits = [];
+        if (realPoints.length > 0) bits.push(`${realPoints.length} 个真实点位`);
+        if (approxPoints.length > 0) bits.push(`${approxPoints.length} 个城市中心`);
+        bits.push(`${mapped} 条记录`);
+        if (closedCount > 0) bits.push(`不含已撤销 ${closedCount} 条`);
+        note.textContent = bits.join(' · ');
+        note.title = '真实点位来自 11185 网点坐标；没有坐标的记录按城市中心估算（灰色）；已撤销的网点不展示';
       }
     } catch (e) {
       console.warn('[Statistics] 地图分布渲染失败:', e);
@@ -776,7 +710,10 @@ const StatisticsPage = (function () {
     const list = $('stat-map-records-list');
     if (!overlay || !list) return;
 
-    if (title) title.textContent = `${point.province} · ${point.name}（${point.records.length} 条）`;
+    if (title) {
+      const head = [point.province, point.name].filter(Boolean).join(' · ');
+      title.textContent = `${head}（${point.records.length} 条）`;
+    }
 
     const records = point.records.slice().sort((a, b) => {
       return String(b.cancelDate || '').localeCompare(String(a.cancelDate || ''));
@@ -955,8 +892,8 @@ const StatisticsPage = (function () {
         max: Math.max(1, Math.ceil(max * 1.18)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       yAxis: {
         type: 'category',
@@ -964,7 +901,7 @@ const StatisticsPage = (function () {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#555',
+          color: ChartTheme.color('text2'),
           fontSize: 12,
           formatter: (v) => truncate(v, 8),
         },
@@ -981,7 +918,7 @@ const StatisticsPage = (function () {
         label: {
           show: true,
           position: 'right',
-          color: '#666',
+          color: ChartTheme.color('text3'),
           fontSize: 11,
         },
       }],
@@ -1047,17 +984,17 @@ const StatisticsPage = (function () {
         top: 0,
         itemWidth: 12,
         itemHeight: 8,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       grid: { left: 42, right: 18, top: 34, bottom: range.length > 18 ? 48 : 30 },
       xAxis: {
         type: 'category',
         boundaryGap: false,
         data: labels,
-        axisLine: { lineStyle: { color: '#e8e8e8' } },
+        axisLine: { lineStyle: { color: ChartTheme.color('axis') } },
         axisTick: { show: false },
         axisLabel: {
-          color: '#999',
+          color: ChartTheme.color('text5'),
           fontSize: 10,
           rotate: range.length > 18 ? 35 : 0,
         },
@@ -1067,8 +1004,8 @@ const StatisticsPage = (function () {
         minInterval: 1,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       series: [
         recordLine,
@@ -1137,8 +1074,12 @@ const StatisticsPage = (function () {
         left: 'center',
         bottom: 0,
         text: ['多', '少'],
-        textStyle: { color: '#999', fontSize: 10 },
-        inRange: { color: ['#eef7ee', '#c8e6c9', '#81c784', '#4caf50', '#1b5e20'] },
+        textStyle: { color: ChartTheme.color('text5'), fontSize: 10 },
+        inRange: {
+          color: ChartTheme.isDark()
+            ? ['#1a2b1f', '#245c33', '#2f8a45', '#35c759', '#63d980']
+            : ['#eef7ee', '#c8e6c9', '#81c784', '#4caf50', '#1b5e20'],
+        },
       },
       calendar: {
         top: 42,
@@ -1148,10 +1089,10 @@ const StatisticsPage = (function () {
         range: String(year),
         cellSize: ['auto', 13],
         orient: 'horizontal',
-        dayLabel: { firstDay: 1, nameMap: 'ZH', color: '#999', fontSize: 10 },
-        monthLabel: { nameMap: 'ZH', color: '#666', fontSize: 11 },
+        dayLabel: { firstDay: 1, nameMap: 'ZH', color: ChartTheme.color('text5'), fontSize: 10 },
+        monthLabel: { nameMap: 'ZH', color: ChartTheme.color('text3'), fontSize: 11 },
         yearLabel: { show: false },
-        itemStyle: { color: '#fafafa', borderWidth: 0 },
+        itemStyle: { color: ChartTheme.color('surface2'), borderWidth: 0 },
         splitLine: { show: false },
       },
       series: [{
@@ -1200,8 +1141,8 @@ const StatisticsPage = (function () {
         left: 'center',
         top: '34%',
         textAlign: 'center',
-        textStyle: { fontSize: 22, color: '#333', fontWeight: 700 },
-        subtextStyle: { fontSize: 11, color: '#999' },
+        textStyle: { fontSize: 22, color: ChartTheme.color('text'), fontWeight: 700 },
+        subtextStyle: { fontSize: 11, color: ChartTheme.color('text5') },
       },
       legend: {
         bottom: 0,
@@ -1209,16 +1150,16 @@ const StatisticsPage = (function () {
         type: 'scroll',
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       series: [{
         type: 'pie',
         radius: ['44%', '66%'],
         center: ['50%', '44%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2 },
-        label: { color: '#666', fontSize: 11, formatter: '{b}\n{c}' },
-        labelLine: { length: 8, length2: 8, lineStyle: { color: '#ddd' } },
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2 },
+        label: { color: ChartTheme.color('text3'), fontSize: 11, formatter: '{b}\n{c}' },
+        labelLine: { length: 8, length2: 8, lineStyle: { color: ChartTheme.color('axis') } },
         data: items,
       }],
     });
@@ -1257,7 +1198,7 @@ const StatisticsPage = (function () {
         type: 'scroll',
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       series: [{
         type: 'pie',
@@ -1265,11 +1206,11 @@ const StatisticsPage = (function () {
         center: ['50%', '44%'],
         roseType: 'radius',
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2, borderRadius: 4 },
         label: { show: false },
         labelLine: { show: false },
         emphasis: {
-          label: { show: true, color: '#333', fontSize: 12, fontWeight: 600, formatter: '{b}\n{c}' },
+          label: { show: true, color: ChartTheme.color('text'), fontSize: 12, fontWeight: 600, formatter: '{b}\n{c}' },
         },
         data: items,
       }],
@@ -1311,8 +1252,8 @@ const StatisticsPage = (function () {
         max: Math.max(1, Math.ceil(max * 1.18)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       yAxis: {
         type: 'category',
@@ -1320,7 +1261,7 @@ const StatisticsPage = (function () {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#555',
+          color: ChartTheme.color('text2'),
           fontSize: 12,
           formatter: (v) => truncate(v, 10),
         },
@@ -1334,7 +1275,7 @@ const StatisticsPage = (function () {
           borderRadius: [0, 4, 4, 0],
           color: gradient(0, 0, 1, 0, '#b39ddb', '#6a1b9a'),
         },
-        label: { show: true, position: 'right', color: '#666', fontSize: 11 },
+        label: { show: true, position: 'right', color: ChartTheme.color('text3'), fontSize: 11 },
       }],
     });
   }
@@ -1365,17 +1306,17 @@ const StatisticsPage = (function () {
       xAxis: {
         type: 'category',
         data: Array.from({ length: 24 }, (_, i) => String(i)),
-        axisLine: { lineStyle: { color: '#e8e8e8' } },
+        axisLine: { lineStyle: { color: ChartTheme.color('axis') } },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 10, interval: 2 },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 10, interval: 2 },
       },
       yAxis: {
         type: 'value',
         minInterval: 1,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       series: [{
         name: '采集数量',
@@ -1411,7 +1352,7 @@ const StatisticsPage = (function () {
           itemStyle: { color: '#00991A' },
         },
         axisLine: {
-          lineStyle: { width: 14, color: [[1, '#eef2ee']] },
+          lineStyle: { width: 14, color: [[1, ChartTheme.color('split')]] },
         },
         pointer: { show: false },
         axisTick: { show: false },
@@ -1422,14 +1363,14 @@ const StatisticsPage = (function () {
           show: true,
           offsetCenter: [0, '42%'],
           fontSize: 12,
-          color: '#999',
+          color: ChartTheme.color('text5'),
         },
         detail: {
           valueAnimation: true,
           offsetCenter: [0, '6%'],
           fontSize: 30,
           fontWeight: 700,
-          color: '#007A15',
+          color: ChartTheme.color('text'),
           formatter: (value) => `${value}%`,
         },
         data: [{ value: data.coveragePct, name: '全国网点覆盖率' }],
@@ -1470,8 +1411,8 @@ const StatisticsPage = (function () {
         left: 'center',
         top: '34%',
         textAlign: 'center',
-        textStyle: { fontSize: 22, color: '#333', fontWeight: 700 },
-        subtextStyle: { fontSize: 11, color: '#999' },
+        textStyle: { fontSize: 22, color: ChartTheme.color('text'), fontWeight: 700 },
+        subtextStyle: { fontSize: 11, color: ChartTheme.color('text5') },
       },
       legend: {
         bottom: 0,
@@ -1479,16 +1420,16 @@ const StatisticsPage = (function () {
         type: 'scroll',
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       series: [{
         type: 'pie',
         radius: ['44%', '66%'],
         center: ['50%', '44%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2 },
-        label: { color: '#666', fontSize: 11, formatter: '{b}\n{c}' },
-        labelLine: { length: 8, length2: 8, lineStyle: { color: '#ddd' } },
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2 },
+        label: { color: ChartTheme.color('text3'), fontSize: 11, formatter: '{b}\n{c}' },
+        labelLine: { length: 8, length2: 8, lineStyle: { color: ChartTheme.color('axis') } },
         data: items,
       }],
     });
@@ -1530,8 +1471,8 @@ const StatisticsPage = (function () {
         left: 'center',
         top: '34%',
         textAlign: 'center',
-        textStyle: { fontSize: 22, color: '#333', fontWeight: 700 },
-        subtextStyle: { fontSize: 11, color: '#999' },
+        textStyle: { fontSize: 22, color: ChartTheme.color('text'), fontWeight: 700 },
+        subtextStyle: { fontSize: 11, color: ChartTheme.color('text5') },
       },
       legend: {
         bottom: 0,
@@ -1540,16 +1481,16 @@ const StatisticsPage = (function () {
         data: RETURN_STAGES.map(s => s.label),
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       series: [{
         type: 'pie',
         radius: ['44%', '66%'],
         center: ['50%', '44%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2 },
-        label: { color: '#666', fontSize: 11, formatter: '{b}\n{c}' },
-        labelLine: { length: 8, length2: 8, lineStyle: { color: '#ddd' } },
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2 },
+        label: { color: ChartTheme.color('text3'), fontSize: 11, formatter: '{b}\n{c}' },
+        labelLine: { length: 8, length2: 8, lineStyle: { color: ChartTheme.color('axis') } },
         data: items,
       }],
     });
@@ -1588,8 +1529,8 @@ const StatisticsPage = (function () {
         max: Math.max(1, Math.ceil(max * 1.18)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       yAxis: {
         type: 'category',
@@ -1597,7 +1538,7 @@ const StatisticsPage = (function () {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#555',
+          color: ChartTheme.color('text2'),
           fontSize: 12,
           formatter: (v) => truncate(v, 10),
         },
@@ -1611,7 +1552,7 @@ const StatisticsPage = (function () {
           borderRadius: [0, 4, 4, 0],
           color: gradient(0, 0, 1, 0, '#64b5f6', '#1976d2'),
         },
-        label: { show: true, position: 'right', color: '#666', fontSize: 11 },
+        label: { show: true, position: 'right', color: ChartTheme.color('text3'), fontSize: 11 },
       }],
     });
   }
@@ -1725,8 +1666,8 @@ const StatisticsPage = (function () {
         max: Math.max(1, Math.ceil(max * 1.18)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       yAxis: {
         type: 'category',
@@ -1734,7 +1675,7 @@ const StatisticsPage = (function () {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#555',
+          color: ChartTheme.color('text2'),
           fontSize: 12,
           formatter: (v) => truncate(v, 10),
         },
@@ -1748,7 +1689,7 @@ const StatisticsPage = (function () {
           borderRadius: [0, 4, 4, 0],
           color: gradient(0, 0, 1, 0, '#66bb6a', '#1b5e20'),
         },
-        label: { show: true, position: 'right', color: '#666', fontSize: 11 },
+        label: { show: true, position: 'right', color: ChartTheme.color('text3'), fontSize: 11 },
       }],
     });
   }
@@ -1779,17 +1720,17 @@ const StatisticsPage = (function () {
         right: 0,
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       grid: { left: 40, right: 16, top: 36, bottom: rotate ? 44 : 30 },
       xAxis: {
         type: 'category',
         data: labels,
         boundaryGap: false,
-        axisLine: { lineStyle: { color: '#eee' } },
+        axisLine: { lineStyle: { color: ChartTheme.color('axis') } },
         axisTick: { show: false },
         axisLabel: {
-          color: '#999',
+          color: ChartTheme.color('text5'),
           fontSize: 10,
           interval: range.length > 12 ? 'auto' : 0,
           rotate,
@@ -1801,8 +1742,8 @@ const StatisticsPage = (function () {
         minInterval: 1,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       series: [
         {
@@ -1868,8 +1809,8 @@ const StatisticsPage = (function () {
         left: 'center',
         top: '34%',
         textAlign: 'center',
-        textStyle: { fontSize: 20, color: '#333', fontWeight: 700 },
-        subtextStyle: { fontSize: 11, color: '#999' },
+        textStyle: { fontSize: 20, color: ChartTheme.color('text'), fontWeight: 700 },
+        subtextStyle: { fontSize: 11, color: ChartTheme.color('text5') },
       },
       legend: {
         bottom: 0,
@@ -1877,16 +1818,16 @@ const StatisticsPage = (function () {
         type: 'scroll',
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { color: '#666', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
       },
       series: [{
         type: 'pie',
         radius: ['44%', '66%'],
         center: ['50%', '44%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#fff', borderWidth: 2 },
-        label: { color: '#666', fontSize: 11, formatter: '{b}\n{c}' },
-        labelLine: { length: 8, length2: 8, lineStyle: { color: '#ddd' } },
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2 },
+        label: { color: ChartTheme.color('text3'), fontSize: 11, formatter: '{b}\n{c}' },
+        labelLine: { length: 8, length2: 8, lineStyle: { color: ChartTheme.color('axis') } },
         data: items,
       }],
     });
@@ -1922,8 +1863,8 @@ const StatisticsPage = (function () {
         max: Math.max(1, Math.ceil(max * 1.18)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#999', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#f2f2f2' } },
+        axisLabel: { color: ChartTheme.color('text5'), fontSize: 11 },
+        splitLine: { lineStyle: { color: ChartTheme.color('split') } },
       },
       yAxis: {
         type: 'category',
@@ -1931,7 +1872,7 @@ const StatisticsPage = (function () {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: '#555',
+          color: ChartTheme.color('text2'),
           fontSize: 12,
           formatter: (v) => truncate(v, 10),
         },
@@ -1945,7 +1886,7 @@ const StatisticsPage = (function () {
           borderRadius: [0, 4, 4, 0],
           color: gradient(0, 0, 1, 0, '#b39ddb', '#6a1b9a'),
         },
-        label: { show: true, position: 'right', color: '#666', fontSize: 11 },
+        label: { show: true, position: 'right', color: ChartTheme.color('text3'), fontSize: 11 },
       }],
     });
   }

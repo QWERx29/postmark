@@ -19,17 +19,32 @@ const MapView = (function () {
   const GEO_API_ROOT = 'geo';
   const ADCODE_NATION = 100000;
 
-  // 已收集数量色阶 (绿色系)
-  const COLOR_STOPS = [
+  // 已收集数量色阶 (绿色系)。深色模式下整体压暗，避免整张地图发白。
+  const COLOR_STOPS_LIGHT = [
     { min: 0,  max: 0,   color: '#f5f5f5', label: '无' },
     { min: 1,  max: 5,   color: '#e8f5e9', label: '1 ~ 5' },
     { min: 5,  max: 20,  color: '#c8e6c9', label: '5 ~ 20' },
     { min: 20, max: 50,  color: '#81c784', label: '20 ~ 50' },
     { min: 50, max: 101, color: '#00991A', label: '≥ 50' },
   ];
+  const COLOR_STOPS_DARK = [
+    { min: 0,  max: 0,   color: '#232a26', label: '无' },
+    { min: 1,  max: 5,   color: '#1d3524', label: '1 ~ 5' },
+    { min: 5,  max: 20,  color: '#245c33', label: '5 ~ 20' },
+    { min: 20, max: 50,  color: '#2f8a45', label: '20 ~ 50' },
+    { min: 50, max: 101, color: '#35c759', label: '≥ 50' },
+  ];
+
+  function colorStops() {
+    return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark())
+      ? COLOR_STOPS_DARK
+      : COLOR_STOPS_LIGHT;
+  }
 
   // 未收集数据时的颜色
-  const COLOR_NO_DATA = '#f5f5f5';
+  function noDataColor() {
+    return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark()) ? '#232a26' : '#f5f5f5';
+  }
 
   // ============================================================
   // 状态
@@ -48,11 +63,12 @@ const MapView = (function () {
   // 颜色工具
   // ============================================================
   function getColorForRate(rate) {
-    if (rate === 0 || rate == null) return COLOR_NO_DATA;
-    for (const s of COLOR_STOPS) {
+    const stops = colorStops();
+    if (rate === 0 || rate == null) return noDataColor();
+    for (const s of stops) {
       if (rate >= s.min && rate < s.max) return s.color;
     }
-    return COLOR_STOPS[COLOR_STOPS.length - 1].color;
+    return stops[stops.length - 1].color;
   }
 
   // ============================================================
@@ -67,17 +83,17 @@ const MapView = (function () {
       label: {
         show: false,
         fontSize: levelName === 'city' ? 10 : 11,
-        color: '#333'
+        color: ChartTheme.color('text')
       },
       itemStyle: {
-        borderColor: '#fff',
+        borderColor: ChartTheme.color('border'),
         borderWidth: 1,
-        areaColor: COLOR_NO_DATA,
+        areaColor: noDataColor(),
       },
       emphasis: {
-        label: { color: '#00991A', fontWeight: 'bold', fontSize: 13 },
+        label: { color: ChartTheme.color('text'), fontWeight: 'bold', fontSize: 13 },
         itemStyle: {
-          areaColor: '#b9f6ca',
+          areaColor: ChartTheme.isDark() ? '#2f6b3c' : '#b9f6ca',
           shadowBlur: 8,
           shadowColor: 'rgba(0,0,0,0.2)'
         }
@@ -93,6 +109,9 @@ const MapView = (function () {
     return {
       tooltip: {
         trigger: 'item',
+        backgroundColor: ChartTheme.color('surface'),
+        borderColor: ChartTheme.color('border'),
+        textStyle: { color: ChartTheme.color('text') },
         formatter(params) {
           const d = params.data?._raw || {};
           const val = d.value != null ? d.value : 0;
@@ -106,9 +125,9 @@ const MapView = (function () {
         min: 0,
         max: 50,
         text: ['多', '少'],
-        textStyle: { color: '#555', fontSize: 11 },
+        textStyle: { color: ChartTheme.color('text2'), fontSize: 11 },
         inRange: {
-          color: ['#f5f5f5', '#e8f5e9', '#c8e6c9', '#81c784', '#00991A']
+          color: colorStops().map((s) => s.color)
         },
         calculable: true,
         left: 'left',
@@ -232,7 +251,7 @@ const MapView = (function () {
         style: {
           text: msg,
           fontSize: 16,
-          fill: '#999'
+          fill: ChartTheme.color('text5')
         }
       }
     });

@@ -27,16 +27,25 @@ const ROOT = __dirname;
 /** 启动链上必须存在的文件（缺一个就可能 MODULE_NOT_FOUND / 页面空白） */
 const REQUIRED_FILES = [
   'index.html',
+  'main.js',
+  'preload.js',
   'launch.js',
   'server.js',
   'crawler-engine.js',
   'crawler-cities.js',
   'crawler-match.js',
   'crawler-intelligent.js',
+  'csv-compare.js',
   'img-export.js',
   'uprins.js',
+  'orgcode.js',
+  'backup.js',
+  'zip-lite.js',
+  'icon.png',
   'js/img-naming.js',
   'js/app.js',
+  'js/theme.js',
+  'js/about.js',
   'css/style.css',
   'postal/index.js',
   'postal/http-client.js',
@@ -116,6 +125,15 @@ function checkLib(rel) {
   return { name: rel, ok: true, message: `${st.size} B` };
 }
 
+/**
+ * 已确认删除、不再参与「git 工作区」检查的旧文件。
+ * 这些文件是工程整理时有意删掉的，不是误删；保留在列表里会让每次启动都报 FAIL。
+ */
+const IGNORED_GIT_DELETIONS = new Set([
+  'debug.log',
+  'txt_compare.exe',
+]);
+
 /** 检查工作区里是否有被删除的 tracked 文件（只读检查，不改动任何东西） */
 function checkGitDeletions() {
   try {
@@ -128,7 +146,8 @@ function checkGitDeletions() {
     const deleted = out
       .split(/\r?\n/)
       .filter(Boolean)
-      .filter((line) => line[0] === 'D' || line[1] === 'D');
+      .filter((line) => line[0] === 'D' || line[1] === 'D')
+      .filter((line) => !IGNORED_GIT_DELETIONS.has(line.slice(3).trim()));
     if (deleted.length) {
       return {
         name: 'git 工作区',

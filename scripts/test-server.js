@@ -159,8 +159,9 @@ async function main() {
       assert.strictEqual(path.resolve(paths.resolveOutputDir()), path.resolve(ROOT, 'output'));
       fs.accessSync(paths.resolveOutputDir(), fs.constants.W_OK);
     });
-    check('compareExeCandidates 含 txt_compare.exe', () => {
-      assert.ok(paths.compareExeCandidates().some((p) => p.endsWith('txt_compare.exe')));
+    check('对比模块可用（csv-compare.js）', () => {
+      const CsvCompare = require(path.join(ROOT, 'csv-compare.js'));
+      assert.strictEqual(typeof CsvCompare.compareFiles, 'function');
     });
   } finally {
     await Server.stop(started.server);

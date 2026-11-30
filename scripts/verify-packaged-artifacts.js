@@ -5,8 +5,7 @@
  * GUI 窗口在无桌面的自动化环境里会被立刻销毁，应用随之退出，无法通过启动
  * exe 来做端到端冒烟。这里改为直接校验打包引入的两处真实风险：
  *
- *   1. txt_compare.exe 被 asarUnpack 到了 app.asar.unpacked，
- *      且 engine 的 asar → asar.unpacked 路径改写确实指向它、该文件可执行；
+ *   1. 对比已改为纯 JS（csv-compare.js），包里不再需要 txt_compare.exe / asarUnpack；
  *   2. iconv-lite 被完整打进 app.asar，其 GBK 编码结果与开发版逐字节一致
  *      （打包漏文件时这里会直接失败）。
  *
@@ -52,43 +51,21 @@ async function main() {
   check('app.asar 存在', fs.existsSync(ASAR), ASAR);
   if (!fs.existsSync(ASAR)) { report(); return; }
 
-  const Engine = require(path.join(ROOT, 'crawler-engine.js'));
-
-  // ---- [1] txt_compare.exe ----
-  console.log('\n[1] txt_compare.exe 的 asarUnpack 与路径改写');
-
-  const unpackedExe = path.join(UNPACKED, 'resources', 'app.asar.unpacked', 'txt_compare.exe');
-  check('exe 已解包到 app.asar.unpacked', fs.existsSync(unpackedExe), unpackedExe);
-
-  // 打包运行时 __dirname 落在 app.asar 内，engine 收到的候选路径就长这样
-  const inAsar = path.join(UNPACKED, 'resources', 'app.asar', 'txt_compare.exe');
-  Engine.configure({ compareExeCandidates: [inAsar] });
-  const resolved = Engine.resolveCompareExe();
-  eq('asar 内路径被改写到 app.asar.unpacked', resolved, unpackedExe);
-  check('改写后的路径真实存在', !!resolved && fs.existsSync(resolved), String(resolved));
-
-  // 真跑一次：用两个 base CSV 当输入，确认这个 exe 无需 Python 也能执行
-  if (resolved && fs.existsSync(resolved)) {
-    const f1 = path.join(ROOT, 'base', 'postbj+base.csv');
-    const f2 = path.join(ROOT, 'base', 'spbbj+base.csv');
-    let out = null;
-    let err = null;
-    try {
-      // detailed 模式会把两份 700+ 行 CSV 的逐条差异全打出来，远超 execFileSync
-      // 默认 1MB 的 maxBuffer（ENOBUFS）。engine 用的是 spawn + 手动聚合，无此上限。
-      out = execFileSync(resolved, ['--file1', f1, '--file2', f2, '--display', 'detailed'], {
-        encoding: 'buffer', timeout: 120000, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
-      });
-    } catch (e) {
-      err = e;
-    }
-    check('打包的 txt_compare.exe 可独立执行', !err, err && err.message);
-    if (out) {
-      const text = require(path.join(ROOT, 'node_modules', 'iconv-lite')).decode(out, 'gbk');
-      check('对比器输出非空且含中文', text.trim().length > 0 && /[一-龥]/.test(text),
-        text.slice(0, 60));
-    }
-  }
+  // ---- [1] 对比工具去 exe 化 ----
+  console.log('\n[1] 对比工具已改为纯 JS');
+  check('不再要求 asarUnpack 的 txt_compare.exe',
+    !fs.existsSync(path.join(UNPACKED, 'resources', 'app.asar.unpacked', 'txt_compare.exe')));
+  check('源码中已没有 txt_compare.exe',
+    !fs.existsSync(path.join(ROOT, 'txt_compare.exe')));
+  check('crawler-engine 已接入 csv-compare.js',
+    fs.readFileSync(path.join(ROOT, 'crawler-engine.js'), 'utf8').includes("require('./csv-compare") &&
+    !fs.readFileSync(path.join(ROOT, 'crawler-engine.js'), 'utf8').includes('txt_compare.exe'));
+  const selfCompare = require(path.join(ROOT, 'csv-compare.js')).compareFiles(
+    path.join(ROOT, 'base', 'postbj+base.csv'),
+    path.join(ROOT, 'base', 'postbj+base.csv')
+  );
+  check('csv-compare.js 可独立比较两份 base CSV',
+    selfCompare.identical === true && selfCompare.text.length > 0);
 
   // ---- [2] iconv-lite ----
   console.log('\n[2] iconv-lite 的打包完整性');
@@ -132,11 +109,11 @@ async function main() {
   // ---- [3] 其它运行时文件 ----
   console.log('\n[3] 应用自身文件');
   const appFiles = ['main.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
-                    'crawler-intelligent.js',
-                    'img-export.js', 'uprins.js', 'orgcode.js',
-                    'preload.js', 'index.html', 'css/style.css',
+                    'crawler-intelligent.js', 'csv-compare.js',
+                    'img-export.js', 'uprins.js', 'orgcode.js', 'icon.png',
+                    'preload.js', 'index.html', 'package.json', 'css/style.css',
                     'js/crawler.js', 'js/postodb.js', 'js/data.js', 'js/idb.js',
-                    'js/orgcode.js',
+                    'js/theme.js', 'js/about.js', 'js/orgcode.js',
                     'js/postal-store.js', 'js/postal-page.js',
                     'js/image.js', 'js/image-editor.js', 'js/img-naming.js'];
   for (const f of appFiles) {
@@ -168,6 +145,15 @@ async function main() {
   check('打包的 js/crawler.js 含横向对比明细渲染', packedCrawler.includes('buildProvinceDetail'));
   check('打包的 js/crawler.js 含日志摘要提示',
     packedCrawler.includes('updateLogHint') && packedCrawler.includes('registerLog'));
+  check('打包的 index.html 含主题与关于页',
+    packedHtml.includes('js/theme.js') &&
+    packedHtml.includes('js/about.js') &&
+    packedHtml.includes('id="about-page"') &&
+    packedHtml.includes('btn-theme-toggle'),
+    '疑似陈旧构建：请重新 npm run build');
+  check('打包的 css/style.css 含深色主题变量',
+    packedCss.includes('html[data-theme="dark"]') && packedCss.includes('--surface'),
+    '疑似陈旧构建：请重新 npm run build');
   check('打包的 index.html 已移除内联汇总块', !packedHtml.includes('cross-summary-wrap'));
   check('打包的 index.html 含「查看上次报告」按钮',
     packedHtml.includes('btn-cross-view-report'));
@@ -227,6 +213,11 @@ async function main() {
   // 引擎侧：details 字段是弹窗的数据来源
   check('打包的 crawler-engine.js 含 buildCrossDetails',
     readApp('crawler-engine.js').includes('function buildCrossDetails'));
+  check('打包的 crawler-engine.js 已接入纯 JS 对比',
+    readApp('crawler-engine.js').includes("require('./csv-compare") &&
+    readApp('csv-compare.js').includes('function compareFiles') &&
+    !readApp('crawler-engine.js').includes('txt_compare.exe'),
+    '疑似陈旧构建：请重新 npm run build');
 
   // 智能判别：引擎 require 这个模块，漏打会在运行时才炸（且只在跑对比时）
   const packedIntel = readApp('crawler-intelligent.js');

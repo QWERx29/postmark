@@ -7,6 +7,19 @@
      这里不发送 referrer，让查询组件走正常的验证流程 -->
 <meta name="referrer" content="no-referrer">
 <title>新一代集邮管理系统</title>
+<link rel="icon" type="image/png" href="icon.png">
+<!-- 主题：在样式表之前定下 data-theme，避免深色模式启动时闪白 -->
+<script>
+(function () {
+  try {
+    var mode = localStorage.getItem('postmark_theme') || 'auto';
+    var dark = mode === 'dark'
+      || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.themeMode = mode;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  } catch (e) { /* 隐私模式读不到 localStorage 时按浅色 */ }
+})();
+</script>
 <!-- ECharts (本地) -->
 <script src="node_modules/echarts/dist/echarts.min.js"></script>
 <!-- SheetJS for Excel import (本地) -->
@@ -31,6 +44,12 @@
     </div>
   </div>
   <div class="header-right">
+    <button type="button" id="btn-theme-toggle" class="header-icon-btn" title="切换外观">
+      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.2"/>
+        <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>
+      </svg>
+    </button>
     <button id="btn-add-record" class="btn-primary">+ 录入日戳</button>
   </div>
 </div>
@@ -118,6 +137,10 @@
         <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12.5" rx="2"/><path d="M9 7.5v-2a2 2 0 012-2h2a2 2 0 012 2v2"/><path d="M3 12.5h18"/></svg>
         <span>工具箱</span>
       </button>
+      <button type="button" class="nav-item nav-item-top" id="btn-show-office-map" data-page="office-map" title="网点分布">
+        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        <span>网点分布</span>
+      </button>
       <button type="button" class="nav-item nav-item-top" id="btn-show-statistics" data-page="statistics" title="统计">
         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20v-7M11 20V6M16 20v-4M21 20V9"/></svg>
         <span>统计</span>
@@ -125,6 +148,10 @@
     </nav>
 
     <div class="sidebar-foot">
+      <button type="button" class="nav-item" id="btn-show-about" data-page="about" title="关于本应用">
+        <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01"/></svg>
+        <span>关于</span>
+      </button>
       <button type="button" class="nav-item" id="btn-refresh" title="刷新地图与统计">
         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 11-2.5-6"/><path d="M21 4v5h-5"/></svg>
         <span>刷新</span>
@@ -134,6 +161,19 @@
   </aside>
 
   <div id="app-content">
+
+<!-- 记录数据损坏提示：原始串已另存，处理完之前阻止写入覆盖 -->
+<div id="corruption-banner" class="app-banner app-banner-danger" hidden>
+  <div class="app-banner-text">
+    <strong>记录数据读取失败</strong>
+    <span id="corruption-banner-detail">原始数据已单独保留，处理完之前不会写入新记录。</span>
+  </div>
+  <div class="app-banner-actions">
+    <button type="button" id="btn-corruption-export" class="btn-small">导出原始数据</button>
+    <button type="button" id="btn-corruption-recover" class="btn-small">去恢复备份</button>
+    <button type="button" id="btn-corruption-ignore" class="btn-small">忽略并继续</button>
+  </div>
+</div>
 
 <div id="main-container">
   <div id="overview">
@@ -286,7 +326,7 @@
       <div class="form-row stamp-row-wrap">
         <div class="form-group stamp-group">
           <div class="stamp-group-head">
-            <label title="戳号留空记为「无戳号」；每行可单独选择材质">戳号 / 材质</label>
+            <label title="每把日戳都必须选择材质；戳号留空记为「无戳号」">戳号 / 材质 <span class="required">*</span></label>
             <!-- form.js 会把该按钮移到最后一行的末尾，与戳号 / 材质同行 -->
             <button type="button" id="f-add-stamp" class="btn-small stamp-add-btn">新增戳号</button>
           </div>
@@ -575,10 +615,17 @@
     <select id="f-gallery-province" class="form-select" title="按省份筛选">
       <option value="">全部省份</option>
     </select>
+    <select id="f-gallery-city" class="form-select" title="按城市筛选" disabled>
+      <option value="">全部城市</option>
+    </select>
+    <select id="f-gallery-district" class="form-select" title="按区县筛选" disabled>
+      <option value="">全部区县</option>
+    </select>
     <input type="text" id="f-gallery-search" class="form-input"
-           placeholder="搜索网点名称 / 机构号 / 邮编 / 戳号 / 型号 / 编号 / 备注" autocomplete="off">
-    <label class="meter-sort-label" for="f-gallery-sort">排序</label>
-    <select id="f-gallery-sort" class="form-select" title="选择排序方式"></select>
+           placeholder="搜索网点名称 / 机构号 / 邮编 / 戳号 / 型号 / 编号 / 戳种类 / 备注" autocomplete="off">
+    <button type="button" id="btn-gallery-advanced" class="btn-small" title="排序 / 日戳种类 / 日期范围 / 状态">高级筛选</button>
+    <span id="gallery-filter-badge" class="records-filter-badge" hidden>0</span>
+    <button type="button" id="btn-gallery-filter-clear" class="btn-small" hidden>清除筛选</button>
   </div>
   <div id="gallery-pager" class="records-pager" hidden>
     <span id="gallery-pager-info"></span>
@@ -590,6 +637,86 @@
   <div id="gallery-body">
     <div id="gallery-grid"></div>
     <div id="gallery-empty" class="gallery-empty" style="display:none;"></div>
+  </div>
+</div>
+
+<!-- ===== 邮戳图片 · 高级筛选 ===== -->
+<div id="gallery-filter-overlay" class="modal-overlay">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2>高级筛选</h2>
+      <button type="button" class="modal-close" id="gf-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="maint-hint" id="gf-hint">与顶部的省 / 市 / 县、文字搜索同时生效；日期范围不含时间。</p>
+
+      <div class="form-row triple">
+        <div class="form-group">
+          <label for="f-gallery-sort">排序方式</label>
+          <select id="f-gallery-sort" class="form-select"></select>
+        </div>
+        <div class="form-group" id="gf-kind-group">
+          <label for="gf-kind">日戳种类</label>
+          <select id="gf-kind" class="form-select"></select>
+        </div>
+        <div class="form-group" id="gf-status-group">
+          <label for="gf-status">邮局类型 / 状态</label>
+          <select id="gf-status" class="form-select">
+            <option value="">全部状态</option>
+            <option value="open">营业</option>
+            <option value="delivery">投递部</option>
+            <option value="closed">已撤销</option>
+            <option value="themed">主题邮局</option>
+            <option value="temporary">临时邮局</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row triple">
+        <div class="form-group">
+          <label id="gf-date-from-label">盖销日期从</label>
+          <div class="date-input" id="gf-date-from-display" data-gf-date="from">
+            <span class="date-text" id="gf-date-from-text">请选择日期</span>
+            <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+          </div>
+          <input type="hidden" id="gf-date-from">
+        </div>
+        <div class="form-group">
+          <label id="gf-date-to-label">盖销日期到</label>
+          <div class="date-input" id="gf-date-to-display" data-gf-date="to">
+            <span class="date-text" id="gf-date-to-text">请选择日期</span>
+            <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+          </div>
+          <input type="hidden" id="gf-date-to">
+        </div>
+      </div>
+
+      <!-- 日历面板的落脚点：打开时移到 body（modal-container 的 transform 会让 fixed 失效） -->
+      <div id="gallery-cal-holder">
+        <div class="cal-popup" id="gallery-cal-popup">
+          <div class="cal-field-label" id="gallery-cal-label"></div>
+          <div class="cal-head">
+            <button type="button" class="cal-btn" id="gallery-cal-prev">‹</button>
+            <span class="cal-title" id="gallery-cal-title"></span>
+            <button type="button" class="cal-btn" id="gallery-cal-next">›</button>
+          </div>
+          <div class="cal-dow">
+            <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+          </div>
+          <div class="cal-grid" id="gallery-cal-grid"></div>
+          <div class="cal-foot">
+            <button type="button" class="cal-foot-btn" id="gallery-cal-today">今天</button>
+            <button type="button" class="cal-foot-btn" id="gallery-cal-clear">清除</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="gf-reset" class="btn-cancel">重置</button>
+        <button type="button" id="gf-cancel" class="btn-cancel">取消</button>
+        <button type="button" id="gf-apply" class="btn-primary">应用筛选</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -786,7 +913,7 @@
 
       <div class="form-group" id="mf-office-group">
         <label>打印网点 <span class="required">*</span></label>
-        <input type="text" id="mf-print-office" class="form-input" placeholder="输入 2 个字以上，或先选省 / 市后点开看候选" autocomplete="off">
+        <input type="text" id="mf-print-office" class="form-input" placeholder="请输入网点名称" autocomplete="off">
       </div>
 
       <div class="form-row triple">
@@ -873,7 +1000,7 @@
       <button type="button" class="modal-close" id="f-batch-close">&times;</button>
     </div>
     <form id="batch-form" class="modal-body">
-      <p style="color:#666;font-size:13px;margin-bottom:12px;">勾选要修改的字段，填写新值后将应用到所有选中记录。</p>
+      <p style="color:var(--text-3);font-size:13px;margin-bottom:12px;">勾选要修改的字段，填写新值后将应用到所有选中记录。</p>
 
       <div class="form-row triple">
         <div class="form-group">
@@ -927,6 +1054,7 @@
     </div>
     <div class="record-drawer-body" id="record-detail-body"></div>
     <div class="record-drawer-actions">
+      <button type="button" id="record-detail-coord" class="btn-secondary" title="设置地图定位（原始号码 / 经纬度）">定位</button>
       <button type="button" id="record-detail-edit" class="btn-primary">编辑记录</button>
       <button type="button" id="record-detail-ok" class="btn-cancel">关闭</button>
     </div>
@@ -936,6 +1064,49 @@
 <div id="record-photo-overlay" class="record-photo-overlay">
   <img id="record-photo-img" alt="">
   <button type="button" id="record-photo-close" class="record-photo-close" title="关闭">&times;</button>
+</div>
+
+<!-- ===== 地图定位维护（原始号码 / 经纬度） ===== -->
+<div id="coord-overlay" class="modal-overlay">
+  <div class="modal-container" style="max-width:520px;">
+    <div class="modal-header">
+      <h2 id="coord-title">地图定位</h2>
+      <button type="button" class="modal-close" id="coord-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="coord-office" id="coord-office"></p>
+      <p class="coord-status" id="coord-status"></p>
+
+      <div class="coord-row">
+        <div class="form-group">
+          <label>原始号码（可选）</label>
+          <input type="text" id="coord-orig-code" class="form-input" maxlength="8"
+                 placeholder="11185 里的原始机构号" autocomplete="off">
+          <div class="form-group-hint">机构号被人工校正过、按号查不到坐标时，填 11185 能查到的原始号码</div>
+        </div>
+        <button type="button" id="coord-lookup" class="btn-secondary">按号查坐标</button>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>纬度</label>
+          <input type="text" id="coord-latitude" class="form-input" placeholder="如 31.23040" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label>经度</label>
+          <input type="text" id="coord-longitude" class="form-input" placeholder="如 121.47370" autocomplete="off">
+        </div>
+      </div>
+
+      <p class="coord-hint" id="coord-hint">坐标只用于地图定位，不在记录里显示。</p>
+
+      <div class="form-actions">
+        <button type="button" id="coord-clear" class="btn-cancel">清除坐标</button>
+        <button type="button" id="coord-cancel" class="btn-cancel">取消</button>
+        <button type="button" id="coord-save" class="btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- ===== 统计 · 地图点位记录 ===== -->
@@ -1030,7 +1201,7 @@
         <h3>机构号查询</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">输入网点名称，按 11185 网点数据查出 8 位机构号。所属地可以选省 / 市 / 县，也可以直接选「XX分公司」，两者二选一。名称候选与「录入日戳」同源：输入 2 个字以上自动匹配网点参考库，所属地会收窄候选范围。</p>
+        <p class="tool-desc">输入网点名称，按 11185 网点数据查出 8 位机构号。注意这里只能查询公开网点。</p>
         <div class="tool-form-row">
           <select id="tool-inst-prov" class="form-select" style="width:150px;">
             <option value="">请选择省份</option>
@@ -1049,7 +1220,7 @@
         <div class="tool-form-row">
           <div class="tool-inst-name-group" id="tool-inst-name-group">
             <input type="text" id="tool-inst-name" class="form-input"
-                   placeholder="输入 2 个字以上，或先选省 / 市后点开看候选" autocomplete="off">
+                   placeholder="请输入网点名称" autocomplete="off">
           </div>
           <button id="tool-inst-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
         </div>
@@ -1067,10 +1238,10 @@
         <h3>按机构号查网点</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">输入 8 位机构号，返回网点名称、所属省 / 市 / 区和地址。</p>
+        <p class="tool-desc">输入 8 位机构号，返回网点名称、所属省 / 市 / 区、地址，以及负责人、联系人、分公司、营业时间与门头照片。门头照片每次重新获取，不缓存。</p>
         <div class="tool-form-row">
           <input type="text" id="tool-orgcode-input" class="form-input" maxlength="8"
-                 placeholder="8 位机构号，如 20009204" autocomplete="off" style="width:220px;">
+                 placeholder="8 位机构号，如 21530113" autocomplete="off" style="width:220px;">
           <button id="tool-orgcode-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
         </div>
         <div class="tool-result" id="tool-orgcode-result" style="display:none;">
@@ -1086,10 +1257,10 @@
         <h3>按邮编查机构列表</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">输入 6 位邮编：可用 <code>*</code> 代表任意数字，或用 <code>[0-2]</code> 限定某一位的取值范围（两种写法都算一位模糊，最多 2 位）。程序会遍历展开后的每个邮编 × 00~99 后缀，列出存在的机构号与网点（营业网点，以及同邮编的主题邮局）。</p>
+        <p class="tool-desc">输入 6 位邮编：可用 <code>*</code> 代表任意数字，或用 <code>[0-2]</code> 限定某一位的取值范围（最多 2 位模糊）。</p>
         <div class="tool-form-row">
           <input type="text" id="tool-postal-input" class="form-input" maxlength="24"
-                 placeholder="如 2153*1 或 2153[0-2]1" autocomplete="off" style="width:220px;">
+                 placeholder="请输入邮编（6位数字）" autocomplete="off" style="width:220px;">
           <button id="tool-postal-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
           <span id="tool-postal-progress" class="tool-postal-progress"></span>
         </div>
@@ -1138,7 +1309,7 @@
         </div>
         <div id="tool-bc-gen-result" style="display:none;margin-top:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <span style="font-size:12px;color:#888;">生成结果</span>
+            <span style="font-size:12px;color:var(--text-4);">生成结果</span>
             <button class="btn-small tool-copy-all" id="tool-bc-copy-all">复制全部</button>
           </div>
           <textarea id="tool-bc-gen-list" class="form-textarea" rows="6" readonly style="font-family:'Consolas','Courier New',monospace;font-size:13px;letter-spacing:1px;resize:none;"></textarea>
@@ -1181,12 +1352,12 @@
           <button id="tool-bc-show-gen" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">生成条码</button>
         </div>
         <div id="tool-bc-show-result" style="display:none;">
-          <div id="tool-bc-show-msg" style="font-size:13px;color:#ff4d4f;margin-bottom:8px;display:none;"></div>
-          <div style="text-align:center;padding:16px;background:#fafafa;border-radius:6px;border:1px solid #f0f0f0;">
+          <div id="tool-bc-show-msg" style="font-size:13px;color:var(--danger);margin-bottom:8px;display:none;"></div>
+          <div style="text-align:center;padding:16px;background:var(--surface-2);border-radius:6px;border:1px solid var(--border-3);">
             <svg id="tool-bc-show-svg"></svg>
           </div>
           <div style="text-align:center;margin-top:8px;">
-            <code id="tool-bc-show-text" style="font-size:13px;font-family:'Consolas','Courier New',monospace;letter-spacing:2px;color:#555;"></code>
+            <code id="tool-bc-show-text" style="font-size:13px;font-family:'Consolas','Courier New',monospace;letter-spacing:2px;color:var(--text-2);"></code>
           </div>
           <div style="text-align:center;margin-top:8px;">
             <button class="btn-small tool-copy" data-target="tool-bc-show-text" style="margin-right:6px;">复制号码</button>
@@ -1233,13 +1404,13 @@
         <div class="tool-form-row">
           <button id="tool-rnd-gen" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 24px;border-radius:4px;cursor:pointer;font-weight:600;">生成随机网点</button>
           <button class="btn-small tool-copy" data-target="tool-rnd-name" style="margin-left:4px;">复制名称</button>
-          <span id="tool-rnd-count" class="tool-import-status" style="color:#888;"></span>
+          <span id="tool-rnd-count" class="tool-import-status" style="color:var(--text-4);"></span>
         </div>
 
-        <div class="tool-result" id="tool-rnd-result" style="display:none;flex-direction:column;align-items:flex-start;gap:4px;border-color:#b7eb8f;background:#f6ffed;">
+        <div class="tool-result" id="tool-rnd-result" style="display:none;flex-direction:column;align-items:flex-start;gap:4px;border-color:var(--accent-border-2);background:var(--accent-soft-2);">
           <code id="tool-rnd-name" style="font-size:16px;letter-spacing:normal;"></code>
-          <span id="tool-rnd-loc" style="font-size:13px;color:#555;"></span>
-          <span style="font-size:12px;color:#888;">
+          <span id="tool-rnd-loc" style="font-size:13px;color:var(--text-2);"></span>
+          <span style="font-size:12px;color:var(--text-4);">
             邮编 <span id="tool-rnd-postal"></span>
             &nbsp;来源 <span id="tool-rnd-src" class="tpo-src"></span>
           </span>
@@ -1271,7 +1442,7 @@
         <div id="tool-uprins-fields" class="tool-uprins-fields" style="display:none;"></div>
         <div id="tool-uprins-result-wrap" style="display:none;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <span style="font-size:12px;color:#888;">原始扫描内容</span>
+            <span style="font-size:12px;color:var(--text-4);">原始扫描内容</span>
             <span>
               <button id="tool-uprins-copy-fields" class="btn-small" style="display:none;margin-right:6px;">复制解析结果</button>
               <button class="btn-small tool-copy" data-target="tool-uprins-result">复制原始内容</button>
@@ -1658,6 +1829,61 @@
   </div>
 </div>
 
+<!-- ===== 网点分布页（独立地图） ===== -->
+<div id="office-map-page" style="display:none;">
+  <div id="office-map-header">
+    <h2>网点分布</h2>
+    <div class="omap-actions">
+      <span class="omap-hint">有 11185 坐标的记录是彩色真实点位；没有坐标的按城市中心估算（灰色）；已撤销的网点不展示；点击省份可下钻</span>
+      <button type="button" id="btn-office-map-refresh" class="btn-small" title="重新汇总当前记录">刷新</button>
+      <button type="button" id="btn-office-map-back" class="btn-secondary">← 返回总览</button>
+    </div>
+  </div>
+
+  <div class="omap-toolbar">
+    <button type="button" id="omap-back-nation" class="btn-small" hidden>← 返回全国</button>
+    <span class="omap-current-region" id="omap-current-region" hidden></span>
+    <select id="omap-province" class="form-select">
+      <option value="">全部省份</option>
+    </select>
+    <select id="omap-status" class="form-select">
+      <option value="">全部状态</option>
+      <option value="open">营业</option>
+      <option value="delivery">投递部</option>
+      <option value="themed">主题邮局</option>
+      <option value="temporary">临时邮局</option>
+    </select>
+    <select id="omap-basemap" class="form-select" title="底图（OpenStreetMap 需要联网）">
+      <option value="builtin">内置地图</option>
+      <option value="osm">OpenStreetMap</option>
+    </select>
+    <input type="text" id="omap-keyword" class="form-input" placeholder="网点名称 / 机构号 / 邮编" autocomplete="off">
+    <button type="button" id="omap-reset-view" class="btn-small">重置视图</button>
+  </div>
+
+  <div id="office-map-body">
+    <div id="omap-chart"></div>
+    <aside class="omap-side">
+      <div class="omap-summary" id="omap-summary"></div>
+      <div class="omap-block">
+        <div class="omap-block-head">
+          <h3 id="omap-point-title">选中点位</h3>
+          <button type="button" id="omap-point-clear" class="btn-small" hidden>取消选择</button>
+        </div>
+        <div class="omap-list" id="omap-point-list"></div>
+      </div>
+      <div class="omap-block omap-block-missing">
+        <div class="omap-block-head">
+          <h3>未定位记录</h3>
+          <span class="omap-count" id="omap-missing-count">0</span>
+        </div>
+        <p class="omap-hint omap-hint-small">点一条打开「定位」：补原始号码按号查坐标，或直接填经纬度。</p>
+        <div class="omap-list" id="omap-missing-list"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
 <!-- ===== 网点检索页面 ===== -->
 <div id="po-search-page" style="display:none;">
   <div id="po-search-header">
@@ -1665,7 +1891,7 @@
     <button id="btn-po-search-back" class="btn-secondary">← 返回</button>
   </div>
   <div id="po-search-container">
-    <p class="tool-desc">在邮政网点参考库中按行政区划、来源与关键字筛选检索网点，可选是否包括已归档的历史网点。</p>
+    
 
     <div class="tool-section-title">筛选条件</div>
     <div class="tool-form-row">
@@ -1692,7 +1918,7 @@
       <button id="tool-po-search-clear" class="btn-secondary">重置</button>
     </div>
 
-    <div id="tool-po-search-meta" class="tool-import-status" style="color:#888;margin:2px 0 6px;"></div>
+    <div id="tool-po-search-meta" class="tool-import-status" style="color:var(--text-4);margin:2px 0 6px;"></div>
     <div id="po-search-pager" class="records-pager" hidden>
       <span id="po-search-pager-info"></span>
       <div class="records-pager-actions">
@@ -1713,7 +1939,7 @@
         <tbody id="tool-po-search-body"></tbody>
       </table>
     </div>
-    <div id="tool-po-search-empty" style="display:none;color:#999;text-align:center;padding:16px;font-size:13px;"></div>
+    <div id="tool-po-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
     <div class="return-table-hint">提示：单击「网点名称」可查看该网点的详细信息（地址 / 开办业务 / 归档情况等）。</div>
   </div>
 </div>
@@ -1770,7 +1996,7 @@
           <button id="postal-search-clear" class="btn-secondary">重置</button>
         </div>
 
-        <div id="postal-search-meta" class="tool-import-status" style="color:#888;margin:2px 0 6px;"></div>
+        <div id="postal-search-meta" class="tool-import-status" style="color:var(--text-4);margin:2px 0 6px;"></div>
         <div class="tool-po-table-wrap" style="max-height:560px;">
           <table class="tool-po-table postal-table">
             <thead>
@@ -1787,7 +2013,7 @@
             <tbody id="postal-search-body"></tbody>
           </table>
         </div>
-        <div id="postal-search-empty" style="display:none;color:#999;text-align:center;padding:16px;font-size:13px;"></div>
+        <div id="postal-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
         <div class="return-table-hint">提示：单击「局名」可查看该网点的详细地址、代号/电脑局名与收集情况。</div>
       </div>
     </div>
@@ -1849,7 +2075,7 @@
         <h3>当前数据文件</h3>
       </div>
       <div class="tool-card-body">
-        <div id="postal-files-meta" class="tool-import-status" style="color:#888;margin-bottom:8px;"></div>
+        <div id="postal-files-meta" class="tool-import-status" style="color:var(--text-4);margin-bottom:8px;"></div>
         <div class="tool-po-table-wrap" style="max-height:260px;">
           <table class="tool-po-table">
             <thead>
@@ -1860,7 +2086,7 @@
         </div>
         <div class="tool-form-row" style="margin-top:10px;">
           <button id="btn-postal-reload" class="btn-secondary">重新载入查询数据</button>
-          <span id="postal-reload-status" class="tool-import-status" style="color:#888;"></span>
+          <span id="postal-reload-status" class="tool-import-status" style="color:var(--text-4);"></span>
         </div>
       </div>
     </div>
@@ -1902,7 +2128,7 @@
           省份
           <button class="btn-small" id="crawl-prov-all" style="margin-left:8px;">全选</button>
           <button class="btn-small" id="crawl-prov-none" style="margin-left:4px;">全不选</button>
-          <span id="crawl-prov-count" class="tool-import-status" style="color:#888;margin-left:8px;"></span>
+          <span id="crawl-prov-count" class="tool-import-status" style="color:var(--text-4);margin-left:8px;"></span>
         </div>
         <div id="crawl-province-list" class="crawler-province-list"></div>
 
@@ -1920,7 +2146,7 @@
           <input type="number" id="crawl-spb-concurrency" class="form-input" value="2" min="1" max="4" step="1" style="width:80px;"
                  title="仅作用于邮管局省份任务；1 = 串行，默认 2，上限 4。单个省份内部仍按页串行请求。">
           <span class="crawler-unit">个省份</span>
-          <span id="crawl-concurrency-hint" class="tool-import-status" style="margin-left:10px;color:#888;">（仅作用于邮管局省份抓取；邮政官网始终串行）</span>
+          <span id="crawl-concurrency-hint" class="tool-import-status" style="margin-left:10px;color:var(--text-4);">（仅作用于邮管局省份抓取；邮政官网始终串行）</span>
         </div>
         <p class="tool-desc" style="margin-top:4px;">
           注意：抓取邮管局公示信息耗时较长，请耐心等待。抓取过程中请勿关闭或刷新页面，否则可能导致数据不完整。
@@ -1965,7 +2191,7 @@
         <pre class="crawler-log" id="compare-log"></pre>
 
         <div class="tool-result" id="compare-summary" style="display:none;flex-direction:column;align-items:flex-start;gap:4px;">
-          <span id="compare-summary-text" style="font-size:13px;color:#333;"></span>
+          <span id="compare-summary-text" style="font-size:13px;color:var(--text);"></span>
         </div>
       </div>
     </div>
@@ -1990,7 +2216,7 @@
           省份
           <button class="btn-small" id="cross-prov-all" style="margin-left:8px;">全选</button>
           <button class="btn-small" id="cross-prov-none" style="margin-left:4px;">全不选</button>
-          <span id="cross-prov-count" class="tool-import-status" style="color:#888;margin-left:8px;"></span>
+          <span id="cross-prov-count" class="tool-import-status" style="color:var(--text-4);margin-left:8px;"></span>
         </div>
         <div id="cross-province-list" class="crawler-province-list"></div>
 
@@ -2408,10 +2634,6 @@
         <div class="ret-route-map" id="return-detail-route-map"></div>
       </div>
       <div class="ret-detail-block">
-        <div class="ret-detail-label">途经点明细</div>
-        <div class="ret-detail-route" id="return-detail-route"></div>
-      </div>
-      <div class="ret-detail-block">
         <div class="ret-detail-label">备注</div>
         <div class="ret-detail-notes" id="return-detail-notes"></div>
       </div>
@@ -2422,6 +2644,64 @@
   </div>
 </div>
 
+<!-- ===== 关于：版本 / 运行环境 / 数据目录 / 外观 ===== -->
+<section id="about-page" class="about-page" hidden aria-label="关于本应用">
+  <div class="about-header">
+    <button type="button" id="btn-about-back" class="btn-secondary">← 返回</button>
+    <h2>关于</h2>
+    <span class="about-header-spacer"></span>
+  </div>
+
+  <div class="about-body">
+    <div class="about-card about-hero">
+      <img src="icon.png" alt="" class="about-logo" width="64" height="64">
+      <div class="about-hero-text">
+        <h3>新一代集邮管理系统</h3>
+        <p class="about-version" id="about-version">版本 —</p>
+        <p class="about-desc" id="about-desc">本地集邮记录管理：日戳、邮资机戳、邮件与退信。</p>
+      </div>
+    </div>
+
+    <div class="about-grid">
+      <div class="about-card">
+        <h4>运行环境</h4>
+        <dl class="about-list">
+          <dt>应用版本</dt><dd id="about-app-version">—</dd>
+          <dt>运行方式</dt><dd id="about-runtime">—</dd>
+          <dt>Node.js</dt><dd id="about-node">—</dd>
+          <dt>平台</dt><dd id="about-platform">—</dd>
+        </dl>
+      </div>
+
+      <div class="about-card">
+        <h4>外观</h4>
+        <p class="about-hint">默认跟随系统；也可以固定为浅色或深色。</p>
+        <div class="theme-choice" role="group" aria-label="外观模式">
+          <button type="button" class="theme-choice-btn" data-theme-mode="auto">跟随系统</button>
+          <button type="button" class="theme-choice-btn" data-theme-mode="light">浅色</button>
+          <button type="button" class="theme-choice-btn" data-theme-mode="dark">深色</button>
+        </div>
+      </div>
+
+      <div class="about-card about-paths">
+        <h4>数据目录</h4>
+        <dl class="about-list">
+          <dt>项目根目录</dt><dd id="about-path-root">—</dd>
+          <dt>参考库 base</dt><dd id="about-path-base">—</dd>
+          <dt>产出 output</dt><dd id="about-path-output">—</dd>
+          <dt>图片 images</dt><dd id="about-path-images">—</dd>
+        </dl>
+      </div>
+
+      <div class="about-card">
+        <h4>说明</h4>
+        <p class="about-hint">记录保存在本机浏览器存储中，不上传、不联网同步。抓取与对比功能需要联网访问邮政官网。</p>
+        <p class="about-hint" id="about-license">MIT License</p>
+      </div>
+    </div>
+  </div>
+</section>
+
   </div><!-- /#app-content -->
 </div><!-- /#app-body -->
 </div><!-- /#app-shell -->
@@ -2430,6 +2710,7 @@
 <script src="js/photo-kind.js"></script>
 <script src="js/idb.js"></script>
 <script src="js/store.js"></script>
+<script src="js/theme.js"></script>
 <script src="js/export-utils.js"></script>
 <script src="js/markdown.js"></script>
 <script src="js/calendar.js"></script>
@@ -2440,6 +2721,7 @@
 <script src="js/postodb.js"></script>
 <script src="js/postal-store.js"></script>
 <script src="js/stats.js"></script>
+<script src="js/geo-points.js"></script>
 <script src="js/statistics.js"></script>
 <script src="js/map.js"></script>
 <script src="js/img-naming.js"></script>
@@ -2572,6 +2854,11 @@ const Dialog = {
 <script src="js/form.js"></script>
 <script src="js/maintenance.js"></script>
 <script src="js/record-detail.js"></script>
+<script src="js/coord-dialog.js"></script>
+<script src="js/coord-datum.js"></script>
+<script src="js/osm-layer.js"></script>
+<script src="js/office-map.js"></script>
 <script src="js/app.js"></script>
+<script src="js/about.js"></script>
 </body>
 </html>

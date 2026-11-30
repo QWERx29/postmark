@@ -10,7 +10,7 @@
  *   1. 汇总卡片的数值与引擎计数一致；
  *   2. 省份下拉框：未选择时只有概览卡片（详情容器为空），选中后才建 DOM，
  *      横向对比多省时下拉框里多一个「汇总表」；
- *   3. 选中省份后的详情里，智能判别明细排在 txt_compare 原始对比之前；
+ *   3. 选中省份后的详情里，智能判别明细排在 csv-compare 原始对比之前；
  *   4. 截断提示只在真的被截断时出现，且条数与引擎 cap 一致；
  *   5. 所有外部数据一律经 textContent 赋值 —— 网点名里的 <img onerror>
  *      不会变成 DOM 节点（XSS 回归）；
@@ -331,7 +331,7 @@ function compareReport(Page, result, onApply) {
 
 /**
  * 一个文件块（buildCompareFileDetail 的返回）里各子节点的角色，按顺序列出。
- * 用来断言「智能判别在上、txt_compare 在下」。
+ * 用来断言「智能判别在上、csv-compare 在下」。
  */
 function blockRoles(box) {
   return box.children.map((n) => {
@@ -468,7 +468,7 @@ function testCompareModal(Page) {
     files.some((f) => f.includes('postbj-20260917.csv') && f.includes('postbj+base.csv')),
     files.join(' | '));
 
-  // txt_compare 输出：有输出的原样显示，无输出的说明「内容一致」
+  // csv-compare 输出：有输出的原样显示，无输出的说明「内容一致」
   const pres = findAll(bjDetail, 'rm-pre').map((p) => p.textContent);
   check('对比器输出原样保留（不解析 HTML）',
     pres.some((t) => t.includes('<b>') && t.includes('差异')), pres.join(' | '));
@@ -548,7 +548,7 @@ function testHugeReportTruncation(Page) {
     !!note && note.textContent.includes('compare_report_20260917_210839.txt'),
     note && note.textContent);
 
-  // 单文件详情里的 txt_compare 输出同样受保护（选中省份才建 DOM）
+  // 单文件详情里的 csv-compare 输出同样受保护（选中省份才建 DOM）
   const detail = pickProvince(spec.body, 'ah');
   const pairPre = findOne(detail, 'rm-pre');
   check('单文件的对比输出也被截断',
@@ -676,7 +676,7 @@ function testIntelligentBlock(Page) {
   eq('首项为占位', opts[0], '— 请选择 —');
   eq('省份项带文件数与差异数', opts[1], '北京（2 个文件 · 5 处差异）');
 
-  // ---- 选中北京：智能判别明细在上、txt_compare 原始对比在下 ----
+  // ---- 选中北京：智能判别明细在上、csv-compare 原始对比在下 ----
   const bj = pickProvince(spec.body, 'bj');
   /** rm-selector-detail 的唯一子节点就是 onPick 返回的那块 */
   const bjBox = bj.children[0];
@@ -687,7 +687,7 @@ function testIntelligentBlock(Page) {
   const postRoles = blockRoles(postBox);
   eq('邮政块的构成（智能判别在上、原始对比在下）', postRoles.join(' → '),
     '北京 · 邮政 → footnote → 智能判别（语义级差异） → detail → ' +
-    '原始对比（txt_compare）· 已对比 → pre');
+    '原始对比（csv-compare）· 已对比 → pre');
 
   const bjHeads = findAll(bj, 'rm-heading').map((h) => h.textContent);
   check('北京详情含邮政与邮管两个文件',

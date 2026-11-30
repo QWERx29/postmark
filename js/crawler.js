@@ -73,7 +73,7 @@
   function setStatus(el, text, color) {
     if (!el) return;
     el.textContent = text || '';
-    el.style.color = color || '#888';
+    el.style.color = color || 'var(--text-4)';
   }
 
   // ============================================================
@@ -792,7 +792,7 @@
   // ============================================================
   // 报告弹窗
   // ============================================================
-  // 两份报告（智能比较 = output vs base 的 txt_compare 结果；
+  // 两份报告（智能比较 = output vs base 的 csv-compare 结果；
   // 横向对比 = 同省 POST vs SPB 的多阶匹配）都用同一套弹窗渲染：
   // 顶部汇总卡片 + 可逐段折叠的明细表格，样式参考 webui.py。
 
@@ -1012,7 +1012,7 @@
   const MAX_PRE_LINES = 3000;
 
   /**
-   * 等宽文本块（txt_compare 输出、报告全文）。
+   * 等宽文本块（csv-compare 输出、报告全文）。
    * @param {string} text
    * @param {object} [opts]
    * @param {string} [opts.path] 完整报告落盘路径，用于截断提示
@@ -1670,7 +1670,7 @@
     });
   }
 
-  /** 单个文件的原始对比输出（txt_compare.exe 的 stdout） */
+  /** 单个文件的原始对比输出（csv-compare 的 stdout） */
   function buildCompareRawReport(pair, result) {
     if (pair.status === 'compared') {
       return makePre(pair.report || '（对比器无输出，说明两份文件内容一致）',
@@ -1685,7 +1685,7 @@
   }
 
   /**
-   * 单个文件的详情：智能判别在上、txt_compare 原始对比在下。
+   * 单个文件的详情：智能判别在上、csv-compare 原始对比在下。
    * 先看「变了什么」，需要逐字核对时再往下看原始 diff。
    */
   function buildCompareFileDetail(prefix, result) {
@@ -1724,7 +1724,7 @@
     }
     if (pair) {
       const st = COMPARE_STATUS[pair.status] || { label: pair.status, cls: 'rm-badge-prov' };
-      box.appendChild(makeHeading(`原始对比（txt_compare）· ${st.label}`));
+      box.appendChild(makeHeading(`原始对比（csv-compare）· ${st.label}`));
       box.appendChild(buildCompareRawReport(pair, result));
     }
     return box;

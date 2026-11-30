@@ -4,6 +4,8 @@
   "description": "新一代集邮管理系统 — 桌面版",
   "main": "main.js",
   "scripts": {
+    "test": "node scripts/test-offline.js",
+    "test:offline": "node scripts/test-offline.js",
     "doctor": "node doctor.js",
     "clean:temp": "node scripts/safe-clean.js",
     "start": "node scripts/start.js",
@@ -44,14 +46,11 @@
       "!__pycache__/**",
       "!_regress_*.json"
     ],
-    "asarUnpack": [
-      "txt_compare.exe"
-    ],
     "win": {
       "target": [
         "portable"
       ],
-      "icon": null
+      "icon": "build/icon.ico"
     }
   },
   "devDependencies": {

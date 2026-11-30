@@ -17,6 +17,85 @@
   const mapTitle = $('map-title');
 
   // ============================================================
+  // 记录数据损坏提示
+  // ------------------------------------------------------------
+  // _load 解析失败时不会静默返回空数组：原始串留在 postmark_records_corrupt，
+  // 这里给出导出 / 恢复入口；用户处理完之前 RecordStore._save 拒绝覆盖。
+  // ============================================================
+  (function initCorruptionBanner() {
+    const banner = $('corruption-banner');
+    if (!banner || typeof RecordStore === 'undefined' || typeof RecordStore.getCorruption !== 'function') return;
+    // 先触发一次读取，损坏标记才会在这里出现（其它模块可能还没调用过 getAll）
+    try { RecordStore.getAll(); } catch (e) { /* _load 内部已处理 */ }
+    const corruption = RecordStore.getCorruption();
+    if (!corruption) return;
+
+    const detail = $('corruption-banner-detail');
+    if (detail) {
+      detail.textContent = corruption.preserved
+        ? `原始数据已另存（${corruption.key}），处理完之前不会写入新记录。`
+        : '存储空间不足，原始数据未能另存；请先导出，处理完之前不会写入新记录。';
+    }
+    banner.hidden = false;
+
+    const btnExport = $('btn-corruption-export');
+    const btnRecover = $('btn-corruption-recover');
+    const btnIgnore = $('btn-corruption-ignore');
+
+    if (btnExport) {
+      btnExport.addEventListener('click', async () => {
+        if (!corruption.raw) { await Dialog.alert('没有可导出的原始数据。'); return; }
+        try {
+          const blob = new Blob([corruption.raw], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `postmark-records-corrupt-${new Date().toISOString().slice(0, 10)}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          await Dialog.alert(
+            '已导出原始数据。\n\n'
+            + '可以把它交给熟悉 JSON 的人修复，或直接用它对照备份。\n'
+            + '修复后的内容请通过「数据安全 → 恢复备份 / 导入」写回。'
+          );
+        } catch (e) {
+          await Dialog.alert('导出失败：' + (e && e.message ? e.message : e));
+        }
+      });
+    }
+
+    if (btnRecover) {
+      btnRecover.addEventListener('click', () => {
+        const nav = $('btn-show-maintenance');
+        if (nav) nav.click();
+      });
+    }
+
+    if (btnIgnore) {
+      btnIgnore.addEventListener('click', async () => {
+        const ok = await Dialog.confirm(
+          '忽略后，当前记录列表按空数据处理；一旦保存新记录，就会覆盖原来的存储内容。\n\n'
+          + (corruption.preserved
+            ? '原始数据仍保留在 postmark_records_corrupt 中，可从「导出原始数据」取回。'
+            : '原始数据没有另存成功，忽略后可能无法恢复。')
+        );
+        if (!ok) return;
+        RecordStore.acknowledgeCorruption();
+        banner.hidden = true;
+      });
+    }
+
+    // 从备份恢复成功（replaceAll / mergeAll）后，损坏标记会被清掉，提示条随之收起
+    if (typeof RecordStore.onChange === 'function') {
+      RecordStore.onChange(() => {
+        if (!RecordStore.getCorruption()) banner.hidden = true;
+      });
+    }
+  })();
+
+  // ============================================================
   // 侧边栏：折叠 / 展开 + 导航高亮
   // ============================================================
   const SIDEBAR_KEY = 'postmark_sidebar_collapsed';
@@ -62,6 +141,27 @@
     setActiveNav('overview');
   })();
 
+  // ============================================================
+  // 关于页：盖在内容区上方，不参与各页面的显隐互斥
+  // ============================================================
+  function showAboutPage() {
+    if (typeof AboutPage !== 'undefined') AboutPage.show();
+    setActiveNav('about');
+  }
+
+  function hideAboutPage() {
+    if (typeof AboutPage !== 'undefined' && AboutPage.isVisible()) AboutPage.hide();
+  }
+
+  navItems.forEach((el) => {
+    el.addEventListener('click', () => {
+      // 点到其它导航项时收起关于页；关于项自己由下面的监听打开
+      if (el.dataset.page && el.dataset.page !== 'about') hideAboutPage();
+    });
+  });
+
+  $('btn-show-about').addEventListener('click', showAboutPage);
+
   if (postalNavToggle && postalSubnav) {
     postalNavToggle.addEventListener('click', () => {
       setPostalNavExpanded(postalNavToggle.getAttribute('aria-expanded') !== 'true');
@@ -73,6 +173,9 @@
     // 侧边栏宽度动画结束后，统计页的 ECharts 需要按新宽度重算
     if (typeof StatisticsPage !== 'undefined' && StatisticsPage.isVisible()) {
       setTimeout(() => StatisticsPage.resize(), 260);
+    }
+    if (typeof OfficeMapPage !== 'undefined' && OfficeMapPage.isVisible()) {
+      setTimeout(() => OfficeMapPage.resize(), 260);
     }
   });
 
@@ -221,6 +324,7 @@
   let galleryPageOpen = false;
   let statisticsPageOpen = false;
   let maintenancePageOpen = false;
+  let officeMapPageOpen = false;
   const toolsPage = $('tools-page');
   const poSearchPage = $('po-search-page');
   const crawlerPage = $('crawler-page');
@@ -231,6 +335,7 @@
   const galleryPage = $('gallery-page');
   const statisticsPage = $('statistics-page');
   const maintenancePage = $('maintenance-page');
+  const officeMapPage = $('office-map-page');
   const mailPageTitle = $('mail-page-title');
   const mailPlaceholderTitle = $('mail-placeholder-title');
   const mailPlaceholderCard = $('mail-placeholder-card');
@@ -314,6 +419,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     // 隐藏主视图，显示记录页
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
@@ -561,7 +667,7 @@
     const visible = filtered.slice(start, start + RECORDS_PAGE_SIZE);
 
     if (total === 0) {
-      recordsTbody.innerHTML = `<tr><td colspan="${COLSPAN}" style="text-align:center;color:#999;padding:20px;">暂无记录</td></tr>`;
+      recordsTbody.innerHTML = `<tr><td colspan="${COLSPAN}" style="text-align:center;color:var(--text-5);padding:20px;">暂无记录</td></tr>`;
       renderRecordsPager(1, 1, 0);
       updateBatchBar();
       if (opts.reset && recordsTbodyScroll) recordsTbodyScroll.scrollTop = 0;
@@ -863,6 +969,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     hideActiveToolPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
@@ -886,6 +993,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     hideActiveToolPage();
 
     activeToolPage = page;
@@ -934,6 +1042,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     poSearchPage.style.display = 'flex';
@@ -968,6 +1077,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     crawlerPage.style.display = 'flex';
@@ -1004,6 +1114,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     postalSearchPage.style.display = 'flex';
@@ -1032,6 +1143,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     postalCrawlerPage.style.display = 'flex';
@@ -1070,6 +1182,7 @@
     if (mailPageOpen) hideMailPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     meterPage.style.display = 'flex';
@@ -1104,6 +1217,7 @@
     if (mailPageOpen) hideMailPage();
     if (meterPageOpen) hideMeterPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     galleryPage.style.display = 'flex';
@@ -1117,8 +1231,11 @@
     galleryPage.style.display = 'none';
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
-    // 详情是 fixed 遮罩，离开页面时必须一起收起，否则会锁住滚动
-    if (typeof GalleryPage !== 'undefined') GalleryPage.closeDetail();
+    // 详情 / 高级筛选都是 fixed 遮罩，离开页面时必须一起收起，否则会锁住滚动
+    if (typeof GalleryPage !== 'undefined') {
+      if (typeof GalleryPage.closeFilter === 'function') GalleryPage.closeFilter();
+      if (typeof GalleryPage.closeDetail === 'function') GalleryPage.closeDetail();
+    }
     setActiveNav('overview');
   }
 
@@ -1140,6 +1257,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     statisticsPage.style.display = 'flex';
@@ -1164,6 +1282,44 @@
   });
 
   // ============================================================
+  // 网点分布页面（独立地图，看网点分布 / 补坐标）
+  // ============================================================
+  function showOfficeMapPage() {
+    officeMapPageOpen = true;
+    if (recordsPageOpen) hideRecordsPage();
+    if (toolsPageOpen) hideToolsPage();
+    if (statisticsPageOpen) hideStatisticsPage();
+    if (poSearchPageOpen) hidePOSearchPage();
+    if (crawlerPageOpen) hideCrawlerPage();
+    if (postalSearchPageOpen) hidePostalSearchPage();
+    if (postalCrawlerPageOpen) hidePostalCrawlerPage();
+    if (mailPageOpen) hideMailPage();
+    if (meterPageOpen) hideMeterPage();
+    if (galleryPageOpen) hideGalleryPage();
+    if (maintenancePageOpen) hideMaintenancePage();
+    $('main-container').style.display = 'none';
+    $('btn-add-record-fab').style.display = 'none';
+    officeMapPage.style.display = 'flex';
+    if (typeof OfficeMapPage !== 'undefined') OfficeMapPage.show();
+    setActiveNav('office-map');
+  }
+
+  function hideOfficeMapPage() {
+    officeMapPageOpen = false;
+    officeMapPage.style.display = 'none';
+    $('main-container').style.display = '';
+    $('btn-add-record-fab').style.display = '';
+    if (typeof OfficeMapPage !== 'undefined') OfficeMapPage.hide();
+    setActiveNav('overview');
+  }
+
+  $('btn-show-office-map').addEventListener('click', showOfficeMapPage);
+  $('btn-office-map-back').addEventListener('click', hideOfficeMapPage);
+  $('btn-office-map-refresh').addEventListener('click', () => {
+    if (typeof OfficeMapPage !== 'undefined') OfficeMapPage.refresh();
+  });
+
+  // ============================================================
   // 数据安全页面（备份 / 恢复 / 图片管理 / 回收站）
   // ============================================================
   function showMaintenancePage() {
@@ -1178,6 +1334,7 @@
     if (mailPageOpen) hideMailPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     maintenancePage.style.display = 'flex';
@@ -1212,6 +1369,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     // 收起动作会把主视图恢复回来，这里再统一亮一次总览
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
@@ -1219,6 +1377,25 @@
   }
 
   $('btn-show-overview').addEventListener('click', showOverviewPage);
+
+  // 关于页的「返回」走这里：先收起覆盖层，再回到总览
+  window.AppNav = {
+    showOverview() {
+      hideAboutPage();
+      showOverviewPage();
+    },
+  };
+
+  // ============================================================
+  // 主题切换：图表不读 CSS 变量，切换后按新配色重绘
+  // ============================================================
+  window.addEventListener('postmark-theme-changed', () => {
+    refreshAllViews();
+    refreshStatisticsIfVisible();
+    if (typeof OfficeMapPage !== 'undefined' && OfficeMapPage.isVisible()) {
+      OfficeMapPage.refresh();
+    }
+  });
 
   // ============================================================
   // 邮件管理页面
@@ -1328,6 +1505,7 @@
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
 
@@ -1378,6 +1556,7 @@
   $('btn-refresh').addEventListener('click', () => {
     refreshAllViews();
     refreshStatisticsIfVisible();
+    if (officeMapPageOpen && typeof OfficeMapPage !== 'undefined') OfficeMapPage.refresh();
     if (recordsPageOpen) renderRecordsTable(recordsSearch.value, { reset: true });
   });
 
@@ -1563,6 +1742,8 @@
       // 录入表单 / 图片编辑器 / 自定义对话框都是独立模态层：
       // Esc 应由它们自己处理，不能顺手把背后的页面也切走。
       if (document.querySelector('#form-overlay.active, #image-editor-overlay.active, #dialog-overlay.active')) return;
+      // 地图定位弹窗叠在记录详情 / 网点分布页之上
+      if (window.CoordDialog && window.CoordDialog.close()) return;
       // 报告弹窗叠在页面之上，Esc 应先收起它，而不是把整个「数据抓取」页也关掉
       if (window.CrawlerPage && window.CrawlerPage.closeReport()) return;
       // 邮件「新增 / 编辑」表单同理
@@ -1574,7 +1755,8 @@
       if (window.MeterList && window.MeterList.closeForm()) return;
       // 网点详情叠在「网点检索」页之上
       if (window.Tools && window.Tools.closePODetail()) return;
-      // 邮戳图片详情叠在画廊页之上
+      // 邮戳图片：高级筛选叠在画廊页之上，先收它；详情再叠在页面上
+      if (window.GalleryPage && window.GalleryPage.closeFilter && window.GalleryPage.closeFilter()) return;
       if (window.GalleryPage && window.GalleryPage.closeDetail()) return;
       // 数据安全页里的挂接 / 预览弹窗叠在页面上
       if (window.MaintenancePage && window.MaintenancePage.closeModal()) return;
@@ -1593,6 +1775,7 @@
       else if (meterPageOpen) hideMeterPage();
       else if (galleryPageOpen) hideGalleryPage();
       else if (statisticsPageOpen) hideStatisticsPage();
+      else if (officeMapPageOpen) hideOfficeMapPage();
       else if (maintenancePageOpen) hideMaintenancePage();
       else if (recordsPageOpen) hideRecordsPage();
     }
@@ -1759,7 +1942,7 @@
    * 导入前按网点名称补齐机构号（JSON / Excel 共用）。
    *
    * 机构号已不再按邮编随机生成，导入时缺号就按「省 / 市 / 县 + 网点名称」查 11185：
-   *   - 唯一命中 → 写入真实机构号
+   *   - 唯一命中 → 写入真实机构号，并记下网点坐标（latitude / longitude + 核验时间）
    *   - 查不到 / 多候选 / 接口失败 → 留空并标 instCodePending，进待核清单
    *
    * 逐条串行查询（接口对高频请求不友好），进度显示在启动用的 loading 遮罩上。
@@ -1805,6 +1988,15 @@
         if (/^\d{8}$/.test(code)) {
           rec.institutionCode = code;
           delete rec.instCodePending;
+          // 同一次查询顺带拿到网点坐标，一并写进记录（旧备份里缺坐标的也能补上）
+          const lat = res.latitude == null ? NaN : Number(res.latitude);
+          const lng = res.longitude == null ? NaN : Number(res.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+            rec.latitude = lat;
+            rec.longitude = lng;
+            rec.coordCheckedAt = new Date().toISOString();
+            rec.coordSource = 'lookup';
+          }
           stat.matched++;
         } else {
           rec.institutionCode = '';
@@ -2218,7 +2410,11 @@
 
   // 启动自动快照：把四表 dump 到 output/backup/（保留最近 N 份）。
   // 不阻塞界面；失败只在控制台留一条日志，不影响应用使用。
-  if (typeof MaintenancePage !== 'undefined') {
+  // 数据损坏时不自动快照：此时读到的是空表，写进去反而会掩盖真正可恢复的旧快照。
+  const startupCorruption = typeof RecordStore !== 'undefined' && typeof RecordStore.getCorruption === 'function'
+    ? RecordStore.getCorruption()
+    : null;
+  if (!startupCorruption && typeof MaintenancePage !== 'undefined') {
     MaintenancePage.autoSnapshotOnStart();
   }
 

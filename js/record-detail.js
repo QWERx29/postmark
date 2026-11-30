@@ -175,6 +175,10 @@
     if (els && els.editBtn) {
       els.editBtn.textContent = isMeter ? '编辑邮资机戳' : '编辑记录';
     }
+    // 「定位」只对日戳记录有意义；坐标本身不在详情里显示
+    if (els && els.coordBtn) {
+      els.coordBtn.style.display = isMeter ? 'none' : '';
+    }
 
     let rows;
     let sectionTitle;
@@ -255,6 +259,7 @@
       closeBtn: $('record-detail-close'),
       okBtn: $('record-detail-ok'),
       editBtn: $('record-detail-edit'),
+      coordBtn: $('record-detail-coord'),
       photoOverlay: $('record-photo-overlay'),
       photoClose: $('record-photo-close'),
     };
@@ -342,6 +347,21 @@
         if (typeof EntryForm !== 'undefined' && typeof EntryForm.open === 'function') {
           EntryForm.open(rec);
         }
+      });
+    }
+
+    // 地图定位：坐标不在详情里显示，要改就单独开「定位」弹窗
+    if (els.coordBtn) {
+      els.coordBtn.addEventListener('click', () => {
+        if (currentType === 'meter') return;
+        const rec = currentId && typeof RecordStore !== 'undefined' ? RecordStore.getById(currentId) : null;
+        if (!rec) return;
+        if (typeof CoordDialog === 'undefined' || typeof CoordDialog.open !== 'function') return;
+        CoordDialog.open(rec, {
+          onSaved(updated) {
+            if (updated && currentType === 'record') render(updated);
+          },
+        });
       });
     }
   }

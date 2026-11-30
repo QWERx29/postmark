@@ -3,7 +3,7 @@
  * ================================================
  * 三大功能：
  *   ① 爬取数据   中国邮政官网(POST) / 国家邮政局备案(SPB) → output/*.csv (GBK)
- *   ② 对比更新    output vs base，调用 txt_compare.exe，生成报告并回写 base
+ *   ② 对比更新    output vs base，用 csv-compare.js 生成差异报告并回写 base
  *   ③ 横向对比    同省 POST vs SPB 多阶名称匹配，生成报告
  *
  * 与渲染进程的通信走 main.js 的本地 HTTP 服务器（与 /api/base-files 同一套机制），
@@ -24,12 +24,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 const iconv = require('iconv-lite');
 
 const { cityByDistrict } = require('./crawler-cities');
 const Matcher = require('./crawler-match');
 const Intelligent = require('./crawler-intelligent');
+const CsvCompare = require('./csv-compare');
 
 // ===================== 31个省级行政区配置 =====================
 // 格式: { name: 中文名(短), abbr: 缩写, code: 行政区划代码六位 }
@@ -66,8 +66,6 @@ const PROVINCES = [
   { name: '宁夏',   abbr: 'nx', code: '640000' },
   { name: '新疆',   abbr: 'xj', code: '650000' },
 ];
-
-const COMPARE_EXE_NAME = 'txt_compare.exe';
 
 /**
  * 港澳台四份 CSV（postal/ 模块产出）使用各自的字段结构，不属于 POST/SPB
@@ -137,8 +135,6 @@ function normalizeSpbConcurrency(value) {
 const config = {
   outputDir: path.join(__dirname, 'output'),
   baseDir: path.join(__dirname, 'base'),
-  /** txt_compare.exe 的候选路径（按序取第一个存在的） */
-  compareExeCandidates: [path.join(__dirname, COMPARE_EXE_NAME)],
 };
 
 /**
@@ -149,33 +145,6 @@ function configure(opts) {
   if (!opts) return;
   if (opts.outputDir) config.outputDir = opts.outputDir;
   if (opts.baseDir) config.baseDir = opts.baseDir;
-  if (Array.isArray(opts.compareExeCandidates) && opts.compareExeCandidates.length) {
-    config.compareExeCandidates = opts.compareExeCandidates;
-  }
-}
-
-/** 把 app.asar 内的路径映射到 app.asar.unpacked（asar 内的 exe 无法直接执行） */
-function asarUnpackPath(p) {
-  const marker = 'app.asar' + path.sep;
-  const idx = p.indexOf(marker);
-  if (idx === -1) return p;
-  return p.slice(0, idx) + 'app.asar.unpacked' + path.sep + p.slice(idx + marker.length);
-}
-
-/** 定位 txt_compare.exe，找不到返回 null */
-function resolveCompareExe() {
-  const candidates = [];
-  for (const c of config.compareExeCandidates) {
-    candidates.push(c, asarUnpackPath(c));
-  }
-  for (const c of candidates) {
-    try {
-      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
-    } catch (e) {
-      // 该候选不可访问，继续下一个
-    }
-  }
-  return null;
 }
 
 // ===================== 作业管理 =====================
@@ -1328,62 +1297,18 @@ function scanByPrefix(dir) {
   return map;
 }
 
-/** 解码外部进程输出（txt_compare.exe 在中文 Windows 下输出 GBK） */
-function decodeProcessOutput(buf) {
-  if (!buf || buf.length === 0) return '';
-  try {
-    const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    return utf8;
-  } catch (e) {
-    return iconv.decode(buf, 'gbk');
-  }
-}
-
-/** 调用 txt_compare.exe 比较两个文件，返回 {stdout, stderr} */
-function runTxtCompare(exePath, file1, file2, timeoutMs = 120000) {
-  return new Promise((resolve, reject) => {
-    let child;
-    try {
-      child = spawn(exePath, ['--file1', file1, '--file2', file2, '--display', 'detailed'], {
-        windowsHide: true,
-      });
-    } catch (e) {
-      return reject(e);
-    }
-
-    const outChunks = [];
-    const errChunks = [];
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      try { child.kill(); } catch (e) { /* 已退出 */ }
-      reject(new Error('对比超时 (>120s)'));
-    }, timeoutMs);
-
-    child.stdout.on('data', d => outChunks.push(d));
-    child.stderr.on('data', d => errChunks.push(d));
-    child.on('error', (e) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on('close', () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({
-        stdout: decodeProcessOutput(Buffer.concat(outChunks)),
-        stderr: decodeProcessOutput(Buffer.concat(errChunks)),
-      });
-    });
-  });
+/**
+ * 比较两个 CSV，返回与旧外部工具兼容的 {stdout, stderr}。
+ * 纯 JS 实现见 csv-compare.js：自动识别 UTF-8 / GBK，按行、按字符对比。
+ */
+function runCsvCompare(file1, file2) {
+  const result = CsvCompare.compareFiles(file1, file2);
+  return { stdout: result.text, stderr: '' };
 }
 
 /**
- * 对比作业：扫描 output 与 base，逐前缀调用 txt_compare.exe，
- * 生成报告写入 output/compare_report_*.txt。**不修改 base**。
+ * 对比作业：扫描 output 与 base，逐前缀用 csv-compare.js 生成差异，
+ * 报告写入 output/compare_report_*.txt。**不修改 base**。
  */
 function startCompare() {
   return runJob('compare', async (job) => {
@@ -1391,14 +1316,6 @@ function startCompare() {
     const baseDir = config.baseDir;
     fs.mkdirSync(outputDir, { recursive: true });
     fs.mkdirSync(baseDir, { recursive: true });
-
-    const compareExePath = resolveCompareExe();
-    if (!compareExePath) {
-      const tried = config.compareExeCandidates.join(' | ');
-      log(job, `[错误] 未找到对比工具 ${COMPARE_EXE_NAME}`);
-      log(job, `  已尝试: ${tried}`);
-      throw new Error(`未找到对比工具 ${COMPARE_EXE_NAME}`);
-    }
 
     const outputMap = scanByPrefix(outputDir);
     const baseMap = scanByPrefix(baseDir);
@@ -1441,7 +1358,7 @@ function startCompare() {
         const outPath = path.join(outputDir, outFile);
         const basePath = path.join(baseDir, baseFile);
         try {
-          const { stdout, stderr } = await runTxtCompare(compareExePath, outPath, basePath);
+          const { stdout, stderr } = runCsvCompare(outPath, basePath);
           reportLines.push(`\n--- ${prefix} ---`);
           reportLines.push(`  Output : ${outFile}`);
           reportLines.push(`  Base   : ${baseFile}`);
@@ -1455,8 +1372,6 @@ function startCompare() {
           reportLines.push(`  [错误] 对比失败: ${e.message}`);
           log(job, `    对比: ${prefix} ... 失败: ${e.message}`);
           pairs.push({ prefix, outFile, baseFile, status: 'error', error: e.message });
-          // 找不到 exe 后续也无法处理，与原脚本一致直接跳出
-          if (/ENOENT/.test(e.message || '') || /not found/i.test(e.message || '')) break;
         }
       } else if (outFile) {
         reportLines.push(`\n--- ${prefix} ---`);
@@ -2381,7 +2296,7 @@ module.exports = {
   SPB_CONCURRENCY_MAX,
   normalizeSpbConcurrency,
   configure,
-  resolveCompareExe,
+  runCsvCompare,
   getStatus,
   cancel,
   hasRunningJob,

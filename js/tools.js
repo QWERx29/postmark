@@ -223,9 +223,9 @@
 
     function showResult(res) {
       result.style.display = 'flex';
-      result.style.borderColor = '#b7eb8f';
-      result.style.background = '#f6ffed';
-      codeEl.style.color = '#00991A';
+      result.style.borderColor = 'var(--accent-border-2)';
+      result.style.background = 'var(--accent-soft-2)';
+      codeEl.style.color = 'var(--accent)';
       codeEl.textContent = res.orgCode;
 
       detailEl.style.display = 'block';
@@ -362,8 +362,9 @@
   // 工具1b: 按机构号查网点
   // ============================================================
   /**
-   * 输入 8 位机构号，返回网点名称、所属省 / 市 / 区与地址。
-   * 省市区由「省名 + 地址」在行政区划表里反查（接口的 cityName 常为空）。
+   * 输入 8 位机构号，显示网点名称、所属省 / 市 / 区、地址，
+   * 以及负责人 / 联系人 / 分公司 / 营业时间与门头照片。
+   * 门头照片不缓存：营业状态每次都重新请求，图片地址加时间戳绕开浏览器缓存。
    */
   function initOrgCodeToOfficeTool() {
     const input = $('tool-orgcode-input');
@@ -380,25 +381,72 @@
       return d.innerHTML;
     }
 
+    function escAttr(s) {
+      return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    /** 门头照片：地址加时间戳，避免浏览器复用旧图 */
+    function renderPhotos(urls) {
+      const list = (Array.isArray(urls) ? urls : []).filter(Boolean);
+      if (list.length === 0) return '';
+      const imgs = list.map((url) => {
+        const text = String(url);
+        const src = text + (text.includes('?') ? '&' : '?') + 't=' + Date.now();
+        return `<img src="${escAttr(src)}" alt="门头照片" referrerpolicy="no-referrer">`;
+      }).join('');
+      return `<div class="tool-office-photos">${imgs}</div>`;
+    }
+
     function showMessage(text) {
       result.style.display = 'none';
       detailEl.style.display = 'block';
       detailEl.innerHTML = `<span class="is-warn">${esc(text)}</span>`;
     }
 
-    function showOffice(res) {
+    /**
+     * @param {object} res 网点基本信息（lookupByCode 的返回）
+     * @param {object|null} status 营业状态（lookupStatus 的返回）；null = 还没查
+     */
+    function showOffice(res, status) {
       const region = OrgCode.regionFromAddress(res.provName, res.orgAddress);
       const loc = [region.province, region.city, region.district].filter(Boolean)
         .filter((p, i, arr) => p !== arr[i - 1])
         .join(' / ');
 
+      const lines = [
+        `机构号 ${esc(res.orgCode)}`,
+        `所属：${esc(loc || '—')}`,
+        `地址：${esc(res.orgAddress || '—')}`,
+      ];
+
+      if (status && status.hasData) {
+        const manager = [status.managerName, status.managerPhone].filter(Boolean).join(' ');
+        const contact = [status.contactName, status.contactPhone].filter(Boolean).join(' ');
+        const branch = [status.branchProvince, status.branchCity, status.branchCounty]
+          .filter(Boolean)
+          .filter((v, i, arr) => v !== arr[i - 1])
+          .join(' / ');
+
+        if (manager) lines.push(`负责人：${esc(manager)}`);
+        if (contact) lines.push(`联系人：${esc(contact)}`);
+        if (branch) lines.push(`分公司：${esc(branch)}`);
+        if (status.businessHours) lines.push(`营业时间：${esc(status.businessHours)}`);
+      } else if (status && status.error) {
+        lines.push('<span class="is-warn">负责人 / 营业时间查询失败</span>');
+      } else if (status && status.checked) {
+        lines.push('<span class="is-warn">该网点没有负责人 / 营业时间数据</span>');
+      }
+
       result.style.display = 'flex';
       nameEl.textContent = res.orgName || '';
       detailEl.style.display = 'block';
-      detailEl.innerHTML =
-        `机构号 ${esc(res.orgCode)}<br>`
-        + `所属：${esc(loc || '—')}<br>`
-        + `地址：${esc(res.orgAddress || '—')}`;
+      detailEl.innerHTML = lines.join('<br>')
+        + renderPhotos(status && status.raw && status.raw.V_JGMTZ);
+
+      // 点缩略图放大 / 还原（不弹浏览器默认窗口）
+      detailEl.querySelectorAll('.tool-office-photos img').forEach((img) => {
+        img.addEventListener('click', () => img.classList.toggle('is-large'));
+      });
     }
 
     async function run() {
@@ -414,8 +462,21 @@
           showMessage((res && (res.message || res.error)) || '查询失败');
           return;
         }
-        if (res.matched && res.orgName) showOffice(res);
-        else showMessage(res.message || '没有找到该机构号对应的网点');
+        if (!res.matched || !res.orgName) {
+          showMessage(res.message || '没有找到该机构号对应的网点');
+          return;
+        }
+
+        // 先出基本信息，再补营业状态（负责人 / 营业时间 / 业务范围 / 门头照片）
+        showOffice(res, null);
+        let status = null;
+        try {
+          status = await OrgCode.lookupStatus(code);
+          if (status && status.ok === false) status = { checked: true, hasData: false, error: true };
+        } catch (e) {
+          status = { checked: true, hasData: false, error: true };
+        }
+        showOffice(res, status);
       } catch (e) {
         showMessage('查询失败：' + (e && e.message ? e.message : '网络异常'));
       } finally {
@@ -882,10 +943,10 @@
       const typeDesc = LETTER_TYPE_MAP[typeChar];
       if (typeDesc) {
         elTypeInfo.textContent = typeChar + ' ( ' + typeDesc + ' )  子类: ' + subType;
-        elTypeInfo.style.color = '#333';
+        elTypeInfo.style.color = 'var(--text)';
       } else {
         elTypeInfo.textContent = raw.slice(0, 2) + ' — 未知信函种类';
-        elTypeInfo.style.color = '#faad14';
+        elTypeInfo.style.color = 'var(--warn-strong)';
       }
 
       // ---- 解析地区代码 ----
@@ -896,14 +957,14 @@
           const provName = lookupProvince(regionCode);
           if (provName) {
             elRegionInfo.textContent = regionCode + ' ( ' + provName + ' )';
-            elRegionInfo.style.color = '#333';
+            elRegionInfo.style.color = 'var(--text)';
           } else {
             elRegionInfo.textContent = regionCode + ' ( 未知省份代码 )';
-            elRegionInfo.style.color = '#faad14';
+            elRegionInfo.style.color = 'var(--warn-strong)';
           }
         } else {
           elRegionInfo.textContent = regionCode + ' — 国内条码地区代码应为数字';
-          elRegionInfo.style.color = '#ff4d4f';
+          elRegionInfo.style.color = 'var(--danger)';
         }
       } else if (typeChar === 'R') {
         // 国际：字母代表国家/地区
@@ -911,18 +972,18 @@
           const countryName = COUNTRY_MAP[regionCode];
           if (countryName) {
             elRegionInfo.textContent = regionCode + ' ( ' + countryName + ' )';
-            elRegionInfo.style.color = '#333';
+            elRegionInfo.style.color = 'var(--text)';
           } else {
             elRegionInfo.textContent = regionCode + ' ( 未知国家/地区 )';
-            elRegionInfo.style.color = '#faad14';
+            elRegionInfo.style.color = 'var(--warn-strong)';
           }
         } else {
           elRegionInfo.textContent = regionCode + ' — 国际条码地区代码应为字母';
-          elRegionInfo.style.color = '#ff4d4f';
+          elRegionInfo.style.color = 'var(--danger)';
         }
       } else {
         elRegionInfo.textContent = regionCode + ' ( 无法解析：未知信函种类 )';
-        elRegionInfo.style.color = '#999';
+        elRegionInfo.style.color = 'var(--text-5)';
       }
 
       // ---- 校验 ----
@@ -932,28 +993,28 @@
       verifyBox.style.display = 'block';
       if (expectedCheck === actualCheck) {
         elVerdict.textContent = '✓ 校验通过';
-        elVerdict.style.color = '#00991A';
-        verifyBox.style.borderColor = '#b7eb8f';
-        verifyBox.style.background = '#f6ffed';
+        elVerdict.style.color = 'var(--accent)';
+        verifyBox.style.borderColor = 'var(--accent-border-2)';
+        verifyBox.style.background = 'var(--accent-soft-2)';
       } else {
         elVerdict.textContent = '✗ 校验失败，期望校验码为 ' + expectedCheck + '，实际为 ' + actualCheck;
-        elVerdict.style.color = '#ff4d4f';
-        verifyBox.style.borderColor = '#ffa39e';
-        verifyBox.style.background = '#fff2f0';
+        elVerdict.style.color = 'var(--danger)';
+        verifyBox.style.borderColor = 'var(--danger)';
+        verifyBox.style.background = 'var(--danger-soft-2)';
       }
     });
 
     /** 显示错误信息 */
     function showError(msg) {
       elTypeInfo.textContent = '-';
-      elTypeInfo.style.color = '#999';
+      elTypeInfo.style.color = 'var(--text-5)';
       elRegionInfo.textContent = '-';
-      elRegionInfo.style.color = '#999';
+      elRegionInfo.style.color = 'var(--text-5)';
       verifyBox.style.display = 'block';
       elVerdict.textContent = msg;
-      elVerdict.style.color = '#ff4d4f';
-      verifyBox.style.borderColor = '#ffa39e';
-      verifyBox.style.background = '#fff2f0';
+      elVerdict.style.color = 'var(--danger)';
+      verifyBox.style.borderColor = 'var(--danger)';
+      verifyBox.style.background = 'var(--danger-soft-2)';
     }
 
     input.addEventListener('keydown', (e) => {
@@ -1142,7 +1203,7 @@
 
     function setStatus(text, color) {
       statusEl.textContent = text || '';
-      statusEl.style.color = color || '#888';
+      statusEl.style.color = color || 'var(--text-4)';
     }
 
     function resetResult() {

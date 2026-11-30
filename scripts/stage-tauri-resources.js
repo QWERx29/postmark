@@ -10,13 +10,14 @@
  *   resources/app/backup.js      整包备份 / 恢复 / 自动快照
  *   resources/app/zip-lite.js    备份包用到的 ZIP 读写（无第三方依赖）
  *   resources/app/crawler-*.js   爬虫引擎与匹配逻辑
+ *   resources/app/csv-compare.js CSV 对比（替代旧的 txt_compare.exe）
  *   resources/app/uprins.js      UPRINS 扫码链接解析
  *   resources/app/orgcode.js     按网点名称查机构号（11185 网点接口）
  *   resources/app/index.html     前端
+ *   resources/app/icon.png       应用图标 / 关于页
  *   resources/app/js|css|geo|postal 前端资源与港澳台采集模块
  *   resources/app/base/*.csv     网点参考数据
  *   resources/app/node_modules/  iconv-lite / safer-buffer（crawler-engine / uprins 的运行时依赖）
- *   resources/app/txt_compare.exe  对比工具
  *
  * 刻意不拷的东西：webui.py / crawler.py / uprins.py（Python 单文件工具，外壳用不到）、
  * output/（运行时产出）、release/、scripts/、测试与调试产物。
@@ -42,13 +43,15 @@ const APP_FILES = [
   'crawler-cities.js',
   'crawler-match.js',
   'crawler-intelligent.js',
+  'csv-compare.js',
   'img-export.js',
   'backup.js',
   'zip-lite.js',
   'uprins.js',
   'orgcode.js',
   'index.html',
-  'txt_compare.exe',
+  'icon.png',
+  'package.json',
 ];
 const APP_DIRS = ['js', 'css', 'geo', 'base', 'postal'];
 

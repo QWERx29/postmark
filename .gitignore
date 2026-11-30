@@ -32,6 +32,9 @@ scripts/_tmp_realdiff/
 scripts/_realdiff.json
 # 入口页自检在项目根目录生成的临时页面（正常会自动删除，异常退出时留档）
 .smoke-*.html
+# 一次性排查脚本 / 日志（清理入口：npm run clean:temp）
+/_tmp_*.js
+/debug.log
 
 # Python
 __pycache__/

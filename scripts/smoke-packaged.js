@@ -5,7 +5,7 @@
  * 针对已构建的便携版 exe，直接驱动其内置 HTTP 服务，验证打包后：
  *   1. 服务能起来、省份表完整；
  *   2. iconv-lite 已随包发布 —— 抓取的 CSV 能按 GBK 写出并被读回；
- *   3. txt_compare.exe 已 asarUnpack —— 对比作业能真正 spawn 起它；
+ *   3. csv-compare.js 已随包发布 —— 对比作业能纯 JS 跑通；
  *   4. 产出目录落在 exe 同级的 output/（便携版 PORTABLE_EXECUTABLE_DIR）。
  *
  * 前置: npm run build，并让 exe 处于运行状态。
@@ -137,15 +137,15 @@ async function main() {
     check('CSV 首行为真实中文（GBK 编码正确）', /天津市/.test(firstRow), firstRow.slice(0, 40));
   }
 
-  // ---- [3] 对比作业 → 验证 txt_compare.exe 可执行 ----
-  console.log('\n[3] 对比作业（验证 asarUnpack 后的 txt_compare.exe）');
+  // ---- [3] 对比作业 → 验证纯 JS 对比可用 ----
+  console.log('\n[3] 对比作业（验证打包内的 csv-compare.js）');
   const cmp = await runToEnd({ kind: 'compare' });
   track(cmp.status);
   eq('对比作业状态', cmp.status && cmp.status.state, 'done');
   if (cmp.status && cmp.status.state === 'done') {
     const r = cmp.status.result;
-    check('txt_compare.exe 成功执行（对比了 1 对）', r.compared >= 1,
-      `compared=${r.compared}，可能未找到可执行文件`);
+    check('csv-compare 成功执行（对比了 1 对）', r.compared >= 1,
+      `compared=${r.compared}，可能缺少可对比的 CSV`);
     check('未因缺少 Python 而失败', !cmp.status.error, String(cmp.status.error));
     // 有配对时报告里应含对比器输出；无配对则退化为新增/缺失清单
     check('报告文本非空', typeof r.reportText === 'string' && r.reportText.length > 0);

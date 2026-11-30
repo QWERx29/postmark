@@ -35,6 +35,8 @@ const API_HOST = 'dey.11185.cn';
 const API_PATH = '/ZxptRestDeyWECHAT/dey/wechat/findWddNetPointByLocation';
 /** 按机构号查单条网点（商城 H5 网点详情页用的就是这个接口） */
 const DETAIL_PATH = '/ZxptRestDeyWECHAT/dey/wechat/findNetPointByLocationDetail';
+/** 网点营业状态：负责人 / 联系人 / 分公司 / 营业时间（只接受 GET） */
+const STATUS_PATH = '/ZxptRestDeyWECHAT/dey/wechat/queryyyztcx';
 
 const TIMEOUT_MS = 12000;
 /** 检索半径：以市中心为圆心，覆盖绝大多数地级市下辖的区县 */
@@ -129,23 +131,27 @@ function resolveCenter(root, province, city, district) {
 
 // ==================== 接口请求 ====================
 
-function postJson(apiPath, body) {
+function requestJson(method, apiPath, body) {
   return new Promise((resolve, reject) => {
-    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    const payload = body == null ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const headers = {
+      Accept: 'application/json, text/plain, */*',
+      'Accept-Encoding': 'identity',
+      // 接口对带 Origin 的请求会返回 403，这里只发最朴素的头
+      'User-Agent': USER_AGENT,
+    };
+    if (payload) {
+      headers['Content-Type'] = 'application/json;charset=UTF-8';
+      headers['Content-Length'] = payload.length;
+    }
+
     const req = https.request(
       {
         host: API_HOST,
         path: apiPath,
-        method: 'POST',
+        method,
         timeout: TIMEOUT_MS,
-        headers: {
-          'Content-Type': 'application/json;charset=UTF-8',
-          Accept: 'application/json, text/plain, */*',
-          'Accept-Encoding': 'identity',
-          'Content-Length': payload.length,
-          // 接口对带 Origin 的请求会返回 403，这里只发最朴素的头
-          'User-Agent': USER_AGENT,
-        },
+        headers,
       },
       (res) => {
         const chunks = [];
@@ -177,8 +183,17 @@ function postJson(apiPath, body) {
     );
     req.on('timeout', () => req.destroy(new Error('网点接口请求超时')));
     req.on('error', reject);
-    req.end(payload);
+    if (payload) req.write(payload);
+    req.end();
   });
+}
+
+function postJson(apiPath, body) {
+  return requestJson('POST', apiPath, body);
+}
+
+function getJson(apiPath) {
+  return requestJson('GET', apiPath, null);
 }
 
 /** 名称关键字：2 字起，逐级放宽到 4 字（名称本身不足则只取现有长度） */
@@ -525,4 +540,54 @@ async function listThemeByPostal(input) {
   return { ok: true, items };
 }
 
-module.exports = { lookup, lookupByCode, listThemeByPostal };
+/**
+ * 按机构号查网点的全部营业状态字段（负责人 / 联系人 / 分公司 / 营业时间 / 业务范围 / 门头照片）。
+ *
+ * 数据来自营业状态接口（只接受 GET）。投递、速递类网点会返回「无数据」。
+ * 结果**不缓存**：接口里带门头照片地址，每次都要拿最新的。
+ *
+ * @param {{orgCode?:string}} input
+ * @returns {Promise<object>} { ok, hasData, raw, managerName, ... }
+ */
+async function lookupStatus(input) {
+  const code = String((input && input.orgCode) || '').replace(/\D/g, '');
+  if (!/^\d{8}$/.test(code)) {
+    return { ok: true, hasData: false, reason: 'bad-code', message: '机构号应为 8 位数字' };
+  }
+
+  let json;
+  try {
+    json = await getJson(`${STATUS_PATH}?netPointId=${encodeURIComponent(code)}`);
+  } catch (e) {
+    return { ok: false, hasData: false, reason: 'request-failed', message: e.message || '营业状态接口请求失败' };
+  }
+
+  const row = json && json.content && json.content[0];
+  if (!row) {
+    const reason = String((json && json.reason) || '').trim();
+    return {
+      ok: true,
+      hasData: false,
+      message: reason && reason !== '成功' ? reason : '没有该网点的营业信息',
+    };
+  }
+
+  const clean = (value) => String(value == null ? '' : value).trim();
+  const hours = clean(row.V_BZYYSJ_YYJTSJD) || clean(row.V_YYSJ);
+  return {
+    ok: true,
+    hasData: true,
+    managerName: clean(row.V_FZRXM),
+    managerPhone: clean(row.V_FZRDH),
+    contactName: clean(row.V_RYXM),
+    contactPhone: clean(row.V_RYDH),
+    branchProvince: clean(row.V_SFMC),
+    branchCity: clean(row.V_DSMC),
+    branchCounty: clean(row.V_XSMC),
+    businessHours: hours === '-' ? '' : hours,
+    // 原样带回全部字段（含门头照片地址）
+    raw: row,
+  };
+}
+
+module.exports = { lookup, lookupByCode, lookupStatus, listThemeByPostal };

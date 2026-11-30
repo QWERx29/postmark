@@ -154,7 +154,7 @@
   function setDate(y, m, d, silent) {
     selY = y; selM = m; selD = d;
     els.dateText.textContent = `${y}年${pad2(m)}月${pad2(d)}日`;
-    els.dateText.style.color = '#333';
+    els.dateText.style.color = 'var(--text)';
     if (!silent) closeCalendar();
   }
 
@@ -483,7 +483,7 @@
       : `共 ${total} 条${seeded}`;
 
     if (list.length === 0) {
-      els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#999;padding:20px;">${
+      els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-5);padding:20px;">${
         total === 0 ? '暂无邮资机戳，可点「+ 新增」录入，或「从日戳记录移植」' : '没有匹配的记录'
       }</td></tr>`;
       renderPager(1, 1, 0);

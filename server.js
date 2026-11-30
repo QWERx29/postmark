@@ -28,6 +28,7 @@
 'use strict';
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const util = require('util');
@@ -60,6 +61,7 @@ const POST_ROUTES = [
   '/api/tools/uprins',
   '/api/orgcode/lookup',
   '/api/orgcode/lookup-code',
+  '/api/orgcode/status',
   '/api/orgcode/theme-by-postal',
 ];
 
@@ -196,20 +198,6 @@ function createPaths(opts) {
   }
 
   /**
-   * 对比工具 txt_compare.exe 的候选路径。
-   * 打包后 exe 可能位于 app.asar 内而无法直接 spawn，
-   * engine 内部会自行改写为 app.asar.unpacked。
-   */
-  function compareExeCandidates() {
-    const list = [];
-    const push = (dir) => { if (dir) list.push(path.join(dir, 'txt_compare.exe')); };
-    if (portableDir) push(portableDir);
-    if (packagedExeDir) push(packagedExeDir);
-    push(root);
-    return list;
-  }
-
-  /**
    * 图片保存目录（必须可写）。
    * 默认落在**应用根目录下的 images/**（不再是 output/images/）：图片是用户的
    * 长期数据，和爬虫产出（可随时重新抓取）分开放更好理解，也便于整目录备份。
@@ -255,7 +243,6 @@ function createPaths(opts) {
     resolveOutputDir,
     resolveImagesDir,
     resolveLegacyImagesDir,
-    compareExeCandidates,
   };
 }
 
@@ -344,6 +331,100 @@ function sendJson(res, status, obj) {
     'Cache-Control': 'no-store',
   });
   res.end(body);
+}
+
+// ============================================================
+// OpenStreetMap 瓦片代理
+// ------------------------------------------------------------
+// 渲染层不直接向 tile.openstreetmap.org 取瓦片，原因有两个：
+//   1. index.html 为了 17TRACK 设了 <meta name="referrer" content="no-referrer">，
+//      OSM 会以「Referer is required by tile usage policy」返回 403；
+//   2. OSM 的使用条款要求客户端带上能标识应用的 User-Agent，浏览器里的 UA
+//      由 Electron / WebView 决定，改不了。
+// 服务端代取可以同时满足这两点：带明确的 User-Agent、不需要 Referer
+// （条款里写明 native app 可以没有 Referer），并按条款返回 7 天缓存头。
+// 瓦片在内存里留最近 400 张，重复浏览不再回源。
+// ============================================================
+
+const OSM_TILE_HOST = 'tile.openstreetmap.org';
+const OSM_TILE_UA = 'PostmarkCollector/1.1 (local desktop app)';
+const OSM_TILE_CACHE_MAX = 400;
+/** key(z/x/y) → { type, buffer } */
+const OSM_TILE_CACHE = new Map();
+
+/**
+ * GET /api/osm/{z}/{x}/{y}.png → 转发 OSM 瓦片。
+ * @param {string} urlPath 已解码、不含 query 的路径
+ * @param {http.ServerResponse} res
+ */
+function serveOsmTile(urlPath, res) {
+  const match = /^\/api\/osm\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/.exec(urlPath);
+  if (!match) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Bad tile path');
+  }
+
+  const z = Number(match[1]);
+  const x = Number(match[2]);
+  const y = Number(match[3]);
+  const limit = Math.pow(2, z);
+  if (z > 19 || x >= limit || y >= limit) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Bad tile coords');
+  }
+
+  const key = `${z}/${x}/${y}`;
+  const cached = OSM_TILE_CACHE.get(key);
+  if (cached) {
+    res.writeHead(200, {
+      'Content-Type': cached.type,
+      'Content-Length': cached.buffer.length,
+      'Cache-Control': 'public, max-age=604800',
+      'X-Tile-Cache': 'hit',
+    });
+    return res.end(cached.buffer);
+  }
+
+  const tileReq = https.request({
+    host: OSM_TILE_HOST,
+    path: `/${z}/${x}/${y}.png`,
+    method: 'GET',
+    timeout: 15000,
+    headers: {
+      'User-Agent': OSM_TILE_UA,
+      'Accept': 'image/png,image/*;q=0.8',
+    },
+  }, (tileRes) => {
+    const chunks = [];
+    tileRes.on('data', (chunk) => chunks.push(chunk));
+    tileRes.on('end', () => {
+      if (tileRes.statusCode !== 200) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(`tile upstream ${tileRes.statusCode}`);
+      }
+      const buffer = Buffer.concat(chunks);
+      const type = String(tileRes.headers['content-type'] || 'image/png');
+      if (OSM_TILE_CACHE.size >= OSM_TILE_CACHE_MAX) {
+        const oldest = OSM_TILE_CACHE.keys().next().value;
+        if (oldest !== undefined) OSM_TILE_CACHE.delete(oldest);
+      }
+      OSM_TILE_CACHE.set(key, { type, buffer });
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Content-Length': buffer.length,
+        'Cache-Control': 'public, max-age=604800',
+      });
+      res.end(buffer);
+    });
+  });
+
+  tileReq.on('timeout', () => tileReq.destroy(new Error('tile timeout')));
+  tileReq.on('error', () => {
+    if (res.headersSent) return;
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('tile fetch failed');
+  });
+  tileReq.end();
 }
 
 /**
@@ -679,17 +760,20 @@ function createRequestHandler(paths) {
       }
     }
 
-    // ---------- 机构号查询（按网点名称 / 按机构号 / 按邮编） ----------
+    // ---------- 机构号查询（按网点名称 / 按机构号 / 按邮编 / 营业状态） ----------
     // 11185 的网点接口不接受带 Origin 的请求（403），只能由服务端代发；
     // 这里不落盘、不建表，只把单次查询结果回给渲染层。
     if (urlPath === '/api/orgcode/lookup'
         || urlPath === '/api/orgcode/lookup-code'
+        || urlPath === '/api/orgcode/status'
         || urlPath === '/api/orgcode/theme-by-postal') {
       try {
         const body = await readJsonBody(req);
         let result;
         if (urlPath === '/api/orgcode/lookup-code') {
           result = await OrgCode.lookupByCode(body || {});
+        } else if (urlPath === '/api/orgcode/status') {
+          result = await OrgCode.lookupStatus(body || {});
         } else if (urlPath === '/api/orgcode/theme-by-postal') {
           result = await OrgCode.listThemeByPostal(body || {});
         } else {
@@ -705,6 +789,11 @@ function createRequestHandler(paths) {
           error: e.message || String(e),
         });
       }
+    }
+
+    // ---------- OpenStreetMap 瓦片（服务端代取，见 serveOsmTile） ----------
+    if (urlPath.startsWith('/api/osm/')) {
+      return serveOsmTile(urlPath, res);
     }
 
     // ---------- 港澳台采集接口 ----------
@@ -983,6 +1072,30 @@ function createRequestHandler(paths) {
       }
     }
 
+    // ---------- 应用信息（关于页：版本 / 运行环境 / 数据目录） ----------
+    if (urlPath === '/api/app-info') {
+      let pkg = {};
+      try {
+        pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+      } catch (e) { /* 读不到 package.json 时只回运行环境 */ }
+      return sendJson(res, 200, {
+        name: pkg.productName || pkg.name || 'postmark-system',
+        version: pkg.version || '',
+        description: pkg.description || '',
+        license: pkg.license || '',
+        author: typeof pkg.author === 'string' ? pkg.author : '',
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        paths: {
+          root,
+          base: resolveBaseDir(),
+          output: resolveOutputDir(),
+          images: resolveImagesDir(),
+        },
+      });
+    }
+
     // 产出目录文件列表（镜像 /api/base-files）
     if (urlPath === '/api/output-files') {
       return sendJson(res, 200, listCsv(resolveOutputDir()));
@@ -1076,7 +1189,6 @@ function createServer(opts) {
   CrawlerEngine.configure({
     outputDir: paths.resolveOutputDir(),
     baseDir: paths.resolveBaseDir(),
-    compareExeCandidates: paths.compareExeCandidates(),
   });
 
   // 图片目录配置（必须在任何 /api/images/* 被调用前注入）

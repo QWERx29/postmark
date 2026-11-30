@@ -13,6 +13,11 @@
  *   status: string,       // 邮局类型/状态: 'open'=营业 | 'delivery'=投递部 | 'closed'=已撤销 | 'themed'=主题邮局 | 'temporary'=临时邮局
  *   postalCode: string,   // 邮政编码 (6位)
  *   institutionCode: string, // 机构号 (主键，8位数字，可手动编辑)
+ *   origInstCode: string, // 可选：原始机构号（机构号被人工校正前、11185 里能查到的号），只用来查坐标
+ *   latitude: number,     // 可选：11185 网点纬度（与 geo/ 下的地图同为国内坐标系，直接叠加）
+ *   longitude: number,    // 可选：11185 网点经度；与 latitude 成对出现，缺一个即视为没有
+ *   coordCheckedAt: string, // 可选：坐标核验时间（ISO 时间戳，随机构号查询写入）
+ *   coordSource: string,  // 可选：坐标来源 'lookup'=11185 查询 | 'manual'=手填
  *   cancelDate: string,   // 盖销日期 YYYY.MM.DD.HH
  *   stamps: Array<{number: string, material: string}>, // 每把日戳：戳号 + 材质
  *                        //   number 为空串表示「无戳号」
@@ -37,6 +42,58 @@ const STORE_KEY = 'postmark_records';
 /** 回收站：软删除的记录（保留 30 天，可恢复） */
 const TRASH_KEY = 'postmark_trash_records';
 const TRASH_RETENTION_DAYS = 30;
+/** 记录 JSON 解析失败时，原始串留在这里（不覆盖、不清理，供导出 / 人工抢救） */
+const CORRUPT_KEY = 'postmark_records_corrupt';
+const CORRUPT_AT_KEY = 'postmark_records_corrupt_at';
+
+// ============================================================
+// 读取缓存
+// ------------------------------------------------------------
+// localStorage 里存的是整包 JSON。以前每次 getAll / count 都重新 parse 一遍，
+// 记录上千条后，列表翻页、统计刷新会反复卡在 JSON.parse 上。
+// 这里在模块内缓存解析结果，所有写入都经过 _save / _saveTrash，
+// 跨标签页的写入用 storage 事件让缓存失效。
+// ============================================================
+let _recordsCache = null;
+let _trashCache = null;
+
+/** 当前这次会话里检测到的损坏；null 表示数据正常 */
+let _corruption = null;
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    // key === null 表示 localStorage.clear()
+    if (!event || event.key === null || event.key === STORE_KEY) _recordsCache = null;
+    if (!event || event.key === null || event.key === TRASH_KEY) _trashCache = null;
+  });
+}
+
+/**
+ * 记录数据损坏：尽量把原始串另存一份，再让界面提示导出 / 恢复。
+ * 存储配额已满等情况下可能存不下，此时 preserved=false，_save 会拒绝覆盖原数据。
+ */
+function preserveCorruptRecords(raw, error) {
+  const at = new Date().toISOString();
+  let preserved = false;
+  if (raw) {
+    try {
+      localStorage.setItem(CORRUPT_KEY, raw);
+      localStorage.setItem(CORRUPT_AT_KEY, at);
+      preserved = true;
+    } catch (e) {
+      preserved = false;
+    }
+  }
+  _corruption = {
+    raw: raw || '',
+    at,
+    error: error && error.message ? error.message : String(error || ''),
+    preserved,
+    key: CORRUPT_KEY,
+  };
+  console.error('[RecordStore] 记录数据损坏，已停止解析:', error);
+  return _corruption;
+}
 
 // ============================================================
 // 戳号 / 材质归一化
@@ -127,18 +184,105 @@ function normalizePhotoKinds(record) {
   return out;
 }
 
+// ============================================================
+// 坐标（11185 网点经纬度）
+// ------------------------------------------------------------
+// 机构号查询会一并返回网点坐标，查询成功时随记录写入 latitude / longitude，
+// 并用 coordCheckedAt 记下核验时间。旧记录没有这三个字段，可在记录详情 /
+// 网点分布页的「定位」里补；缺失时统计页仍按城市中心估算，不影响其它功能。
+// ============================================================
+
+/** 数字 / 数字字符串 → 数字；null、空串、非数字一律返回 null（Number(null) 是 0，不能直接用） */
+function toCoord(value) {
+  if (value == null) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 记录里的有效坐标；缺一个、非数字或超出范围都返回 null */
+function coordsOf(record) {
+  if (!record) return null;
+  const lat = toCoord(record.latitude);
+  const lng = toCoord(record.longitude);
+  if (lat == null || lng == null) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  // 接口偶尔回 0,0（几内亚湾），国内网点不会落在那里，按「没有坐标」处理
+  if (lat === 0 && lng === 0) return null;
+  return { latitude: lat, longitude: lng };
+}
+
+/** 就地校验 / 清理坐标字段；保留时返回坐标，清空时返回 null */
+function normalizeCoords(record) {
+  if (!record) return null;
+  const coords = coordsOf(record);
+  if (!coords) {
+    delete record.latitude;
+    delete record.longitude;
+    delete record.coordCheckedAt;
+    delete record.coordSource;
+    return null;
+  }
+  record.latitude = coords.latitude;
+  record.longitude = coords.longitude;
+  const at = String(record.coordCheckedAt == null ? '' : record.coordCheckedAt).trim();
+  if (at) record.coordCheckedAt = at;
+  else delete record.coordCheckedAt;
+  // 来源只认这两个值；旧数据没有就留空，不猜
+  const source = String(record.coordSource == null ? '' : record.coordSource).trim();
+  if (source === 'lookup' || source === 'manual') record.coordSource = source;
+  else delete record.coordSource;
+  return coords;
+}
+
+/**
+ * 就地校验 / 清理「原始机构号」。
+ * 机构号被人工校正后，11185 按号查不到坐标；这个字段记下原始号码，只用于查坐标。
+ */
+function normalizeOrigCode(record) {
+  if (!record) return '';
+  const code = String(record.origInstCode == null ? '' : record.origInstCode).trim();
+  if (/^\d{8}$/.test(code)) {
+    record.origInstCode = code;
+    return code;
+  }
+  delete record.origInstCode;
+  return '';
+}
+
 const RecordStore = {
 
   // ==========================================================
   // 内部方法
   // ==========================================================
   _load() {
+    if (_recordsCache) return _recordsCache;
+
+    let raw = '';
     try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (!raw) return [];
+      raw = localStorage.getItem(STORE_KEY) || '';
+    } catch (e) {
+      console.warn('[RecordStore] 读取本地存储失败:', e);
+      _recordsCache = [];
+      return _recordsCache;
+    }
+    if (!raw) {
+      _recordsCache = [];
+      return _recordsCache;
+    }
+
+    try {
       const records = JSON.parse(raw);
+      if (!Array.isArray(records)) throw new Error('记录数据不是数组');
       // 向后兼容: 将旧 isClosed 字段迁移为 status；旧戳号字段迁移为 stamps
       let migrated = false;
+      // 数组里混进 null / 字符串时剔除，不要因此把整份数据判成损坏
+      for (let i = records.length - 1; i >= 0; i--) {
+        if (!records[i] || typeof records[i] !== 'object') {
+          records.splice(i, 1);
+          migrated = true;
+        }
+      }
       for (const r of records) {
         if (r.status == null) {
           r.status = r.isClosed ? 'closed' : 'open';
@@ -151,15 +295,43 @@ const RecordStore = {
           migrated = true;
         }
       }
-      if (migrated) this._save(records);
-      return records;
-    } catch {
-      return [];
+      _recordsCache = records;
+      if (migrated) {
+        try {
+          this._save(records);
+        } catch (e) {
+          // 迁移写回失败（多为配额）不是数据损坏：本次仍按内存结果展示，
+          // 下次读取会重新解析旧串并再试一次。
+          console.warn('[RecordStore] 旧数据迁移写回失败:', e);
+          _recordsCache = records;
+        }
+      }
+      return _recordsCache;
+    } catch (e) {
+      // 不要悄悄返回空数组：那会让「数据损坏」看起来像「记录全没了」，
+      // 用户一保存就把原串覆盖掉。这里先留档，再交给界面提示。
+      preserveCorruptRecords(raw, e);
+      _recordsCache = [];
+      return _recordsCache;
     }
   },
 
   _save(records) {
-    localStorage.setItem(STORE_KEY, JSON.stringify(records));
+    if (_corruption) {
+      // 原串还没被用户处理（导出 / 恢复 / 明确忽略）时，拒绝覆盖。
+      _recordsCache = null;
+      throw new Error('检测到记录数据损坏，已阻止写入。请先导出原始数据或从备份恢复。');
+    }
+    let raw;
+    try {
+      raw = JSON.stringify(records);
+      localStorage.setItem(STORE_KEY, raw);
+    } catch (e) {
+      // 写失败（多为配额已满）时丢掉缓存，下一次读取回到磁盘上的旧数据
+      _recordsCache = null;
+      throw e;
+    }
+    _recordsCache = records;
   },
 
   _genId() {
@@ -176,6 +348,8 @@ const RecordStore = {
     if (!Array.isArray(rec.scenicNames)) rec.scenicNames = [];
     if (!Array.isArray(rec.photos)) rec.photos = [];
     normalizePhotoKinds(rec);
+    normalizeCoords(rec);
+    normalizeOrigCode(rec);
     return rec;
   },
 
@@ -186,19 +360,30 @@ const RecordStore = {
   // 30 天内可以在「数据安全 → 回收站」里恢复；读取回收站时顺手清掉过期的。
   // ==========================================================
   _loadTrash() {
+    if (_trashCache) return _trashCache;
     try {
       const raw = localStorage.getItem(TRASH_KEY);
-      if (!raw) return [];
+      if (!raw) {
+        _trashCache = [];
+        return _trashCache;
+      }
       const list = JSON.parse(raw);
-      if (!Array.isArray(list)) return [];
-      return list.filter(r => r && typeof r === 'object');
+      _trashCache = Array.isArray(list) ? list.filter(r => r && typeof r === 'object') : [];
+      return _trashCache;
     } catch (e) {
-      return [];
+      _trashCache = [];
+      return _trashCache;
     }
   },
 
   _saveTrash(list) {
-    localStorage.setItem(TRASH_KEY, JSON.stringify(list));
+    try {
+      localStorage.setItem(TRASH_KEY, JSON.stringify(list));
+    } catch (e) {
+      _trashCache = null;
+      throw e;
+    }
+    _trashCache = list;
   },
 
   _addToTrash(record) {
@@ -254,6 +439,7 @@ const RecordStore = {
   emptyTrash() {
     const n = this._loadTrash().length;
     localStorage.removeItem(TRASH_KEY);
+    _trashCache = [];
     if (n > 0) this._notifyChange();
     return n;
   },
@@ -341,6 +527,8 @@ const RecordStore = {
     if (!record.scenicNames) record.scenicNames = [];
     if (!record.photos) record.photos = [];
     normalizePhotoKinds(record);
+    normalizeCoords(record);
+    normalizeOrigCode(record);
     records.push(record);
     this._save(records);
     return record;
@@ -378,9 +566,56 @@ const RecordStore = {
 
     syncLegacyStampFields(merged);
     normalizePhotoKinds(merged);
+    normalizeCoords(merged);
+    normalizeOrigCode(merged);
     records[idx] = merged;
     this._save(records);
     return records[idx];
+  },
+
+  /**
+   * 记录里的有效坐标（11185 网点经纬度）。
+   * @returns {null|{latitude:number, longitude:number}}
+   */
+  getCoords(record) {
+    return coordsOf(record);
+  },
+
+  /**
+   * 批量写入坐标（批量维护用，一次读写，避免逐条 update 反复解析全量数据）。
+   * @param {Array<{id:string, latitude:number, longitude:number, coordCheckedAt?:string}>} list
+   * @returns {number} 实际写入的条数
+   */
+  setCoordsBatch(list) {
+    const arr = Array.isArray(list) ? list : [];
+    if (arr.length === 0) return 0;
+
+    const records = this._load();
+    const byId = new Map(records.map((r, i) => [r.id, i]));
+    const now = new Date().toISOString();
+    let written = 0;
+
+    arr.forEach((item) => {
+      if (!item || !item.id) return;
+      const idx = byId.get(item.id);
+      if (idx == null) return;
+      const coords = coordsOf(item);
+      if (!coords) return;
+      records[idx] = {
+        ...records[idx],
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        coordCheckedAt: String(item.coordCheckedAt || now),
+        coordSource: 'lookup',
+      };
+      written++;
+    });
+
+    if (written > 0) {
+      this._save(records);
+      this._notifyChange();
+    }
+    return written;
   },
 
   /**
@@ -438,6 +673,9 @@ const RecordStore = {
    */
   replaceAll(list) {
     const records = (Array.isArray(list) ? list : []).map(r => this._normalizeRecord(r));
+    // 恢复备份 / 覆盖恢复是用户明确选择的重写；允许它覆盖损坏的原数据，
+    // 原始串仍保留在 postmark_records_corrupt 中。
+    _corruption = null;
     this._save(records);
     this._notifyChange();
     return records.length;
@@ -451,7 +689,9 @@ const RecordStore = {
    */
   mergeAll(list, opts) {
     const overwrite = Boolean(opts && opts.overwrite);
+    // 合并导入同样视为用户明确的恢复动作，允许写入
     const records = this._load();
+    _corruption = null;
     const byId = new Map(records.map((r, i) => [r.id, i]));
     const result = { added: 0, updated: 0, skipped: 0 };
 
@@ -597,6 +837,27 @@ const RecordStore = {
   /** 清空所有记录 */
   clear() {
     localStorage.removeItem(STORE_KEY);
+    _recordsCache = [];
+  },
+
+  // ==========================================================
+  // 损坏数据 / 缓存维护
+  // ==========================================================
+
+  /** 当前会话检测到的损坏数据；没有损坏时返回 null */
+  getCorruption() {
+    return _corruption;
+  },
+
+  /** 用户已经导出 / 决定从备份恢复 / 明确忽略：解除写入拦截（原始串仍保留） */
+  acknowledgeCorruption() {
+    _corruption = null;
+  },
+
+  /** 外部直接改过 localStorage 时，让下一次读取重新解析 */
+  invalidateCache() {
+    _recordsCache = null;
+    _trashCache = null;
   },
 
   // ==========================================================

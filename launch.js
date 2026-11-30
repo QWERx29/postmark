@@ -131,6 +131,8 @@ function openAppWindow(exe, url, profileDir) {
   const args = [
     `--app=${url}`,
     `--user-data-dir=${profileDir}`,
+    // 启动即最大化；否则 Chrome 会沿用 profile 里上次记住的窗口尺寸
+    '--start-maximized',
     // 首次运行气泡、默认浏览器询问、后台预取等都会破坏"像个应用"的观感
     '--no-first-run',
     '--no-default-browser-check',

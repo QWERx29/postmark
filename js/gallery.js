@@ -16,6 +16,7 @@
  *   图片 object-fit: cover 裁切填满，文字说明不再压在图片上。
  *   页面分「日戳图片 / 邮资机图片」两个标签页，日戳每页 24 张、邮资机每页 20 张，
  *   避免一次把全部图片节点插进 DOM。
+ *   顶部按省 / 市 / 县 + 文字搜索筛选；排序、戳种类、日期范围、邮局状态收在「高级筛选」弹窗里。
  *   单击展示区打开详情：大图 + 该图片所属记录的字段；← / → 在当前标签的筛选结果里逐张翻阅。
  *
  * 对外接口（app.js 使用）: window.GalleryPage
@@ -23,6 +24,7 @@
 (function () {
 
   const $ = (id) => document.getElementById(id);
+  const pad2 = (n) => String(n).padStart(2, '0');
 
   /** 排序偏好（界面偏好，不进记录） */
   const SORT_PREF_KEY = 'postmark_gallery_sort';
@@ -33,6 +35,9 @@
     { key: 'office-asc', label: '网点名称（A → Z）' },
     { key: 'created-desc', label: '录入时间（新 → 旧）' },
   ];
+
+  /** 高级筛选里的「未标记种类」选项值 */
+  const KIND_UNMARKED = '__unmarked';
 
   const STATUS_LABEL = {
     open: '营业',
@@ -63,7 +68,17 @@
 
   let keyword = '';
   let provinceFilter = '';
+  let cityFilter = '';
+  let districtFilter = '';
   let sortKey = 'date-desc';
+
+  /** 高级筛选（与顶部省 / 市 / 县、文字搜索同时生效） */
+  const advancedFilter = {
+    kind: '',
+    status: '',
+    dateFrom: '',
+    dateTo: '',
+  };
 
   let detailIndex = -1;
   let detailOpen = false;
@@ -72,6 +87,10 @@
   let pageNo = 1;
 
   let searchTimer = null;
+
+  /** 高级筛选里的日期草稿（点「应用筛选」前不写回 advancedFilter） */
+  let filterCal = null;
+  let activeFilterDate = 'from';
 
   // ============================================================
   // 小工具
@@ -152,8 +171,39 @@
       tabCountRecord: $('gallery-tab-count-record'),
       tabCountMeter: $('gallery-tab-count-meter'),
       province: $('f-gallery-province'),
+      city: $('f-gallery-city'),
+      district: $('f-gallery-district'),
       search: $('f-gallery-search'),
-      sortSel: $('f-gallery-sort'),
+      advancedBtn: $('btn-gallery-advanced'),
+      filterBadge: $('gallery-filter-badge'),
+      filterClear: $('btn-gallery-filter-clear'),
+      filterOverlay: $('gallery-filter-overlay'),
+      gfClose: $('gf-close'),
+      gfCancel: $('gf-cancel'),
+      gfReset: $('gf-reset'),
+      gfApply: $('gf-apply'),
+      gfSort: $('f-gallery-sort'),
+      gfKind: $('gf-kind'),
+      gfKindGroup: $('gf-kind-group'),
+      gfStatus: $('gf-status'),
+      gfStatusGroup: $('gf-status-group'),
+      gfDateFrom: $('gf-date-from'),
+      gfDateTo: $('gf-date-to'),
+      gfDateFromDisplay: $('gf-date-from-display'),
+      gfDateToDisplay: $('gf-date-to-display'),
+      gfDateFromText: $('gf-date-from-text'),
+      gfDateToText: $('gf-date-to-text'),
+      gfDateFromLabel: $('gf-date-from-label'),
+      gfDateToLabel: $('gf-date-to-label'),
+      gfCalPopup: $('gallery-cal-popup'),
+      gfCalLabel: $('gallery-cal-label'),
+      gfCalTitle: $('gallery-cal-title'),
+      gfCalGrid: $('gallery-cal-grid'),
+      gfCalPrev: $('gallery-cal-prev'),
+      gfCalNext: $('gallery-cal-next'),
+      gfCalToday: $('gallery-cal-today'),
+      gfCalClear: $('gallery-cal-clear'),
+      gfHint: $('gf-hint'),
       grid: $('gallery-grid'),
       empty: $('gallery-empty'),
       pager: $('gallery-pager'),
@@ -261,24 +311,92 @@
     return byName !== 0 ? byName : String(a.relPath).localeCompare(String(b.relPath));
   }
 
+  function advancedFilterCount() {
+    let n = 0;
+    if (activeTab === 'record') {
+      if (advancedFilter.kind) n++;
+      if (advancedFilter.status) n++;
+    }
+    if (advancedFilter.dateFrom) n++;
+    if (advancedFilter.dateTo) n++;
+    return n;
+  }
+
+  function hasAnyGalleryFilter() {
+    return Boolean(
+      provinceFilter || cityFilter || districtFilter
+      || keyword.trim()
+      || advancedFilterCount() > 0
+    );
+  }
+
+  /** 同步高级筛选角标与「清除筛选」按钮 */
+  function renderFilterUI() {
+    if (!els) return;
+    const n = advancedFilterCount();
+    if (els.filterBadge) {
+      els.filterBadge.hidden = n === 0;
+      els.filterBadge.textContent = String(n);
+    }
+    if (els.filterClear) els.filterClear.hidden = !hasAnyGalleryFilter();
+    if (els.advancedBtn) els.advancedBtn.classList.toggle('is-active', n > 0);
+  }
+
   function currentView() {
     const term = keyword.trim().toLowerCase();
+    const from = String(advancedFilter.dateFrom || '').replace(/\D/g, '');
+    const to = String(advancedFilter.dateTo || '').replace(/\D/g, '');
+
     const list = itemsOfTab().filter((it) => {
-      if (provinceFilter && it.record.province !== provinceFilter) return false;
+      const rec = it.record;
+      if (provinceFilter && rec.province !== provinceFilter) return false;
+      if (cityFilter && rec.city !== cityFilter) return false;
+      if (districtFilter && rec.district !== districtFilter) return false;
+
+      // 戳种类 / 状态只对日戳图片有意义；邮资机图片不看这两个条件
+      if (!isMeterItem(it)) {
+        if (advancedFilter.status && (rec.status || 'open') !== advancedFilter.status) return false;
+        if (advancedFilter.kind) {
+          const kindId = it.photoKindId || '';
+          if (advancedFilter.kind === KIND_UNMARKED) {
+            if (kindId) return false;
+          } else if (kindId !== advancedFilter.kind) {
+            return false;
+          }
+        }
+      }
+
+      if (from || to) {
+        const digits = dateKey(it).slice(0, 8);
+        if (!digits) return false;
+        if (from && digits < from) return false;
+        if (to && digits > to) return false;
+      }
+
       if (!term) return true;
       return haystack(it).includes(term);
     });
+
     list.sort(compareItems);
     return list;
   }
 
   // ============================================================
-  // 筛选下拉
+  // 筛选下拉：省 → 市 → 县
   // ============================================================
+  /** 把 present 里的值按参考库顺序排列，参考库没有的补在后面 */
+  function orderedPresent(present, reference) {
+    const out = [];
+    (reference || []).forEach((n) => {
+      if (present.has(n) && !out.includes(n)) out.push(n);
+    });
+    present.forEach((n) => { if (!out.includes(n)) out.push(n); });
+    return out;
+  }
+
   function renderProvinceOptions() {
     if (!els || !els.province) return;
-    const tabItems = itemsOfTab();
-    const present = new Set(tabItems.map((it) => it.record.province).filter(Boolean));
+    const present = new Set(itemsOfTab().map((it) => it.record.province).filter(Boolean));
 
     // 按行政区划顺序排列（取不到 PostmarkData 时退回字典序）
     let names = [];
@@ -290,10 +408,63 @@
       names = Array.from(present).sort((a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN'));
     }
 
+    if (provinceFilter && !present.has(provinceFilter)) provinceFilter = '';
     els.province.innerHTML = '<option value="">全部省份</option>'
       + names.map((n) => `<option value="${escAttr(n)}">${esc(n)}</option>`).join('');
-    els.province.value = present.has(provinceFilter) ? provinceFilter : '';
-    if (!els.province.value) provinceFilter = '';
+    els.province.value = provinceFilter;
+    renderCityOptions();
+  }
+
+  function renderCityOptions() {
+    if (!els || !els.city) return;
+    const present = new Set(
+      itemsOfTab()
+        .filter((it) => !provinceFilter || it.record.province === provinceFilter)
+        .map((it) => it.record.city)
+        .filter(Boolean)
+    );
+
+    let reference = [];
+    if (provinceFilter && typeof PostmarkData !== 'undefined'
+      && typeof PostmarkData.getProvinceCityNames === 'function') {
+      reference = PostmarkData.getProvinceCityNames(provinceFilter);
+    }
+    const names = provinceFilter ? orderedPresent(present, reference) : [];
+
+    if (!provinceFilter || (cityFilter && !present.has(cityFilter))) cityFilter = '';
+    els.city.innerHTML = '<option value="">全部城市</option>'
+      + names.map((n) => `<option value="${escAttr(n)}">${esc(n)}</option>`).join('');
+    els.city.disabled = !provinceFilter;
+    els.city.value = cityFilter;
+    renderDistrictOptions();
+  }
+
+  function renderDistrictOptions() {
+    if (!els || !els.district) return;
+    const present = new Set(
+      itemsOfTab()
+        .filter((it) => (!provinceFilter || it.record.province === provinceFilter)
+          && (!cityFilter || it.record.city === cityFilter))
+        .map((it) => it.record.district)
+        .filter(Boolean)
+    );
+
+    let reference = [];
+    if (cityFilter && typeof PostmarkData !== 'undefined'
+      && typeof PostmarkData.getDistricts === 'function') {
+      reference = PostmarkData.getDistricts(cityFilter);
+    }
+    const names = cityFilter ? orderedPresent(present, reference) : [];
+
+    if (!cityFilter || (districtFilter && !present.has(districtFilter))) districtFilter = '';
+    els.district.innerHTML = '<option value="">全部区县</option>'
+      + names.map((n) => `<option value="${escAttr(n)}">${esc(n)}</option>`).join('');
+    els.district.disabled = !cityFilter;
+    els.district.value = districtFilter;
+  }
+
+  function renderLocationOptions() {
+    renderProvinceOptions();
   }
 
   // ============================================================
@@ -375,6 +546,8 @@
     if (opts.reset) pageNo = 1;
     if (!els) cacheEls();
     if (!els.grid) return;
+
+    renderFilterUI();
 
     // 邮资机图片标签用更高的 5:2 展示区（180px），日戳保持 1:1
     els.grid.classList.toggle('gallery-grid-meter', activeTab === 'meter');
@@ -464,7 +637,7 @@
   /** 重新读记录 + 重建筛选下拉 + 重画（记录增删改 / 进入页面时） */
   function refresh() {
     allItems = buildItems();
-    renderProvinceOptions();
+    renderLocationOptions();
     render();
   }
 
@@ -592,23 +765,175 @@
   }
 
   // ============================================================
+  // 高级筛选弹窗
+  // ============================================================
+  /** 日期字段在日历面板里的标题 */
+  function filterDateLabel(field) {
+    const base = activeTab === 'meter' ? '打印日期' : '盖销日期';
+    return `${base}${field === 'to' ? '到' : '从'}`;
+  }
+
+  function parseFilterDate(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+    return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
+  }
+
+  /** 写入弹窗里的日期草稿：隐藏 input 供应用时读取，文字用于展示 */
+  function setFilterDate(field, value) {
+    const hidden = field === 'from' ? els.gfDateFrom : els.gfDateTo;
+    const text = field === 'from' ? els.gfDateFromText : els.gfDateToText;
+    const v = value || '';
+    if (hidden) hidden.value = v;
+    if (text) {
+      text.textContent = v || '请选择日期';
+      text.style.color = v ? 'var(--text)' : 'var(--text-7)';
+    }
+  }
+
+  function openFilterCalendar(field, anchor) {
+    activeFilterDate = field;
+    if (!filterCal) return;
+    const hidden = field === 'from' ? els.gfDateFrom : els.gfDateTo;
+    filterCal.open({
+      selected: parseFilterDate(hidden ? hidden.value : ''),
+      anchor,
+    });
+  }
+
+  function closeFilterCalendar() {
+    if (filterCal) filterCal.close();
+  }
+
+  function populateFilterSelects() {
+    if (els.gfSort) {
+      els.gfSort.innerHTML = SORT_OPTIONS
+        .map((o) => `<option value="${o.key}">${esc(o.label)}</option>`)
+        .join('');
+      els.gfSort.value = sortKey;
+    }
+
+    if (els.gfKind) {
+      const options = [
+        '<option value="">全部种类</option>',
+        `<option value="${KIND_UNMARKED}">未标记种类</option>`,
+      ];
+      if (typeof PhotoKind !== 'undefined' && Array.isArray(PhotoKind.KINDS)) {
+        PhotoKind.KINDS.forEach((kind) => {
+          options.push(`<option value="${escAttr(kind.id)}">${esc(kind.label)}</option>`);
+        });
+      }
+      els.gfKind.innerHTML = options.join('');
+    }
+  }
+
+  function openGalleryFilter() {
+    if (!els) cacheEls();
+    if (!els || !els.filterOverlay) return;
+    const meter = activeTab === 'meter';
+
+    closeFilterCalendar();
+    if (els.gfSort) els.gfSort.value = sortKey;
+    if (els.gfKind) els.gfKind.value = advancedFilter.kind || '';
+    if (els.gfStatus) els.gfStatus.value = advancedFilter.status || '';
+    setFilterDate('from', advancedFilter.dateFrom || '');
+    setFilterDate('to', advancedFilter.dateTo || '');
+
+    // 邮资机图片没有戳种类 / 邮局状态，隐藏这两组，只保留排序和打印日期
+    if (els.gfKindGroup) els.gfKindGroup.style.display = meter ? 'none' : '';
+    if (els.gfStatusGroup) els.gfStatusGroup.style.display = meter ? 'none' : '';
+
+    const dateName = meter ? '打印日期' : '盖销日期';
+    if (els.gfDateFromLabel) els.gfDateFromLabel.textContent = filterDateLabel('from');
+    if (els.gfDateToLabel) els.gfDateToLabel.textContent = filterDateLabel('to');
+    if (els.gfHint) {
+      els.gfHint.textContent =
+        `与顶部的省 / 市 / 县、文字搜索同时生效；日期范围按${dateName}（不含时间）比较。`;
+    }
+
+    els.filterOverlay.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeGalleryFilter() {
+    if (!els) cacheEls();
+    if (!els || !els.filterOverlay) return false;
+    const wasOpen = els.filterOverlay.classList.contains('active');
+    closeFilterCalendar();
+    els.filterOverlay.classList.remove('active');
+    if (wasOpen) document.body.style.overflow = '';
+    return wasOpen;
+  }
+
+  function resetGalleryFilterForm() {
+    if (els.gfSort) els.gfSort.value = 'date-desc';
+    if (els.gfKind) els.gfKind.value = '';
+    if (els.gfStatus) els.gfStatus.value = '';
+    setFilterDate('from', '');
+    setFilterDate('to', '');
+  }
+
+  function applyGalleryFilter() {
+    if (!els) return;
+    const nextSort = els.gfSort ? els.gfSort.value : sortKey;
+    if (SORT_OPTIONS.some((o) => o.key === nextSort)) sortKey = nextSort;
+    saveSortPref();
+
+    advancedFilter.kind = els.gfKind ? els.gfKind.value : '';
+    advancedFilter.status = els.gfStatus ? els.gfStatus.value : '';
+    advancedFilter.dateFrom = els.gfDateFrom ? els.gfDateFrom.value : '';
+    advancedFilter.dateTo = els.gfDateTo ? els.gfDateTo.value : '';
+
+    // 起止颠倒时自动交换，避免用户得到空结果却不知道为什么
+    if (advancedFilter.dateFrom && advancedFilter.dateTo
+      && advancedFilter.dateFrom > advancedFilter.dateTo) {
+      const tmp = advancedFilter.dateFrom;
+      advancedFilter.dateFrom = advancedFilter.dateTo;
+      advancedFilter.dateTo = tmp;
+    }
+
+    closeGalleryFilter();
+    render({ reset: true });
+  }
+
+  /** 清除顶部省 / 市 / 县、文字搜索和高级筛选；排序偏好保留 */
+  function clearGalleryFilters() {
+    provinceFilter = '';
+    cityFilter = '';
+    districtFilter = '';
+    keyword = '';
+    advancedFilter.kind = '';
+    advancedFilter.status = '';
+    advancedFilter.dateFrom = '';
+    advancedFilter.dateTo = '';
+    if (els.search) els.search.value = '';
+    closeGalleryFilter();
+    renderLocationOptions();
+    render({ reset: true });
+  }
+
+  // ============================================================
   // 初始化 & 对外接口
   // ============================================================
   function init() {
     cacheEls();
     if (!els.page || !els.grid) return;
 
-    // 排序下拉
-    if (els.sortSel) {
-      els.sortSel.innerHTML = SORT_OPTIONS
-        .map((o) => `<option value="${o.key}">${esc(o.label)}</option>`)
-        .join('');
-      loadSortPref();
-      els.sortSel.value = sortKey;
-      els.sortSel.addEventListener('change', () => {
-        sortKey = els.sortSel.value;
-        saveSortPref();
-        render({ reset: true });
+    loadSortPref();
+    populateFilterSelects();
+
+    if (typeof CalendarPopup !== 'undefined' && CalendarPopup && CalendarPopup.create) {
+      filterCal = CalendarPopup.create({
+        popup: els.gfCalPopup,
+        title: els.gfCalTitle,
+        grid: els.gfCalGrid,
+        prev: els.gfCalPrev,
+        next: els.gfCalNext,
+        onOpen: () => {
+          if (els.gfCalLabel) els.gfCalLabel.textContent = filterDateLabel(activeFilterDate);
+        },
+        onPick: (y, m, d) => {
+          setFilterDate(activeFilterDate, `${y}-${pad2(m)}-${pad2(d)}`);
+        },
       });
     }
 
@@ -626,9 +951,74 @@
     if (els.province) {
       els.province.addEventListener('change', () => {
         provinceFilter = els.province.value;
+        cityFilter = '';
+        districtFilter = '';
+        renderLocationOptions();
         render({ reset: true });
       });
     }
+
+    if (els.city) {
+      els.city.addEventListener('change', () => {
+        cityFilter = els.city.value;
+        districtFilter = '';
+        renderLocationOptions();
+        render({ reset: true });
+      });
+    }
+
+    if (els.district) {
+      els.district.addEventListener('change', () => {
+        districtFilter = els.district.value;
+        render({ reset: true });
+      });
+    }
+
+    if (els.advancedBtn) els.advancedBtn.addEventListener('click', openGalleryFilter);
+    if (els.filterClear) els.filterClear.addEventListener('click', clearGalleryFilters);
+
+    // 高级筛选弹窗：× / 取消 / 点遮罩关闭；重置只清表单，点「应用筛选」才生效
+    if (els.gfClose) els.gfClose.addEventListener('click', closeGalleryFilter);
+    if (els.gfCancel) els.gfCancel.addEventListener('click', closeGalleryFilter);
+    if (els.gfReset) els.gfReset.addEventListener('click', resetGalleryFilterForm);
+    if (els.gfApply) els.gfApply.addEventListener('click', applyGalleryFilter);
+    if (els.filterOverlay) {
+      els.filterOverlay.addEventListener('click', (e) => {
+        if (e.target === els.filterOverlay) closeGalleryFilter();
+      });
+    }
+
+    // 日期字段：点哪个框，日历就编辑哪个字段（翻月 / 年历切换由组件处理）
+    if (els.gfDateFromDisplay) {
+      els.gfDateFromDisplay.addEventListener('click', () => openFilterCalendar('from', els.gfDateFromDisplay));
+    }
+    if (els.gfDateToDisplay) {
+      els.gfDateToDisplay.addEventListener('click', () => openFilterCalendar('to', els.gfDateToDisplay));
+    }
+    if (els.gfCalToday) {
+      els.gfCalToday.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const n = new Date();
+        setFilterDate(activeFilterDate, `${n.getFullYear()}-${pad2(n.getMonth() + 1)}-${pad2(n.getDate())}`);
+        closeFilterCalendar();
+      });
+    }
+    if (els.gfCalClear) {
+      els.gfCalClear.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setFilterDate(activeFilterDate, '');
+        closeFilterCalendar();
+      });
+    }
+
+    // Esc 先收日历，再交给 app.js 收高级筛选弹窗
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!filterCal || !filterCal.isOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      filterCal.close();
+    }, true);
 
     // 日戳图片 / 邮资机图片标签切换：回到第 1 页，并收起可能对不上号的详情
     if (els.tabs) {
@@ -640,8 +1030,8 @@
         activeTab = tab;
         pageNo = 1;
         if (detailOpen) closeDetail();
-        // 省份下拉只列当前标签出现过的省；原筛选在新标签里不存在时会自动清空
-        renderProvinceOptions();
+        // 省份 / 城市 / 区县下拉只列当前标签出现过的值；原筛选在新标签里不存在时会自动清空
+        renderLocationOptions();
         render();
       });
     }
@@ -743,9 +1133,16 @@
     if (!els) cacheEls();
     keyword = '';
     provinceFilter = '';
+    cityFilter = '';
+    districtFilter = '';
+    advancedFilter.kind = '';
+    advancedFilter.status = '';
+    advancedFilter.dateFrom = '';
+    advancedFilter.dateTo = '';
     pageNo = 1;
     activeTab = 'record';
     if (els.search) els.search.value = '';
+    closeGalleryFilter();
     refresh();
   }
 
@@ -753,6 +1150,7 @@
     show: () => show(),
     refresh: () => refresh(),
     closeDetail: () => closeDetail(),
+    closeFilter: () => closeGalleryFilter(),
   };
 
   if (document.readyState === 'loading') {

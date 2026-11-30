@@ -126,7 +126,7 @@ need('#mr-route-rows', '邮路编辑器');
 need('#mr-notes', '国际退信备注框');
 need('#mr-cal-popup', '国际退信日历面板');
 need('#return-detail-overlay', '寄达地详情弹窗');
-need('#return-detail-route', '详情里的邮路信息容器');
+need('#return-detail-route-map', '详情里的邮路示意容器');
 need('#return-detail-notes', '详情里的备注容器');
 // 网点检索：当前库 + base_old 历史归档
 need('#tool-po-search-history', '网点检索「含历史归档」勾选框');
@@ -692,11 +692,13 @@ try {
       if (!detail.classList.contains('active')) {
         issues.push('单击寄达地未弹出详情弹窗');
       } else {
-        const routeBox = $id('return-detail-route');
+        // 详情只保留「邮路示意」，不再有「途经点明细」
+        if ($id('return-detail-route')) issues.push('详情里不应再出现途经点明细');
+        const routeBox = $id('return-detail-route-map');
         if (routeBox.textContent.indexOf('北京互换局') === -1) issues.push('详情未显示邮路信息');
         if (routeBox.textContent.indexOf('CA123') === -1) issues.push('详情未显示两点之间的运送信息');
-        if (!routeBox.querySelector('.ret-detail-node') || !routeBox.querySelector('.ret-detail-leg')) {
-          issues.push('详情里的途经点 / 运送信息结构不对');
+        if (!routeBox.querySelector('.ret-route-node') || !routeBox.querySelector('.ret-route-leg')) {
+          issues.push('邮路示意里的途经点 / 运送信息结构不对');
         }
         if (routeBox.querySelector('[onmouseover]')) issues.push('途经点里的引号逃出了转义（XSS 注入）');
         if ($id('return-detail-notes').textContent !== NOTE_XSS) {

@@ -78,6 +78,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: '新一代集邮管理系统',
+    icon: path.join(__dirname, 'icon.png'),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -89,8 +90,9 @@ function createWindow() {
   // 禁止菜单栏
   win.setMenuBarVisibility(false);
 
-  // 就绪后再显示，避免白屏闪烁
+  // 就绪后再显示，避免白屏闪烁；启动即最大化，先最大化再 show，避免先小窗后放大的跳动
   win.once('ready-to-show', () => {
+    win.maximize();
     win.show();
     // 回执只在窗口"真的可见"时才给：受限会话里 ready-to-show 也可能触发而窗口出不来，
     // 那样 npm start 的包装脚本会把"没窗口"误判成成功。

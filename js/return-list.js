@@ -81,7 +81,6 @@
       detailMailNo: $('return-detail-mailno'),
       detailTimeline: $('return-detail-timeline'),
       detailRouteMap: $('return-detail-route-map'),
-      detailRoute: $('return-detail-route'),
       detailNotes: $('return-detail-notes'),
       calPopup: $('mr-cal-popup'),
       calLabel: $('mr-cal-label'),
@@ -269,14 +268,6 @@
           )).join('');
     }
 
-    els.detailRoute.innerHTML = steps.length === 0
-      ? '<div class="ret-detail-empty">未填写邮路信息</div>'
-      : steps.map(s => (s.kind === 'node'
-          ? `<div class="ret-detail-node"><span class="route-badge">${s.index + 1}</span>`
-            + `<span class="ret-detail-node-name">${esc(s.text) || '（未填途经点）'}</span></div>`
-          : `<div class="ret-detail-leg">↓${s.text ? ' ' + esc(s.text) : ''}</div>`
-        )).join('');
-
     // 备注按 Markdown 渲染；空备注仍显示灰色占位
     const notesText = String(rec.notes || '').trim();
     if (notesText && typeof Markdown !== 'undefined') {
@@ -350,7 +341,7 @@
     if (!textEl) return;
     if (value) {
       textEl.textContent = value;
-      textEl.style.color = '#333';
+      textEl.style.color = 'var(--text)';
     } else {
       textEl.textContent = '请选择日期';
       textEl.style.color = '';

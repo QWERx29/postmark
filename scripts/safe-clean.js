@@ -51,6 +51,8 @@ const USAGE = `安全清理临时文件（默认 dry-run，只预览）
 
 允许清理：
   .smoke-*.html（项目根目录）
+  debug.log（项目根目录）
+  _tmp_*.js（项目根目录的一次性脚本）
   output/tmp/
   output/**/*.part
   data/browser-chrome 下的 Cache / Code Cache / GPUCache / ShaderCache 等
@@ -59,7 +61,7 @@ const USAGE = `安全清理临时文件（默认 dry-run，只预览）
 
 保护：
   .git/、node_modules/、js/、css/、geo/、base/、postal/、src-tauri/、
-  index.html、根目录 *.js、package*.json、data/ 其余内容、output/ 其余内容。
+  index.html、根目录其余 *.js、package*.json、data/ 其余内容、output/ 其余内容。
 
 --force 只绕过“git 不可用”的拦截，不会绕过 tracked 文件或符号链接检查。`;
 
@@ -160,9 +162,12 @@ function collectTargets(root, opts) {
     targets.push({ abs: key, kind, reason });
   };
 
-  // 1) 项目根目录的 .smoke-*.html（P0 自检页）
+  // 1) 项目根目录的 .smoke-*.html（P0 自检页）、debug.log、_tmp_*.js
   for (const entry of readdirSafe(root, warnings)) {
-    if (!/^\.smoke-.*\.html$/.test(entry.name)) continue;
+    const isSmoke = /^\.smoke-.*\.html$/.test(entry.name);
+    const isDebugLog = entry.name === 'debug.log';
+    const isRootTmp = /^_tmp_.*\.js$/.test(entry.name);
+    if (!isSmoke && !isDebugLog && !isRootTmp) continue;
     const p = path.join(root, entry.name);
     const st = lstatSafe(p);
     if (!st) continue;
@@ -174,7 +179,7 @@ function collectTargets(root, opts) {
       warnings.push(`跳过非文件: ${rel(root, p)}`);
       continue;
     }
-    add(p, 'file', '自检临时页');
+    add(p, 'file', isSmoke ? '自检临时页' : (isDebugLog ? '调试日志' : '根目录临时脚本'));
   }
 
   // 2) output/tmp/
@@ -309,6 +314,12 @@ function isAllowed(root, target) {
   const r = rel(root, target.abs);
   if (target.reason === '自检临时页') {
     return r === path.basename(target.abs) && /^\.smoke-.*\.html$/.test(r);
+  }
+  if (target.reason === '调试日志') {
+    return r === 'debug.log';
+  }
+  if (target.reason === '根目录临时脚本') {
+    return r === path.basename(target.abs) && /^_tmp_.*\.js$/.test(r);
   }
   if (target.reason === '爬虫临时目录') {
     return r === 'output/tmp';

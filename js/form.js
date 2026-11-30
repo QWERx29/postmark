@@ -6,8 +6,8 @@
  *
  * 功能:
  *   1. 省/市/县三级联动下拉框
- *   2. 机构号按网点名称查询（11185 网点数据），查不到时按邮编生成兜底
- *   3. 戳号动态增删（每把日戳单独选材质，戳号留空 = 无戳号）
+ *   2. 机构号按网点名称查询（11185 网点数据），查到的网点坐标一并写进记录
+ *   3. 戳号动态增删（每把日戳单独选材质且材质必选，戳号留空 = 无戳号）
  *   4. 邮资机条件字段
  *   5. 风景/文化日戳条件字段 + 动态名称增删
  *   6. 日戳图片上传 / 保存（ImageUpload 直接落盘，不进入编辑器）
@@ -34,6 +34,12 @@ const EntryForm = (function () {
   let instLookupToken = 0;
   /** 最近一次名称查询的结果，用于机构号下方的小字提示 */
   let instLookupState = null;
+  /**
+   * 本次录入拿到的 11185 网点坐标：{ code, latitude, longitude, checkedAt }。
+   * 坐标不在表单里显示（属于内部数据，用「地图定位」维护），
+   * 查询成功时静默记下，保存时随记录写入；code 用来确认坐标还对得上这条记录。
+   */
+  let formCoords = null;
 
   // ============================================================
   // DOM 引用 (初始化时设置)
@@ -174,7 +180,7 @@ const EntryForm = (function () {
   function selectDate(y, m, d) {
     _selYear = y; _selMonth = m; _selDay = d;
     dom.dateText.textContent = `${y}年${String(m).padStart(2, '0')}月${String(d).padStart(2, '0')}日`;
-    dom.dateText.style.color = '#333';
+    dom.dateText.style.color = 'var(--text)';
   }
 
   function populateHourSelect(sel, selected) {
@@ -244,7 +250,7 @@ const EntryForm = (function () {
     if (!isPlausibleDateTime(parts)) { clearDate(); return; }
     _selYear = parts.y; _selMonth = parts.m; _selDay = parts.d;
     dom.dateText.textContent = `${parts.y}年${String(parts.m).padStart(2, '0')}月${String(parts.d).padStart(2, '0')}日`;
-    dom.dateText.style.color = '#333';
+    dom.dateText.style.color = 'var(--text)';
     // 小时下拉里只有 00~23；认不出来就落回 08，免得保存时拼出 9 位日期
     dom.cancelDateHour.value = parts.h;
   }
@@ -252,7 +258,7 @@ const EntryForm = (function () {
   function clearDate() {
     _selYear = 0; _selMonth = 0; _selDay = 0;
     dom.dateText.textContent = '请选择日期';
-    dom.dateText.style.color = '#bbb';
+    dom.dateText.style.color = 'var(--text-7)';
   }
 
   /** 合并日历 + 小时为 10 位整数 (YYYYMMDDHH) */
@@ -387,9 +393,62 @@ const EntryForm = (function () {
     instLookupTimer = setTimeout(lookupInstCode, delay == null ? 400 : delay);
   }
 
+  /** 机构号查询结果里的经纬度 → 待写入记录的坐标；没有坐标返回 null */
+  function coordsFromLookup(res) {
+    if (!res || !res.matched) return null;
+    if (res.latitude == null || res.longitude == null) return null;
+    const lat = Number(res.latitude);
+    const lng = Number(res.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    if (lat === 0 && lng === 0) return null;
+    return {
+      code: String(res.orgCode || ''),
+      latitude: lat,
+      longitude: lng,
+      checkedAt: new Date().toISOString(),
+      source: 'lookup',
+    };
+  }
+
+  /** 记录里已有的坐标（编辑 / 复制 / 最近网点时沿用） */
+  function coordsFromRecord(record) {
+    if (!record) return null;
+    const coords = (typeof RecordStore !== 'undefined' && typeof RecordStore.getCoords === 'function')
+      ? RecordStore.getCoords(record)
+      : null;
+    if (!coords) return null;
+    return {
+      code: String(record.institutionCode || ''),
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      checkedAt: String(record.coordCheckedAt || ''),
+      source: record.coordSource === 'manual'
+        ? 'manual'
+        : (record.coordSource === 'lookup' ? 'lookup' : ''),
+    };
+  }
+
+  /** 草稿里恢复的坐标（格式不完整就当作没有） */
+  function coordsFromState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.latitude == null || raw.longitude == null) return null;
+    const lat = Number(raw.latitude);
+    const lng = Number(raw.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      code: String(raw.code || ''),
+      latitude: lat,
+      longitude: lng,
+      checkedAt: String(raw.checkedAt || ''),
+      source: raw.source === 'manual' ? 'manual' : (raw.source === 'lookup' ? 'lookup' : ''),
+    };
+  }
+
   /**
-   * 按当前「省 / 市 / 县 + 网点名称」查一次机构号。
+   * 按当前「省 / 市 / 县 + 网点名称」查一次机构号，并记下网点坐标。
    * 查到就写入机构号（手填过的不覆盖）；查不到只改颜色，不动已有内容。
+   * 坐标不在表单里显示，只静默记下，保存时随记录写入。
    * 查询由服务端代发（见 orgcode.js），同一网点有缓存。
    */
   async function lookupInstCode() {
@@ -406,6 +465,8 @@ const EntryForm = (function () {
       if (token !== instLookupToken) return; // 已有更新的查询，丢弃这次结果
       if (res && res.matched && res.orgCode) {
         instLookupState = res;
+        const coords = coordsFromLookup(res);
+        if (coords) formCoords = coords;
         if (!instCodeManual) dom.instCode.value = res.orgCode;
       } else {
         instLookupState = { ...(res || {}), checked: true };
@@ -416,6 +477,32 @@ const EntryForm = (function () {
       instLookupState = { matched: false, checked: true, error: e && e.message };
       updateInstCodeHint();
     }
+  }
+
+  let instCoordsTimer = null;
+
+  /**
+   * 手填 / 改填机构号后静默补一次坐标。
+   * 名称查询没对上而手填了机构号时，按号查一次，保存时随记录写入；
+   * 查不到不影响录入。
+   */
+  function scheduleCoordsLookup(delay) {
+    clearTimeout(instCoordsTimer);
+    instCoordsTimer = setTimeout(async () => {
+      if (typeof OrgCode === 'undefined') return;
+      const code = dom.instCode.value.trim();
+      if (!/^\d{8}$/.test(code)) return;
+      if (formCoords && formCoords.code === code) return;
+      try {
+        const res = await OrgCode.lookupByCode(code);
+        if (!res || !res.matched) return;
+        if (dom.instCode.value.trim() !== code) return; // 期间又改过
+        const coords = coordsFromLookup(res);
+        if (coords) formCoords = coords;
+      } catch (e) {
+        // 拿不到坐标不影响录入
+      }
+    }, delay == null ? 800 : delay);
   }
 
   // ============================================================
@@ -561,8 +648,8 @@ const EntryForm = (function () {
     }
     row.innerHTML = `
       <input type="text" class="form-input stamp-input" value="${escAttr(number)}" placeholder="戳号（留空=无戳号）">
-      <select class="form-select stamp-material" title="这把日戳的材质">
-        <option value="">材质</option>
+      <select class="form-select stamp-material" title="这把日戳的材质（必选）" aria-required="true">
+        <option value="">材质（必选）</option>
         ${materialOptions.map(m => `<option value="${escAttr(m)}"${m === selectedMaterial ? ' selected' : ''}>${escHtml(m)}</option>`).join('')}
       </select>
       <button type="button" class="btn-remove" title="删除">×</button>
@@ -604,13 +691,14 @@ const EntryForm = (function () {
   }
 
   /**
-   * 表单里的日戳列表。
+   * 表单里实际会保存的日戳行（带 DOM 引用，校验时能定位到具体哪一行）。
    * 戳号留空不是「没填」，而是「无戳号」；完全相同的行只保留一条。
    */
-  function getStampValues() {
+  function collectStampRows() {
     const rows = Array.from(dom.stampList.querySelectorAll('.stamp-row')).map((row) => {
       const rawNumber = row.querySelector('.stamp-input').value.trim();
       return {
+        row,
         number: rawNumber === '无戳号' ? '' : rawNumber,
         material: row.querySelector('.stamp-material').value,
         isDefault: row.dataset.defaultRow === '1',
@@ -627,9 +715,14 @@ const EntryForm = (function () {
       const key = `${r.number}\u0000${r.material}`;
       if (seen.has(key)) return;
       seen.add(key);
-      out.push({ number: r.number, material: r.material });
+      out.push(r);
     });
     return out;
+  }
+
+  /** 提交 / 草稿用的日戳列表（去掉 DOM 引用） */
+  function getStampValues() {
+    return collectStampRows().map(r => ({ number: r.number, material: r.material }));
   }
 
   // ============================================================
@@ -1076,6 +1169,7 @@ const EntryForm = (function () {
       hasScenic: dom.hasScenic.checked,
       scenicNames: getScenicValues(),
       notes: dom.notes.value,
+      coords: formCoords,
       savedAt: new Date().toISOString(),
     };
   }
@@ -1170,6 +1264,7 @@ const EntryForm = (function () {
 
     instCodeManual = false;
     instLookupState = null;
+    formCoords = coordsFromState(state.coords);
 
     updatePostalCodeHint();
     updateInstCodeHint();
@@ -1197,6 +1292,7 @@ const EntryForm = (function () {
     dom.instCode.value = '';
     instCodeManual = false;
     instLookupState = null;
+    formCoords = null;
     updateInstCodeHint();
     dom.stampList.innerHTML = '';
     addStampRow('', '', true);
@@ -1310,6 +1406,7 @@ const EntryForm = (function () {
     dom.instCode.value = record.institutionCode || '';
     instCodeManual = false;
     instLookupState = null;
+    formCoords = coordsFromRecord(record);
     dom.status.value = record.status || 'open';
     updatePostalCodeHint();
     updateInstCodeHint();
@@ -1357,7 +1454,18 @@ const EntryForm = (function () {
       });
     }
 
-    RecordStore.update(existing.id, { stamps: merged, photos, photoKinds: mergedKinds });
+    // 已有记录没有坐标时，把这次查询到的带过去（不覆盖已有值）
+    const patch = { stamps: merged, photos, photoKinds: mergedKinds };
+    const existingCoords = RecordStore.getCoords(existing);
+    const incomingCoords = RecordStore.getCoords(incoming);
+    if (!existingCoords && incomingCoords) {
+      patch.latitude = incomingCoords.latitude;
+      patch.longitude = incomingCoords.longitude;
+      patch.coordCheckedAt = incoming.coordCheckedAt;
+      patch.coordSource = incoming.coordSource;
+    }
+
+    RecordStore.update(existing.id, patch);
 
     const head = added > 0
       ? `已把 ${added} 把日戳追加到「${existing.postOffice}」。`
@@ -1394,6 +1502,7 @@ const EntryForm = (function () {
     dom.instCode.value = record.institutionCode || '';
     instCodeManual = false;
     instLookupState = null;
+    formCoords = coordsFromRecord(record);
     updateInstCodeHint();
     // 兼容新旧日期格式
     setCancelDateValue(record.cancelDate);
@@ -1463,7 +1572,8 @@ const EntryForm = (function () {
     const pc = dom.postalCode.value.trim();
     let ic = dom.instCode.value.trim();
     const cd = getCancelDateValue();
-    const stampValues = getStampValues();
+    const stampRows = collectStampRows();
+    const stampValues = stampRows.map(r => ({ number: r.number, material: r.material }));
 
     if (!prov) { await Dialog.alert('请选择省份'); return; }
     if (!city) { await Dialog.alert('请选择城市'); return; }
@@ -1478,7 +1588,25 @@ const EntryForm = (function () {
 
     if (!ic || !/^\d{8}$/.test(ic)) { await Dialog.alert('机构号必须为8位数字'); return; }
     if (!cd || !/^\d{10}$/.test(cd)) { await Dialog.alert('请选择完整的盖销日期和时间'); return; }
+
+    // 材质必选：每把日戳（包括无戳号的那把）都要选材质
+    const missingMaterial = stampRows.filter(r => !r.material);
+    if (missingMaterial.length > 0) {
+      const names = missingMaterial.map(r => (r.number ? `戳号 ${r.number}` : '无戳号')).join('、');
+      await Dialog.alert(`请为每把日戳选择材质。\n\n未选：${names}`);
+      const first = missingMaterial[0].row.querySelector('.stamp-material');
+      if (first) {
+        if (typeof first.scrollIntoView === 'function') first.scrollIntoView({ block: 'center' });
+        first.focus();
+      }
+      return;
+    }
+
     if (stampValues.length === 0) { await Dialog.alert('请至少保留一把日戳'); return; }
+
+    // 坐标不在表单里显示，也不在编辑时改：只给新建记录写入本次查询到的坐标。
+    // 已有记录要改坐标，走记录详情 / 网点分布页的「定位」。
+    const coords = (!isEditMode && formCoords && formCoords.code === ic) ? formCoords : null;
 
     // 获取区县值 (select 或 input)
     const dist = getDistrictValue();
@@ -1505,6 +1633,22 @@ const EntryForm = (function () {
       photoKinds: getPhotoKinds(),
       notes: dom.notes.value.trim(),
     };
+
+    if (coords) {
+      record.latitude = coords.latitude;
+      record.longitude = coords.longitude;
+      record.coordCheckedAt = coords.checkedAt || new Date().toISOString();
+      record.coordSource = coords.source || undefined;
+    } else if (isEditMode) {
+      // 机构号改成了别的网点：原坐标不再对应，清掉（之后用「定位」重新设置）
+      const original = RecordStore.getById(editId);
+      if (original && String(original.institutionCode || '') !== ic) {
+        record.latitude = undefined;
+        record.longitude = undefined;
+        record.coordCheckedAt = undefined;
+        record.coordSource = undefined;
+      }
+    }
 
     // 同网点识别：省 + 市 + 县 + 邮局名完全相同
     if (!isEditMode) {
@@ -1566,10 +1710,16 @@ const EntryForm = (function () {
     }
 
     // 保存
-    if (isEditMode) {
-      RecordStore.update(editId, record);
-    } else {
-      RecordStore.add(record);
+    try {
+      if (isEditMode) {
+        RecordStore.update(editId, record);
+      } else {
+        RecordStore.add(record);
+      }
+    } catch (e) {
+      // 多为 localStorage 配额已满，或记录数据损坏时的写入保护
+      await Dialog.alert('保存失败：' + (e && e.message ? e.message : e));
+      return;
     }
 
     clearDraft();
@@ -1715,7 +1865,7 @@ const EntryForm = (function () {
       const pad = n => String(n).padStart(2, '0');
       _selYear = now.getFullYear(); _selMonth = now.getMonth() + 1; _selDay = now.getDate();
       dom.dateText.textContent = `${_selYear}年${String(_selMonth).padStart(2,'0')}月${String(_selDay).padStart(2,'0')}日`;
-      dom.dateText.style.color = '#333';
+      dom.dateText.style.color = 'var(--text)';
       dom.cancelDateHour.value = pad(now.getHours());
       clearSelect(dom.city, '请先选择省份');
       dom.city.disabled = true;
@@ -1779,7 +1929,7 @@ const EntryForm = (function () {
     const now = new Date();
     _selYear = now.getFullYear(); _selMonth = now.getMonth() + 1; _selDay = now.getDate();
     dom.dateText.textContent = `${_selYear}年${String(_selMonth).padStart(2,'0')}月${String(_selDay).padStart(2,'0')}日`;
-    dom.dateText.style.color = '#333';
+    dom.dateText.style.color = 'var(--text)';
     populateHourSelect(dom.cancelDateHour, String(now.getHours()).padStart(2, '0'));
 
     // 日历组件（独立测试页可能没有加载 calendar.js，此时只保留日期默认值）
@@ -1820,10 +1970,11 @@ const EntryForm = (function () {
       }
     });
 
-    // 机构号手改：记下手填状态，避免被名称查询覆盖
+    // 机构号手改：记下手填状态，避免被名称查询覆盖；改完顺手补一次坐标（不显示）
     dom.instCode.addEventListener('input', () => {
       instCodeManual = true;
       updateInstCodeHint();
+      scheduleCoordsLookup();
     });
 
     // 网点名称 → PO 模糊搜索

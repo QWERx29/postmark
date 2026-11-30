@@ -94,13 +94,17 @@ const StatsView = (function () {
       weeksData.push(week);
     }
 
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const scale = dark
+      ? { zero: '#232a26', steps: ['#1d3524', '#245c33', '#2f8a45', '#35c759'] }
+      : { zero: '#ebedf0', steps: ['#c6e48b', '#7bc96f', '#239a3b', '#196127'] };
     const colorScale = (count) => {
-      if (count === 0) return '#ebedf0';
+      if (count === 0) return scale.zero;
       const pct = count / maxCount;
-      if (pct <= 0.25) return '#c6e48b';
-      if (pct <= 0.5) return '#7bc96f';
-      if (pct <= 0.75) return '#239a3b';
-      return '#196127';
+      if (pct <= 0.25) return scale.steps[0];
+      if (pct <= 0.5) return scale.steps[1];
+      if (pct <= 0.75) return scale.steps[2];
+      return scale.steps[3];
     };
 
     const DAY_NAMES = ['', '一', '', '三', '', '五', ''];
@@ -123,7 +127,7 @@ const StatsView = (function () {
 
     // 图例
     html += '<div class="hm-legend">少';
-    ['#ebedf0', '#c6e48b', '#7bc96f', '#239a3b', '#196127'].forEach(c => {
+    [scale.zero, ...scale.steps].forEach(c => {
       html += `<span class="hm-cell" style="background:${c}"></span>`;
     });
     html += '多</div>';

@@ -131,6 +131,26 @@
   }
 
   /**
+   * 按机构号查全部营业状态字段（负责人 / 联系人 / 分公司 / 营业时间 / 业务范围 / 门头照片）。
+   * 结果不缓存：接口里带门头照片地址，每次都要拿最新的。
+   * @param {string} orgCode 8 位机构号
+   * @returns {Promise<object>} { ok, hasData, raw, managerName, ... }
+   */
+  async function lookupStatus(orgCode) {
+    const code = String(orgCode == null ? '' : orgCode).replace(/\D/g, '');
+    if (!/^\d{8}$/.test(code)) return { ok: true, hasData: false, reason: 'bad-code' };
+    if (typeof fetch !== 'function') throw new Error('当前环境不支持 fetch');
+
+    const res = await fetch('/api/orgcode/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orgCode: code }),
+    });
+    if (!res.ok) throw new Error('营业状态接口返回 HTTP ' + res.status);
+    return res.json();
+  }
+
+  /**
    * 从省名 + 地址里拆出市 / 区县。
    * 接口只给 provName（cityName 常为空），地址里则完整写着省市区，
    * 因此用行政区划表里的市 / 区县名去地址里匹配（长名优先，避免短名误中）。
@@ -166,5 +186,13 @@
     return prefix === p ? null : { codePrefix: prefix, postalCode: p };
   }
 
-  window.OrgCode = { lookup, lookupByCode, themeByPostal, regionFromAddress, postalPrefix, mismatch };
+  window.OrgCode = {
+    lookup,
+    lookupByCode,
+    lookupStatus,
+    themeByPostal,
+    regionFromAddress,
+    postalPrefix,
+    mismatch,
+  };
 })();

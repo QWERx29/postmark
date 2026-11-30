@@ -75,6 +75,8 @@ fn main() -> Result<()> {
                 .title("新一代集邮管理系统")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(1024.0, 700.0)
+                // 启动即最大化；inner_size 只是还原时的窗口尺寸
+                .maximized(true)
                 .center()
                 .build()
                 .context("创建主窗口失败")?;

@@ -203,7 +203,7 @@ async function testCompareApply(tmpDir) {
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(baseDir, { recursive: true });
 
-  // 造一对同名文件用于 txt_compare
+  // 造一对同名文件用于 CSV 对比
   const mk = (prov, city, dist, name, pc) =>
     Engine.csvLine([prov, city, dist, name, pc, prov + city + dist]);
   const header = Engine.csvLine(Engine.POST_FIELDS);
@@ -221,12 +221,7 @@ async function testCompareApply(tmpDir) {
   Engine.configure({
     outputDir: outDir,
     baseDir: baseDir,
-    compareExeCandidates: [path.join(ROOT, 'txt_compare.exe')],
   });
-
-  const exe = Engine.resolveCompareExe();
-  check('定位到 txt_compare.exe', !!exe, exe || '未找到');
-  if (!exe) return;
 
   const job = Engine.startCompare();
   await job.done;
@@ -393,12 +388,7 @@ async function testCompareRefStage(tmpDir) {
   Engine.configure({
     outputDir: outDir,
     baseDir: baseDir,
-    compareExeCandidates: [path.join(ROOT, 'txt_compare.exe')],
   });
-  if (!Engine.resolveCompareExe()) {
-    check('定位到 txt_compare.exe', false, '未找到');
-    return;
-  }
 
   const job = Engine.startCompare();
   await job.done;

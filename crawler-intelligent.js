@@ -2,7 +2,7 @@
  * 智能判别对比（intelligent_compare）
  * ==================================
  * 忠实移植 post_spb_crawler/crawler.py 的「智能判别功能」（原文件 2026-08-19 版，
- * 第 1072-1735 行）。crawler.py --compare 在跑完 txt_compare.exe 之后，还会对每一对
+ * 第 1072-1735 行）。crawler.py --compare 在跑完文本对比之后，还会对每一对
  * 同源 CSV 再跑一遍这套语义级判别，另外落盘 intelligent_report_<时间戳>.txt。
  *
  * 对应关系：
