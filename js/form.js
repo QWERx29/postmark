@@ -63,6 +63,7 @@ const EntryForm = (function () {
       instCode:     document.getElementById('f-instcode'),
       instCodeHint: document.getElementById('f-instcode-hint'),
       status:     document.getElementById('f-status'),
+      statusHint: document.getElementById('f-status-hint'),
       dateInput:    document.getElementById('date-input'),
       dateText:     document.getElementById('date-text'),
       calPopup:     document.getElementById('cal-popup'),
@@ -349,12 +350,20 @@ const EntryForm = (function () {
   // ============================================================
   // 机构号：按网点名称查询（不做随机生成）
   // ============================================================
+  /** 「假邮局」说明只在选中该状态时显示 */
+  function syncFakeStatusUI() {
+    const hint = dom.statusHint;
+    if (!hint) return;
+    hint.hidden = !(dom.status && dom.status.value === 'fake');
+  }
+
   /**
    * 机构号状态：
    *   - 输入框颜色：绿 = 名称匹配到的机构号；橙 = 查过但没对上（或手填值与匹配结果不同）
    *   - 小字只保留「机构号前 6 位与邮编不一致」这一条检查提醒，不拦截保存
    */
   function updateInstCodeHint() {
+    syncFakeStatusUI();
     const el = dom.instCodeHint;
     const input = dom.instCode;
     const code = input ? input.value.trim() : '';
@@ -385,6 +394,35 @@ const EntryForm = (function () {
     }
   }
 
+  /**
+   * 机构号兜底码：沿用旧算法（邮编前 6 位 + 随机位 + 校验位）。
+   *
+   * 只在「按网点名称查不到机构号、但用户仍要保存」时使用，写进记录的同时标
+   * `instCodePending`，事后可在待核清单里按名称纠正（scripts/fix-instcode.js）。
+   * 假邮局本来就不在参考库，按名称查不到，同样走这个兜底码；状态本身已说明原因。
+   * 同一个邮编前缀只有 10 种组合，优先挑没被其它网点占用的，避免撞号后又要人工处理。
+   *
+   * @param {string} postalCode 6 位邮编
+   * @param {{province?:string, city?:string, district?:string, postOffice?:string}} record
+   * @returns {string} 8 位机构号；邮编不合法时返回空串
+   */
+  function buildFallbackInstCode(postalCode, record) {
+    const prefix = String(postalCode || '').slice(0, 6);
+    if (!/^\d{6}$/.test(prefix)) return '';
+    const weights = [6, 5, 4, 7, 2, 8, 3];
+    const candidates = [];
+    for (let rand = 0; rand < 10; rand++) {
+      const digits = prefix.split('').map(Number).concat(rand);
+      const checkDigit = digits.reduce((sum, d, i) => sum + d * weights[i], 0) % 10;
+      candidates.push(`${prefix}${rand}${checkDigit}`);
+    }
+    const free = candidates.find((code) => {
+      const used = RecordStore.getByInstCode(code);
+      return !used || isSameOffice(used, record);
+    });
+    return free || candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
   let instLookupTimer = null;
 
   /** 延迟触发查询：区县输入框逐字触发时合并请求 */
@@ -411,6 +449,12 @@ const EntryForm = (function () {
     };
   }
 
+  /** 坐标来源只认这三种；其它值按「未记录来源」处理 */
+  function coordSourceOf(value) {
+    const source = String(value == null ? '' : value).trim();
+    return source === 'manual' || source === 'lookup' || source === 'amap' ? source : '';
+  }
+
   /** 记录里已有的坐标（编辑 / 复制 / 最近网点时沿用） */
   function coordsFromRecord(record) {
     if (!record) return null;
@@ -423,9 +467,7 @@ const EntryForm = (function () {
       latitude: coords.latitude,
       longitude: coords.longitude,
       checkedAt: String(record.coordCheckedAt || ''),
-      source: record.coordSource === 'manual'
-        ? 'manual'
-        : (record.coordSource === 'lookup' ? 'lookup' : ''),
+      source: coordSourceOf(record.coordSource),
     };
   }
 
@@ -441,7 +483,7 @@ const EntryForm = (function () {
       latitude: lat,
       longitude: lng,
       checkedAt: String(raw.checkedAt || ''),
-      source: raw.source === 'manual' ? 'manual' : (raw.source === 'lookup' ? 'lookup' : ''),
+      source: coordSourceOf(raw.source),
     };
   }
 
@@ -453,6 +495,13 @@ const EntryForm = (function () {
    */
   async function lookupInstCode() {
     if (typeof OrgCode === 'undefined') return;
+    // 假邮局不在参考库，按名称查 11185 只会得到「未匹配」，没有意义；
+    // 保存时直接按邮编生成占位号。
+    if (dom.status && dom.status.value === 'fake') {
+      instLookupState = null;
+      updateInstCodeHint();
+      return;
+    }
     const province = dom.province.value;
     const city = dom.city.value;
     const name = dom.postOffice.value.trim();
@@ -1320,6 +1369,7 @@ const EntryForm = (function () {
     updateDistricts();
     setDistrictValue('');
     dom.status.value = keep.status;
+    updateInstCodeHint();
     if (keep.cancelDate) setCancelDateValue(keep.cancelDate);
     updatePostalCodeHint();
 
@@ -1574,19 +1624,31 @@ const EntryForm = (function () {
     const cd = getCancelDateValue();
     const stampRows = collectStampRows();
     const stampValues = stampRows.map(r => ({ number: r.number, material: r.material }));
+    const isFake = dom.status.value === 'fake';
 
     if (!prov) { await Dialog.alert('请选择省份'); return; }
     if (!city) { await Dialog.alert('请选择城市'); return; }
     if (!po)   { await Dialog.alert('请输入邮局名称'); return; }
     if (!pc || !/^\d{6}$/.test(pc)) { await Dialog.alert('请输入有效的6位邮政编码'); return; }
 
-    // 机构号还空着：保存前按名称补查一次，避免填完名称直接点保存时漏掉
-    if (!ic && po.length >= 2) {
+    // 机构号还空着：保存前按名称补查一次，避免填完名称直接点保存时漏掉。
+    // 假邮局不在参考库，跳过查询，直接用下面的兜底码。
+    if (!ic && po.length >= 2 && !isFake) {
       await lookupInstCode();
       ic = dom.instCode.value.trim();
     }
 
-    if (!ic || !/^\d{8}$/.test(ic)) { await Dialog.alert('机构号必须为8位数字'); return; }
+    // 手填了但位数不对：仍然拦一下，避免把 7 位数当机构号存进去
+    if (ic && !/^\d{8}$/.test(ic)) { await Dialog.alert('机构号必须为8位数字'); return; }
+
+    // 查不到机构号不再拦截保存：用邮编生成一个兜底码，记录上标「待核」，
+    // 事后可在待核清单里按名称纠正（scripts/fix-instcode.js）。
+    const instCodeGenerated = !ic;
+    if (instCodeGenerated) {
+      ic = buildFallbackInstCode(pc, { province: prov, city, district: getDistrictValue(), postOffice: po });
+      if (!ic) { await Dialog.alert('请输入有效的6位邮政编码'); return; }
+    }
+
     if (!cd || !/^\d{10}$/.test(cd)) { await Dialog.alert('请选择完整的盖销日期和时间'); return; }
 
     // 材质必选：每把日戳（包括无戳号的那把）都要选材质
@@ -1633,6 +1695,14 @@ const EntryForm = (function () {
       photoKinds: getPhotoKinds(),
       notes: dom.notes.value.trim(),
     };
+
+    // 兜底码标待核；查询命中或用户自己填了 8 位码时，清掉记录上原有的待核标记
+    if (instCodeGenerated) {
+      record.instCodePending = true;
+    } else if (!isEditMode
+      || String((RecordStore.getById(editId) || {}).institutionCode || '') !== ic) {
+      record.instCodePending = undefined;
+    }
 
     if (coords) {
       record.latitude = coords.latitude;
@@ -1699,7 +1769,8 @@ const EntryForm = (function () {
 
     // 重复机构号校验：同一网点的多条记录允许同号（机构号标识网点，不标识记录）；
     // 不同网点撞号才提示，多半是邮编或手填的机构号有误。
-    if (!isEditMode) {
+    // 兜底码已经避开了其它网点占用的号，不再拦截（否则查不到机构号的网点就存不进去）。
+    if (!isEditMode && !instCodeGenerated) {
       const existing = RecordStore.getByInstCode(record.institutionCode);
       if (existing && !isSameOffice(existing, record)) {
         await Dialog.alert(
@@ -1723,6 +1794,16 @@ const EntryForm = (function () {
     }
 
     clearDraft();
+
+    // 兜底码要让人知道是造出来的，不然会被当成真实机构号
+    if (instCodeGenerated && typeof showToast === 'function') {
+      showToast(
+        isFake
+          ? `假邮局：已生成占位机构号 ${ic}`
+          : `机构号未匹配，已生成待核码 ${ic}`,
+        'info'
+      );
+    }
 
     if (continueNext) {
       resetForNextRecord();
@@ -1958,6 +2039,21 @@ const EntryForm = (function () {
     // 省 / 市 变化后，名称已填则重新按名称查机构号
     dom.province.addEventListener('change', () => { if (dom.postOffice.value.trim().length >= 2) scheduleInstLookup(); });
     dom.city.addEventListener('change', () => { if (dom.postOffice.value.trim().length >= 2) scheduleInstLookup(); });
+
+    // 邮局类型/状态：切到「假邮局」时清掉自动匹配到的真机构号并停查 11185；
+    // 切回其它状态时，名称已填则重新查一次。
+    dom.status.addEventListener('change', () => {
+      if (dom.status.value === 'fake') {
+        if (!instCodeManual && instLookupState && instLookupState.matched) {
+          dom.instCode.value = '';
+        }
+        instLookupState = null;
+        updateInstCodeHint();
+        return;
+      }
+      updateInstCodeHint();
+      if (dom.postOffice.value.trim().length >= 2) scheduleInstLookup(0);
+    });
 
     // 邮政编码 → PO 自动填充（机构号只由网点名称查询，不再按邮编生成）
     dom.postalCode.addEventListener('input', function () {

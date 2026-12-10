@@ -14,13 +14,17 @@
  *   5. 若中间链接带有 03_XJS... 打印参数，再拆出打印日期 / 打印金额 / 当前图案过戳数。
  *   6. 若最终响应是图片，或页面里有一张机戳图片，转成 data URL 一并返回；
  *      不落盘、不缓存，每次查询重新获取。
+ *   7. 另支持 m.hzrxsm.com/?code=...：解析 code 后请求其 8005 接口，
+ *      返回接口原始 JSON、机戳字段和图片；不依赖页面 localStorage 里的 FmAuth 头。
+ *      94 位 code 还会拆出流水号 / 面额等；底图/宣传图编号、3位验证码、时间、冗余不展示。
  *
  * 与 Python 版的差异：
  *   - 使用 Node 内置 http/https，不依赖 requests；
  *   - 用范围很窄的正则 + 标签配对提取文字，不依赖 BeautifulSoup；
  *   - 图片展示只在 Node 版实现，Python 原版不输出图片；
- *   - 跳转只允许落到 s.uprins.com / card.uprins.com / 固定 IP，
- *     避免服务端被任意 Location 带去访问其它地址（SSRF）。
+ *   - m.hzrxsm.com 适配只在 Node 版实现，Python 原版不支持；
+ *   - UPRINS 跳转只允许落到 s.uprins.com / card.uprins.com / 固定 IP，
+ *     避免服务端被任意 Location 带去访问其它地址（SSRF）；hzrxsm 图片只允许 hzrxsm.com 子域。
  *
  * 主要入口为 parse(url)，错误统一抛 UprinsError（带 statusCode）。
  */
@@ -37,6 +41,26 @@ const iconv = require('iconv-lite');
 const SERVER_IP = '119.37.199.25';
 const SOURCE_DOMAIN = 's.uprins.com';
 const TARGET_DOMAIN = 'card.uprins.com';
+
+// m.hzrxsm.com 扫码页：页面本身只带 code，实际数据由页面 JS 调 8005 端口的接口取回
+const HZRXSM_DOMAIN = 'hzrxsm.com';
+const HZRXSM_LINK_HOSTS = new Set([
+  'm.hzrxsm.com',
+  'www.hzrxsm.com',
+  'hzrxsm.com',
+]);
+const HZRXSM_API_HOST = 'm.hzrxsm.com';
+const HZRXSM_API_PORT = 8005;
+const HZRXSM_DEVICE_TYPES = {
+  0: 'RH1600',
+  1: 'RC850',
+  2: 'RM60',
+  3: 'RS10M',
+  4: 'RS20',
+  5: 'RL950',
+  6: 'RL750',
+  7: 'RH1600Pro',
+};
 
 const TIMEOUT_MS = 15000;
 const IMAGE_TIMEOUT_MS = 8000;
@@ -618,7 +642,7 @@ function extractImageCandidates(html, requireHint) {
 }
 
 /** 跟随图片地址的跳转，返回 data URL；失败返回 null */
-async function fetchImage(startUrl, cookie) {
+async function fetchImageWithResolver(startUrl, cookie, resolveUrl) {
   let current = startUrl;
   let jar = cookie || '';
 
@@ -631,7 +655,7 @@ async function fetchImage(startUrl, cookie) {
     if (REDIRECT_CODES.has(res.statusCode)) {
       const location = res.headers.location;
       if (!location) return null;
-      current = resolveAllowedUrl(current, location);
+      current = resolveUrl(current, location);
       continue;
     }
 
@@ -647,6 +671,11 @@ async function fetchImage(startUrl, cookie) {
   }
 
   return null;
+}
+
+/** UPRINS 图片入口：跳转仍限制在 UPRINS 域名 / 固定 IP 内 */
+async function fetchImage(startUrl, cookie) {
+  return fetchImageWithResolver(startUrl, cookie, resolveAllowedUrl);
 }
 
 /**
@@ -728,6 +757,78 @@ function withTimeout(promise, ms) {
       }
     );
   });
+}
+
+function isHzrxsmHost(host) {
+  const normalized = String(host || '').toLowerCase();
+  return normalized === HZRXSM_DOMAIN || normalized.endsWith(`.${HZRXSM_DOMAIN}`);
+}
+
+/** m.hzrxsm.com 的跳转 / 图片地址只允许落在 hzrxsm.com 及其子域 */
+function resolveHzrxsmUrl(baseUrl, rawUrl) {
+  const text = String(rawUrl || '').trim().replace(/\\/g, '/');
+  if (!text) throw new UprinsError('图片地址为空', 502);
+
+  let target;
+  try {
+    target = new URL(text, baseUrl);
+  } catch (e) {
+    throw new UprinsError('图片地址格式不正确', 502);
+  }
+
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    throw new UprinsError('图片地址只支持 HTTP 和 HTTPS', 502);
+  }
+  if (target.username || target.password) {
+    throw new UprinsError('图片地址包含不支持的认证信息', 502);
+  }
+  if (!isHzrxsmHost(target.hostname)) {
+    throw new UprinsError(`图片地址域名不受支持：${target.hostname}`, 502);
+  }
+
+  return target.toString();
+}
+
+/**
+ * 页面里的 resolveImageUrl 等价实现：
+ * 接口常返回 \Image\...，页面会拼成 ../images/Image/... 再交给浏览器。
+ */
+function resolveHzrxsmImageUrl(rawUrl, pageUrl) {
+  let text = String(rawUrl || '').trim().replace(/\\/g, '/');
+  if (!text) return null;
+
+  if (/^(?:https?:)?\/\//i.test(text)) {
+    return resolveHzrxsmUrl(pageUrl, text);
+  }
+
+  text = text.replace(/^\.\//, '');
+  if (text.startsWith('../images')) {
+    text = text.slice(2);
+  } else if (text.startsWith('images/')) {
+    text = `/${text}`;
+  } else if (!text.startsWith('/')) {
+    text = `/images/${text}`;
+  }
+
+  if (/^\/Image\//i.test(text)) {
+    text = `/images${text}`;
+  }
+
+  return resolveHzrxsmUrl(pageUrl, text);
+}
+
+async function safeFetchHzrxsmImage(rawUrl, pageUrl) {
+  try {
+    const url = resolveHzrxsmImageUrl(rawUrl, pageUrl);
+    if (!url) return null;
+    const result = await withTimeout(
+      fetchImageWithResolver(url, '', resolveHzrxsmUrl),
+      IMAGE_TIMEOUT_MS
+    );
+    return result ? result.dataUrl : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 /** 统计一行里的半角 / 全角斜杠数量 */
@@ -876,6 +977,21 @@ function parseMachineStamp(text) {
 }
 
 /**
+ * 面额统一格式：不足 100 分写「N分」，满 100 分写「N.NN元」。
+ * 例：00080 → 80分；00150 → 1.50元。
+ */
+function formatCents(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!/^\d+$/.test(text)) return text;
+
+  const cents = Number(text);
+  if (!Number.isFinite(cents)) return text;
+  if (cents < 100) return `${cents}分`;
+
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}元`;
+}
+
+/**
  * 解析中间链接里的打印参数。
  *
  * 例：
@@ -883,6 +999,7 @@ function parseMachineStamp(text) {
  *
  * 第 5 段 2026101808 → 打印日期 2026年10月18日08时
  * 第 6 段 0000080    → 打印金额 80分
+ * 第 6 段 00150      → 打印金额 1.50元
  * 第 8 段 0000198    → 当前图案过戳数 198件
  */
 function parseMachineStampToken(token) {
@@ -931,7 +1048,7 @@ function parseMachineStampToken(token) {
 
   const values = {
     printDate: `${year}年${month}月${day}日${String(hour).padStart(2, '0')}时`,
-    printAmount: `${Number(amountText)}分`,
+    printAmount: formatCents(amountText),
     patternCount: `${Number(countText)}件`,
   };
 
@@ -1028,20 +1145,206 @@ async function convertUrl(originalUrl) {
   };
 }
 
+// ==================== m.hzrxsm.com ====================
+
+function padHzrxsmCode(value, length) {
+  return String(value == null ? '' : value).trim().padStart(length, '0');
+}
+
 /**
- * 解析一条 s.uprins.com 扫码链接。
+ * 复刻 m.hzrxsm.com 页面里的 parseCode。
+ * 取工具需要的表头号、机型、验证码，以及 94 位链接里的流水号和面额。
+ * 长度分支与页面 JS 保持一致。
+ */
+function parseHzrxsmCode(code) {
+  const text = String(code || '').trim();
+  const len = text.length;
+  if (len < 79) return null;
+
+  let deviceTypeRaw;
+  let acCode;
+
+  if (len >= 96) {
+    deviceTypeRaw = text.slice(95, 96);
+    acCode = text.slice(38, 46) + text.slice(90, 95);
+  } else if (len >= 95) {
+    deviceTypeRaw = text.slice(94, 95);
+    acCode = text.slice(37, 45) + text.slice(89, 94);
+  } else {
+    deviceTypeRaw = '6';
+    acCode = text.slice(37, 45);
+  }
+
+  // 94 位链接的固定结构：
+  // 8位表头号 + M + 21位底图文件 + 7位流水号 + 3位验证码 + I
+  // + 21位宣传图文件 + 5位面额（分）+ 14位日期时间 + 8~13位冗余
+  // 只保留要展示的流水号和面额，其余分段不解析。
+  let structure = null;
+  if (len >= 89 && len <= 94 && text[8] === 'M' && text[40] === 'I') {
+    const serial = text.slice(30, 37);
+    const amountDigits = text.slice(62, 67);
+
+    if (/^\d{7}$/.test(serial) && /^\d{5}$/.test(amountDigits)) {
+      structure = { serial, amountDigits };
+    }
+  }
+
+  return {
+    deviceNum: text.slice(0, 8),
+    deviceType: HZRXSM_DEVICE_TYPES[deviceTypeRaw] || 'RL750',
+    acCode,
+    structure,
+  };
+}
+
+function buildHzrxsmFields(config, payload) {
+  if (
+    !config ||
+    !payload ||
+    payload.code !== 0 ||
+    !Array.isArray(payload.data) ||
+    payload.data.length < 2
+  ) {
+    return null;
+  }
+
+  const stamp = payload.data[0] || {};
+  const mask = payload.data[1] || {};
+
+  const fields = [
+    { key: 'headerNo', label: '邮资机编号', value: config.deviceNum },
+    { key: 'machineModel', label: '邮资机型号', value: config.deviceType },
+    {
+      key: 'stampNo',
+      label: '邮资机表头',
+      value: `${mask.FileCode || ''}/${mask.Alias || ''}`,
+    },
+    {
+      key: 'verifyCode',
+      label: '验证码',
+      value: padHzrxsmCode(config.acCode, 6),
+    },
+    {
+      key: 'promoNo',
+      label: '宣传戳编号',
+      value: String(stamp.FileCode || ''),
+    },
+  ];
+
+  const structure = config.structure;
+  if (structure) {
+    fields.push(
+      { key: 'serialNo', label: '流水号', value: structure.serial },
+      {
+        key: 'promoName',
+        label: '宣传图名称',
+        value: String(stamp.Alias || ''),
+      },
+      {
+        key: 'amount',
+        label: '面额',
+        value: formatCents(structure.amountDigits),
+      }
+    );
+  }
+
+  return fields;
+}
+
+/**
+ * m.hzrxsm.com 链接：页面本身只返回空壳 HTML，数据由页面 JS 请求
+ * http://m.hzrxsm.com:8005/api/PYZ/GetBackImage?ID=<code> 得到。
+ * 这里直接请求该接口，不传页面 localStorage 里的 FmAuth，返回原始 JSON + 解析字段 + 图片。
+ */
+async function parseHzrxsmLink(originalUrl) {
+  let parts;
+  try {
+    parts = new URL(originalUrl);
+  } catch (e) {
+    throw new UprinsError('链接格式不正确', 400);
+  }
+
+  const host = (parts.hostname || '').toLowerCase();
+  if (!HZRXSM_LINK_HOSTS.has(host)) {
+    throw new UprinsError(`不支持的链接域名：${parts.hostname || '(空)'}`, 400);
+  }
+  if (parts.protocol !== 'http:' && parts.protocol !== 'https:') {
+    throw new UprinsError('仅支持 HTTP 和 HTTPS 链接', 400);
+  }
+
+  const code = (parts.searchParams.get('code') || '').trim();
+  if (!code) throw new UprinsError('链接缺少 code 参数', 400);
+
+  // code 格式不认识也照常请求接口：用户要的是请求结果，字段解析能算则算
+  const config = parseHzrxsmCode(code);
+
+  const apiBase = parts.protocol === 'https:'
+    ? `https://${HZRXSM_API_HOST}:${HZRXSM_API_PORT}/api`
+    : `http://${HZRXSM_API_HOST}:${HZRXSM_API_PORT}/api`;
+  const apiUrl = `${apiBase}/PYZ/GetBackImage?ID=${encodeURIComponent(code)}`;
+
+  let response;
+  try {
+    response = await requestOnce(apiUrl, '', {
+      Accept: 'application/json,*/*;q=0.8',
+    });
+  } catch (e) {
+    if (e instanceof UprinsError) throw e;
+    throw new UprinsError(`网络请求失败：${e.message}`, 502);
+  }
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new UprinsError(`查询接口访问失败，HTTP ${response.statusCode}`, 502);
+  }
+
+  const rawText = decodeHtml(response.body, response.headers['content-type'])
+    .replace(/^\uFEFF/, '');
+
+  let payload = null;
+  try {
+    payload = JSON.parse(rawText);
+  } catch (e) {
+    // 接口不是 JSON 时保留原始文本，仍然按 uprins 的形式返回
+  }
+
+  const fields = payload ? buildHzrxsmFields(config, payload) : null;
+  const image = payload && payload.msg
+    ? await safeFetchHzrxsmImage(payload.msg, originalUrl)
+    : null;
+
+  return {
+    text: payload ? JSON.stringify(payload, null, 2) : rawText,
+    fields: fields && fields.length ? fields : null,
+    image,
+  };
+}
+
+/**
+ * 解析一条扫码链接。
+ * s.uprins.com 走页面解析；m.hzrxsm.com 走其 8005 查询接口。
  * @param {string} originalUrl
  * @returns {Promise<{
  *   text: string,
  *   fields: Array<{ key: string, label: string, value: string }> | null,
  *   image: string | null
  * }>}
- *   fields 为机戳字段，若中间链接带打印参数则追加打印日期 / 打印金额 / 当前图案过戳数。
+ *   fields 为机戳字段；UPRINS 可能追加打印日期 / 打印金额 / 当前图案过戳数，
+ *   hzrxsm 链接则包含邮资机型号。
  *   image 为 data:image/...;base64,...，每次查询重新生成，不做缓存。
  */
 async function parse(originalUrl) {
   const raw = String(originalUrl == null ? '' : originalUrl).trim();
   if (!raw) throw new UprinsError('链接不能为空', 400);
+
+  let linkHost = '';
+  try {
+    linkHost = new URL(raw).hostname.toLowerCase();
+  } catch (e) {
+    // 交给后续 convertUrl 抛统一格式错误
+  }
+  if (HZRXSM_LINK_HOSTS.has(linkHost)) {
+    return parseHzrxsmLink(raw);
+  }
 
   let converted;
   try {
@@ -1147,6 +1450,8 @@ module.exports = {
   parseSlashMachineStamp,
   parseMachineStampToken,
   findMachineStampToken,
+  parseHzrxsmLink,
+  parseHzrxsmCode,
   detectImageMime,
   decodeHtml,
   MACHINE_STAMP_FIELDS,

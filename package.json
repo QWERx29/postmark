@@ -7,6 +7,7 @@
     "test": "node scripts/test-offline.js",
     "test:offline": "node scripts/test-offline.js",
     "doctor": "node doctor.js",
+    "geo:cities": "node scripts/fetch-city-geo.js",
     "clean:temp": "node scripts/safe-clean.js",
     "start": "node scripts/start.js",
     "start:web": "node launch.js",

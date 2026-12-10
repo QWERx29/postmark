@@ -353,6 +353,19 @@ def parse_machine_stamp(text):
     return parse_labeled_machine_stamp(text) or parse_slash_machine_stamp(text)
 
 
+def format_cents(value):
+    """面额统一格式：不足 100 分写「N分」，满 100 分写「N.NN元」。"""
+    text = str(value if value is not None else "").strip()
+    if not re.fullmatch(r"\d+", text):
+        return text
+
+    cents = int(text)
+    if cents < 100:
+        return f"{cents}分"
+
+    return f"{cents // 100}.{cents % 100:02d}元"
+
+
 def parse_machine_stamp_token(token):
     """
     解析中间链接里的打印参数。
@@ -362,6 +375,7 @@ def parse_machine_stamp_token(token):
 
     第 5 段 2026101808 → 打印日期 2026年10月18日08时
     第 6 段 0000080    → 打印金额 80分
+    第 6 段 00150      → 打印金额 1.50元
     第 8 段 0000198    → 当前图案过戳数 198件
     """
 
@@ -395,7 +409,7 @@ def parse_machine_stamp_token(token):
 
     values = {
         "print_date": f"{year}年{month}月{day}日{hour:02d}时",
-        "print_amount": f"{int(amount_text)}分",
+        "print_amount": format_cents(amount_text),
         "pattern_count": f"{int(count_text)}件",
     }
 

@@ -28,6 +28,7 @@
     closed: '已撤销',
     themed: '主题邮局',
     temporary: '临时邮局',
+    fake: '假邮局',
   };
 
   let els = null;
@@ -167,8 +168,12 @@
         const date = rec.printDate ? fmtDate(rec.printDate) : '';
         sub.innerHTML = loc + (date ? `<span class="record-detail-status">${esc(date)}</span>` : '');
       } else {
+        const isFake = rec.status === 'fake';
+        const statusText = isFake
+          ? '假邮局（不在参考库）'
+          : (STATUS_LABEL[rec.status] || rec.status || '—');
         sub.innerHTML = loc
-          + `<span class="record-detail-status">${esc(STATUS_LABEL[rec.status] || rec.status || '—')}</span>`;
+          + `<span class="record-detail-status${isFake ? ' is-fake' : ''}">${esc(statusText)}</span>`;
       }
     }
 

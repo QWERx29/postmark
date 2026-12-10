@@ -1060,6 +1060,58 @@ const MAP_DISTRICT_ALIAS = {
 };
 
 // ============================================================
+// 市级地图：记录里的区县名 → GeoJSON 边界名
+// ------------------------------------------------------------
+// 行政区划调整后，记录 / 表单里可能仍用旧名或新名，而市级 GeoJSON
+// 还是另一版；这里只处理已核对过的差异，匹配不到时不计入着色。
+// 格式: { "市名": { "记录名": "GeoJSON 名" } }
+// ============================================================
+
+const DISTRICT_GEO_ALIAS = {
+  "三沙市": {
+    "西沙群岛": "西沙区",
+    "南沙群岛": "南沙区"
+  },
+  "林芝市": { "米林市": "米林县" },
+  "山南市": { "错那市": "错那县" },
+  "海西蒙古族藏族自治州": { "大柴旦行政委员会": "海西蒙古族藏族自治州直辖" },
+  "遵义市": { "务川仫佬族苗族自治县": "务川仡佬族苗族自治县" }
+};
+
+/** 去掉区县名末尾的行政级别后缀，用于“米林市 / 米林县”这类唯一匹配 */
+function _districtStem(name) {
+  return String(name == null ? '' : name).trim()
+    .replace(/(自治县|自治旗|林区|特区|新区|矿区|区|县|市|旗)$/, '');
+}
+
+/**
+ * 记录里的区县名 → 当前市级 GeoJSON 的 feature 名。
+ * 先精确匹配，再查别名，最后按去掉后缀后的唯一名称兜底。
+ * @param {string} cityName
+ * @param {string} recordName
+ * @param {Set<string>} geoNameSet
+ * @returns {string|null}
+ */
+function _resolveDistrictGeoName(cityName, recordName, geoNameSet) {
+  const name = String(recordName == null ? '' : recordName).trim();
+  if (!name) return null;
+  if (geoNameSet.has(name)) return name;
+
+  const alias = DISTRICT_GEO_ALIAS[cityName];
+  if (alias && alias[name] && geoNameSet.has(alias[name])) return alias[name];
+
+  const stem = _districtStem(name);
+  if (!stem) return null;
+  let hit = null;
+  for (const geoName of geoNameSet) {
+    if (_districtStem(geoName) !== stem) continue;
+    if (hit) return null; // 不唯一，宁可不匹配
+    hit = geoName;
+  }
+  return hit;
+}
+
+// ============================================================
 // 5. 邮政编码提示数据库
 // ============================================================
 // 键 = 城市名 (或直辖市下辖区名), 值 = 邮政编码前 4 位
@@ -1624,6 +1676,58 @@ const PostmarkData = {
       });
     }
     return [];
+  },
+
+  /**
+   * 市级地图着色数据。
+   * 区县清单以 GeoJSON 的 feature 为准（DISTRICT_MAP 里有开发区等没有边界
+   * 的名字，不能拿来当绘图清单）；记录里的旧名 / 新名通过别名和唯一后缀
+   * 匹配归到 feature 上。
+   *
+   * @param {number|string} provinceAdcode
+   * @param {number|string} cityAdcode
+   * @param {Array<{name: string, adcode: number|string}>} features
+   * @returns {{data: Array<{name: string, value: number, collected: number, adcode: number|string}>, unmatched: number}}
+   */
+  getCityDistrictMapData(provinceAdcode, cityAdcode, features) {
+    const prov = this.getProvince(Number(provinceAdcode));
+    const city = prov
+      ? prov.cities.find(c => Number(c.adcode) === Number(cityAdcode))
+      : null;
+    const list = Array.isArray(features) ? features.filter(f => f && f.name) : [];
+    if (!prov || !city || list.length === 0) {
+      return { data: [], unmatched: 0 };
+    }
+
+    const stats = _hasRecords()
+      ? RecordStore.getDistrictStats(prov.name, city.name)
+      : {};
+    const geoNameSet = new Set(list.map(f => f.name));
+    const collected = new Map(list.map(f => [f.name, 0]));
+    let unmatched = 0;
+
+    Object.keys(stats).forEach((recordName) => {
+      const geoName = _resolveDistrictGeoName(city.name, recordName, geoNameSet);
+      const n = stats[recordName] ? stats[recordName].collected : 0;
+      if (!geoName) {
+        unmatched += n;
+        return;
+      }
+      collected.set(geoName, collected.get(geoName) + n);
+    });
+
+    return {
+      data: list.map(f => {
+        const value = collected.get(f.name) || 0;
+        return {
+          name: f.name,
+          value,
+          collected: value,
+          adcode: f.adcode
+        };
+      }),
+      unmatched
+    };
   },
 
   /** 按完成率排序，返回排名数据（total 优先取邮政官网条数） */

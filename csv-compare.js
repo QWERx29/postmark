@@ -13,7 +13,7 @@
  * ----
  * - 自动识别 UTF-8（含 BOM）与 GBK，按各自编码解码后比较；
  * - 行号按文件位置对齐（与 txt_compare 一致），不猜「移动」；
- * - 行内容不同时，标出第一个差异字符，并给出差异片段的 HEX；
+ * - 行内容不同时，标出第一个差异字符和差异片段；
  * - 行尾符不同也算差异（CRLF / LF / CR 分开标注）；
  * - 差异明细最多列 MAX_DETAIL_LINES 条，超出后只计数，避免报告膨胀到几十 MB。
  */
@@ -25,7 +25,6 @@ const iconv = require('iconv-lite');
 const { TextDecoder } = require('util');
 
 const MAX_DETAIL_LINES = 2000;
-const MAX_HEX_BYTES = 48;
 
 function decodeBuffer(buf) {
   if (!buf || buf.length === 0) return { text: '', encoding: 'utf-8' };
@@ -64,18 +63,6 @@ function visibleText(value) {
     .replace(/\t/g, '<TAB>')
     .replace(/\x1b/g, '<ESC>')
     .replace(/\x00/g, '<NUL>');
-}
-
-function hexOf(text, encoding, start, length) {
-  const segment = String(text || '').slice(start, start + length);
-  let bytes;
-  try {
-    bytes = iconv.encode(segment, encoding);
-  } catch (e) {
-    bytes = Buffer.from(segment, 'utf8');
-  }
-  if (bytes.length > MAX_HEX_BYTES) bytes = bytes.slice(0, MAX_HEX_BYTES);
-  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join(' ');
 }
 
 /** 第一个不同字符的下标；完全相同返回 -1 */
@@ -138,8 +125,6 @@ function compareBuffers(buf1, buf2, opts) {
       parts.push(`文件1 : ${visibleText(a.body)}${eolLabel(a.eol)}`);
       parts.push(`文件2 : ${visibleText(b.body)}${eolLabel(b.eol)}`);
       parts.push(`差异 : 文件1「${visibleText(seg.a)}」 → 文件2「${visibleText(seg.b)}」`);
-      parts.push(`文件1(HEX) : ${hexOf(a.body, left.encoding, start, Math.max(seg.a.length, 1))}`);
-      parts.push(`文件2(HEX) : ${hexOf(b.body, right.encoding, start, Math.max(seg.b.length, 1))}`);
     } else {
       parts.push(`行尾符不同：${eolLabel(a.eol)} → ${eolLabel(b.eol)}`);
       parts.push(`文件1 : ${visibleText(a.body)}${eolLabel(a.eol)}`);

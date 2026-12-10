@@ -10,7 +10,13 @@
  * 点击省份可下钻到省级行政区，再点「返回全国」回到全国视图。
  * 点位构建统一走 js/geo-points.js（与统计页同一份口径）。
  *
- * 依赖: GeoPoints、RecordStore、PostmarkData、RecordDetail、CoordDialog、echarts
+ * 三种底图共用同一套筛选 / 选中 / 未定位记录逻辑：
+ *   - builtin：内置 ECharts geo + DataV GeoJSON（GCJ-02）
+ *   - osm：OpenStreetMap 瓦片，点位需 GCJ-02 → WGS84
+ *   - amap：高德 JS API 2.0（GCJ-02，与记录坐标同基准，不做换算）
+ *
+ * 依赖: GeoPoints、RecordStore、PostmarkData、RecordDetail、CoordDialog、
+ *       CoordDatum、OsmLayer、AmapMap、echarts
  */
 
 const OfficeMapPage = (function () {
@@ -24,6 +30,7 @@ const OfficeMapPage = (function () {
     closed: '已撤销',
     themed: '主题邮局',
     temporary: '临时邮局',
+    fake: '假邮局',
   };
 
   /** 未定位记录最多列这么多条，避免一次渲染上千行 */
@@ -31,13 +38,14 @@ const OfficeMapPage = (function () {
   const DEFAULT_CENTER = [104, 35.5];
   const DEFAULT_ZOOM = 1.2;
   const BASEMAP_KEY = 'postmark_office_map_basemap';
+  const BASEMAPS = ['builtin', 'osm', 'amap'];
 
   let chart = null;
   /** 当前图表用的是哪张地图（china / province-<adcode>）；换图时重建实例 */
   let chartMapName = '';
   /** OSM 瓦片图层（只在 basemap = 'osm' 时启用） */
   let osm = null;
-  /** 底图：builtin = 内置 GeoJSON 着色图；osm = OpenStreetMap 瓦片 */
+  /** 底图：builtin = 内置 GeoJSON 着色图；osm = OpenStreetMap 瓦片；amap = 高德 JS API 2.0 */
   let basemap = 'builtin';
   let visible = false;
   let renderToken = 0;
@@ -45,6 +53,8 @@ const OfficeMapPage = (function () {
   let points = [];
   /** 当前选中的点位（null = 没选） */
   let selectedPoint = null;
+  /** 「选中点位」里日戳图片的页码（0 基）；换点位时归零 */
+  let photoIndex = 0;
   /** 下钻到的省：{ name, adcode }；null = 全国 */
   let currentRegion = null;
   /** 未定位记录（点「定位」时按 id 找） */
@@ -53,9 +63,15 @@ const OfficeMapPage = (function () {
 
   const filters = { province: '', status: '', keyword: '' };
 
-  // 上次选的底图（本机偏好）
+  // 上次选的底图（本机偏好）；高德要先有本机保存的 Key，否则静默回到内置地图
   try {
-    if (localStorage.getItem(BASEMAP_KEY) === 'osm') basemap = 'osm';
+    const savedBasemap = localStorage.getItem(BASEMAP_KEY);
+    if (savedBasemap === 'osm') {
+      basemap = 'osm';
+    } else if (savedBasemap === 'amap'
+      && typeof AmapMap !== 'undefined' && AmapMap.hasConfig()) {
+      basemap = 'amap';
+    }
   } catch (e) { /* 隐私模式忽略 */ }
 
   // ============================================================
@@ -90,6 +106,39 @@ const OfficeMapPage = (function () {
     return [rec.province, rec.city, rec.district].filter(Boolean).join(' / ');
   }
 
+  /** 图片地址：/images/<相对路径>，逐段编码（与记录详情 / 画廊一致） */
+  function photoUrl(relPath) {
+    return '/images/' + String(relPath == null ? '' : relPath)
+      .split('/')
+      .filter(Boolean)
+      .map(encodeURIComponent)
+      .join('/');
+  }
+
+  /**
+   * 选中点位上的日戳图片：把该点位每条记录的 photos 摊平。
+   * 记录按盖销日期倒序（与下方记录列表同序），同一张图只出现一次。
+   */
+  function photoItems(point) {
+    if (!point || !Array.isArray(point.records)) return [];
+    const seen = new Set();
+    const out = [];
+    point.records
+      .slice()
+      .sort((a, b) => String((b && b.cancelDate) || '')
+        .localeCompare(String((a && a.cancelDate) || '')))
+      .forEach((rec) => {
+        const photos = Array.isArray(rec && rec.photos) ? rec.photos : [];
+        photos.forEach((relPath) => {
+          const rel = clean(relPath);
+          if (!rel || seen.has(rel)) return;
+          seen.add(rel);
+          out.push({ relPath: rel, record: rec });
+        });
+      });
+    return out;
+  }
+
   /** 省名归一（北京市 / 北京、内蒙古自治区 / 内蒙古 视为同一项） */
   function provinceKey(name) {
     return clean(name)
@@ -99,6 +148,22 @@ const OfficeMapPage = (function () {
       .replace(/自治区$/, '')
       .replace(/特别行政区$/, '')
       .replace(/[省市]$/, '');
+  }
+
+  function persistBasemap() {
+    try { localStorage.setItem(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
+  }
+
+  /**
+   * 高德与 ECharts 是两套容器，二选一显示。
+   * 先切好 display，再让对应的库去量尺寸，避免拿到 0×0。
+   */
+  function syncBasemapContainers() {
+    const useAmap = basemap === 'amap';
+    const chartEl = $('omap-chart');
+    const amapEl = $('omap-amap');
+    if (chartEl) chartEl.hidden = useAmap;
+    if (amapEl) amapEl.hidden = !useAmap;
   }
 
   // ============================================================
@@ -150,6 +215,10 @@ const OfficeMapPage = (function () {
 
   function resize() {
     if (!visible) return;
+    if (basemap === 'amap') {
+      if (typeof AmapMap !== 'undefined') AmapMap.resize();
+      return;
+    }
     const el = $('omap-chart');
     if (chart && !chart.isDisposed() && el && el.clientWidth && el.clientHeight) {
       chart.resize({ width: el.clientWidth, height: el.clientHeight });
@@ -305,7 +374,10 @@ const OfficeMapPage = (function () {
           if (!p.data) return '';
           const where = p.data.province ? `${p.data.province} · ` : '';
           const tail = p.data.approx ? '（城市中心估算）' : '';
-          return `${where}${p.data.name}\n收集 ${p.data.value[2]} 条${tail}（点击查看）`;
+          const fake = (Array.isArray(p.data.records) ? p.data.records : [])
+            .filter((r) => r && r.status === 'fake').length;
+          const fakeText = fake ? `，其中假邮局 ${fake} 条` : '';
+          return `${where}${p.data.name}\n收集 ${p.data.value[2]} 条${fakeText}${tail}（点击查看）`;
         },
       },
       geo: {
@@ -366,6 +438,10 @@ const OfficeMapPage = (function () {
   }
 
   function resetView() {
+    if (basemap === 'amap') {
+      if (typeof AmapMap !== 'undefined') AmapMap.resetView();
+      return;
+    }
     resetChart();
     drawChart();
   }
@@ -386,11 +462,13 @@ const OfficeMapPage = (function () {
     if (provinceSel) provinceSel.disabled = Boolean(currentRegion);
   }
 
-  /** 下钻到某个省（点地图上的省份触发） */
-  async function drillTo(regionName) {
+  /** 下钻到某个省（点地图上的省份触发；高德模式下还会带上 adcode） */
+  async function drillTo(regionName, adcode) {
     if (typeof GeoPoints === 'undefined' || typeof GeoPoints.provinceByRegionName !== 'function') return;
-    const province = GeoPoints.provinceByRegionName(regionName);
-    if (!province) return;
+    let province = GeoPoints.provinceByRegionName(regionName);
+    // 高德的省名偶尔和 DataV 对不上：有 adcode 就自己拼一个
+    if (!province && adcode) province = { name: clean(regionName), adcode: String(adcode) };
+    if (!province || !province.adcode) return;
 
     const regionEl = $('omap-current-region');
     if (regionEl) {
@@ -398,7 +476,10 @@ const OfficeMapPage = (function () {
       regionEl.hidden = false;
     }
 
-    const ok = await GeoPoints.ensureProvinceMap(province.adcode);
+    // 高德底图不需要 ECharts 的省地图数据，边界由 DistrictSearch 负责
+    const ok = basemap === 'amap'
+      ? true
+      : await GeoPoints.ensureProvinceMap(province.adcode);
     if (!ok) {
       if (regionEl) regionEl.hidden = true;
       if (typeof Dialog !== 'undefined') Dialog.alert(`「${province.name}」的地图加载失败，请稍后重试。`);
@@ -436,10 +517,74 @@ const OfficeMapPage = (function () {
     const approx = points.filter((p) => p.approx).length;
     const mapped = points.reduce((sum, p) => sum + (Number(p.value[2]) || 0), 0);
     const bits = [`<b>${records.length}</b> 条记录`];
+    const fake = records.filter((r) => r && r.status === 'fake').length;
+    if (fake > 0) bits.push(`假邮局 <b>${fake}</b>`);
     bits.push(`真实点位 <b>${real}</b>`);
     if (approx > 0) bits.push(`城市中心 <b>${approx}</b>`);
     bits.push(`已上图 <b>${mapped}</b> 条`);
     el.innerHTML = bits.join(' · ');
+  }
+
+  /**
+   * 「选中点位」块顶部的日戳图片：一次只显示一张，左右按钮翻页。
+   * 没有图片（或没选点位）时整块隐藏，不白占高度。
+   */
+  function renderPointPhoto() {
+    const box = $('omap-photo');
+    if (!box) return;
+
+    const items = photoItems(selectedPoint);
+    if (items.length === 0) {
+      box.hidden = true;
+      box.classList.remove('is-missing');
+      photoIndex = 0;
+      return;
+    }
+
+    box.hidden = false;
+    if (photoIndex < 0 || photoIndex >= items.length) photoIndex = 0;
+    const item = items[photoIndex];
+
+    const img = $('omap-photo-img');
+    if (img) {
+      box.classList.remove('is-missing');
+      img.src = photoUrl(item.relPath);
+      img.alt = [item.record && item.record.postOffice, item.record && item.record.cancelDate]
+        .filter(Boolean).join(' · ') || '日戳图片';
+      // 命中缓存的加载失败不会再触发 error，这里补一次判断
+      if (img.complete && img.naturalWidth === 0) box.classList.add('is-missing');
+    }
+
+    const kindEl = $('omap-photo-kind');
+    const kind = (typeof PhotoKind !== 'undefined' && item.record)
+      ? PhotoKind.of(item.record.photoKinds, item.relPath)
+      : null;
+    if (kindEl) {
+      kindEl.hidden = !kind;
+      kindEl.textContent = kind ? kind.label : '';
+      kindEl.setAttribute('style', kind ? PhotoKind.styleVars(kind) : '');
+    }
+
+    const posEl = $('omap-photo-pos');
+    if (posEl) {
+      posEl.hidden = items.length <= 1;
+      posEl.textContent = `${photoIndex + 1} / ${items.length}`;
+    }
+
+    // 只有一张时没必要显示左右箭头
+    const showNav = items.length > 1;
+    const prev = $('omap-photo-prev');
+    const next = $('omap-photo-next');
+    if (prev) prev.hidden = !showNav;
+    if (next) next.hidden = !showNav;
+  }
+
+  /** 图片翻页（首尾循环，与画廊大图一致） */
+  function stepPhoto(delta) {
+    const items = photoItems(selectedPoint);
+    if (items.length <= 1) return;
+    photoIndex = (photoIndex + delta + items.length) % items.length;
+    renderPointPhoto();
   }
 
   function renderPointList() {
@@ -467,9 +612,16 @@ const OfficeMapPage = (function () {
       return String(b.cancelDate || '').localeCompare(String(a.cancelDate || ''));
     });
 
-    list.innerHTML = records.map((r) => `
+    // 图片区整块隐藏时给一句说明，免得以为界面坏了
+    const noPhotoHint = photoItems(point).length === 0
+      ? '<p class="omap-empty">该网点还没有日戳图片</p>'
+      : '';
+
+    list.innerHTML = noPhotoHint + records.map((r) => `
       <button type="button" class="omap-item" data-record-id="${esc(r.id)}">
-        <span class="omap-item-name">${esc(r.postOffice || '(无名称)')}</span>
+        <span class="omap-item-name">${esc(r.postOffice || '(无名称)')}${r.status === 'fake'
+          ? '<span class="rec-status-tag is-fake">假邮局</span>'
+          : ''}</span>
         <span class="omap-item-meta">${esc(r.cancelDate || '未记录日期')} · ${esc(r.institutionCode || '无机构号')}</span>
       </button>
     `).join('');
@@ -533,8 +685,55 @@ const OfficeMapPage = (function () {
   }
 
   function selectPoint(point) {
-    selectedPoint = point && Array.isArray(point.records) ? point : null;
+    const next = point && Array.isArray(point.records) ? point : null;
+    // 换点位时图片从第一张看起；同一点位因重绘再次选中时保持当前页
+    const samePoint = Boolean(next && selectedPoint && pointKey(next) === pointKey(selectedPoint));
+    if (!samePoint) photoIndex = 0;
+    selectedPoint = next;
     renderPointList();
+    renderPointPhoto();
+  }
+
+  // ============================================================
+  // 高德底图
+  // ============================================================
+  function amapCallbacks() {
+    return {
+      onSelect: (point) => selectPoint(point),
+      onBlank: () => selectPoint(null),
+      onDrill: (name, adcode) => { drillTo(name, adcode); },
+      onFatal: (message) => { fallbackFromAmap(message); },
+    };
+  }
+
+  /**
+   * 高德底图不可用（脚本失败 / Key 无效 / 渲染超时）：
+   * 切回内置地图并明确提示，不能白屏，也不能留下半死的地图实例。
+   */
+  function fallbackFromAmap(message) {
+    if (basemap !== 'amap') return;
+    basemap = 'builtin';
+    persistBasemap();
+    const sel = $('omap-basemap');
+    if (sel) sel.value = 'builtin';
+    if (typeof AmapMap !== 'undefined') AmapMap.destroy();
+    syncBasemapContainers();
+
+    // 已经离开网点分布页：静默切回内置地图，等下次进入再重画，不弹提示打扰
+    if (!visible) return;
+
+    const detail = message ? `高德地图加载失败：${message}` : '高德地图加载失败。';
+    const text = `${detail} 已切回内置地图，可在「关于」页重新设置高德 Key。`;
+    if (typeof Dialog !== 'undefined') {
+      // 先把内置地图画出来，再弹提示，避免用户对着空白等待
+      setTimeout(() => { Dialog.alert(text); }, 0);
+    } else if (typeof showToast === 'function') {
+      showToast(text, 'error');
+    } else {
+      console.warn('[OfficeMap]', text);
+    }
+    // 重新按内置底图渲染；此时 basemap 已不是 amap，不会再次进入这里
+    render();
   }
 
   // ============================================================
@@ -549,7 +748,8 @@ const OfficeMapPage = (function () {
       try {
         // 地图底图先就位：没有任何记录时也要能画出空白地图
         await GeoPoints.ensureChinaMap();
-        if (currentRegion && typeof GeoPoints.ensureProvinceMap === 'function') {
+        // 高德底图的省界由 DistrictSearch 负责，不需要 ECharts 的省地图
+        if (basemap !== 'amap' && currentRegion && typeof GeoPoints.ensureProvinceMap === 'function') {
           await GeoPoints.ensureProvinceMap(currentRegion.adcode);
         }
         list = await GeoPoints.build(records);
@@ -558,10 +758,11 @@ const OfficeMapPage = (function () {
         list = [];
       }
     }
-    if (token !== renderToken) return;
+    if (!visible || token !== renderToken) return;
 
     // OSM 瓦片是 WGS84，库里的坐标是 GCJ-02（与内置地图一致），
     // 开 OSM 底图时把点位换算过去，否则会有 400~600 米偏移。
+    // 高德与 11185 同为 GCJ-02，不做任何换算。
     if (basemap === 'osm' && typeof CoordDatum !== 'undefined') {
       list = list.map((p) => {
         const value = p.value || [];
@@ -577,9 +778,28 @@ const OfficeMapPage = (function () {
       selectedPoint = points.find((p) => pointKey(p) === key) || null;
     }
 
-    drawChart();
+    syncBasemapContainers();
+
+    if (basemap === 'amap') {
+      if (typeof AmapMap === 'undefined') {
+        fallbackFromAmap('高德地图模块未加载。');
+        return;
+      }
+      const result = await AmapMap.mount(amapCallbacks());
+      if (!visible || token !== renderToken) return;
+      if (!result || !result.ok) {
+        if (result && result.cancelled) return;
+        fallbackFromAmap(result && result.message);
+        return;
+      }
+      AmapMap.update(points, currentRegion);
+    } else {
+      drawChart();
+    }
+
     renderSummary(records);
     renderPointList();
+    renderPointPhoto();
     renderMissing(records);
   }
 
@@ -597,6 +817,93 @@ const OfficeMapPage = (function () {
     });
     sel.innerHTML = options.join('');
     sel.dataset.filled = '1';
+  }
+
+  /**
+   * 底图下拉变更。
+   * 选高德且本机没有 Key 时先弹设置框；取消就回到原来的底图。
+   */
+  function handleBasemapChange(next) {
+    const sel = $('omap-basemap');
+    const prev = basemap;
+    const value = BASEMAPS.includes(next) ? next : 'builtin';
+
+    if (value === 'amap') {
+      if (typeof AmapMap === 'undefined') {
+        if (sel) sel.value = prev;
+        if (typeof Dialog !== 'undefined') Dialog.alert('高德地图模块未加载，暂时只能用内置地图。');
+        return;
+      }
+      if (!AmapMap.hasConfig()) {
+        AmapMap.openSettings().then((saved) => {
+          if (!saved) {
+            // 取消：回到切换前的底图（默认是内置地图）
+            basemap = prev === 'amap' ? 'builtin' : prev;
+            if (sel) sel.value = basemap;
+            syncBasemapContainers();
+            render();
+            return;
+          }
+          applyBasemap('amap');
+        });
+        return;
+      }
+    }
+
+    applyBasemap(value);
+  }
+
+  /** 真正切换底图：持久化偏好，拆掉另一套渲染引擎，再重画 */
+  function applyBasemap(value) {
+    const prev = basemap;
+    if (value === prev) return;
+
+    basemap = value;
+    persistBasemap();
+
+    // 高德与 ECharts 是两套渲染引擎：进出高德时把另一套实例彻底拆掉，
+    // 避免隐藏的实例继续占内存或响应 resize。
+    if (value === 'amap' || prev === 'amap') {
+      if (typeof AmapMap !== 'undefined') AmapMap.destroy();
+      resetChart();
+    }
+    syncBasemapContainers();
+    render();
+  }
+
+  /**
+   * 高德 Key 设置变化后的收尾。
+   * 设置入口在「关于」页（AmapMap 负责弹窗），关闭后由它回调到这里。
+   * @param {boolean} saved 是否保存了一份可用的 Key
+   */
+  function handleAmapConfigChanged(saved) {
+    if (typeof AmapMap === 'undefined') return;
+
+    if (basemap === 'amap') {
+      if (!AmapMap.hasConfig()) {
+        // Key 被清除了，高德没法继续用：回到内置地图
+        basemap = 'builtin';
+        persistBasemap();
+        const sel = $('omap-basemap');
+        if (sel) sel.value = 'builtin';
+        AmapMap.destroy();
+        syncBasemapContainers();
+        if (typeof showToast === 'function') {
+          showToast('高德 Key 已清除，底图已切回内置地图。', 'info');
+        }
+        if (visible) render();
+        return;
+      }
+      // 换了 Key：重新加载底图；页面没显示时等下次进入再挂载
+      AmapMap.destroy();
+      if (visible) render();
+      return;
+    }
+
+    // 当前是内置 / OSM：只保存 Key，等下次选高德时再生效
+    if (saved && typeof showToast === 'function') {
+      showToast('高德地图 Key 已保存，下次选择「高德地图」底图时生效。', 'success');
+    }
   }
 
   function bindEvents() {
@@ -624,21 +931,19 @@ const OfficeMapPage = (function () {
 
     const basemapSel = $('omap-basemap');
     if (basemapSel) {
+      // 某个底图模块没加载时只去掉对应选项，不连累另外两种底图
       if (typeof OsmLayer === 'undefined') {
-        // 图层模块没加载：退回内置底图，避免选到 OSM 后只剩空白
-        basemap = 'builtin';
-        basemapSel.value = 'builtin';
-        basemapSel.disabled = true;
-        basemapSel.title = 'OSM 图层未加载';
-      } else {
-        basemapSel.value = basemap;
-        basemapSel.addEventListener('change', () => {
-          basemap = basemapSel.value === 'osm' ? 'osm' : 'builtin';
-          try { localStorage.setItem(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
-          // 点位在两种底图下用不同基准，切换时重建点位（不是只换底图样式）
-          render();
-        });
+        const osmOption = basemapSel.querySelector('option[value="osm"]');
+        if (osmOption) osmOption.remove();
+        if (basemap === 'osm') basemap = 'builtin';
       }
+      if (typeof AmapMap === 'undefined') {
+        const amapOption = basemapSel.querySelector('option[value="amap"]');
+        if (amapOption) amapOption.remove();
+        if (basemap === 'amap') basemap = 'builtin';
+      }
+      basemapSel.value = basemap;
+      basemapSel.addEventListener('change', () => handleBasemapChange(basemapSel.value));
     }
 
     const keyword = $('omap-keyword');
@@ -656,6 +961,18 @@ const OfficeMapPage = (function () {
     const clearBtn = $('omap-point-clear');
     if (clearBtn) clearBtn.addEventListener('click', () => selectPoint(null));
 
+    const photoPrev = $('omap-photo-prev');
+    if (photoPrev) photoPrev.addEventListener('click', () => stepPhoto(-1));
+    const photoNext = $('omap-photo-next');
+    if (photoNext) photoNext.addEventListener('click', () => stepPhoto(1));
+    const photoImg = $('omap-photo-img');
+    if (photoImg) {
+      photoImg.addEventListener('error', () => {
+        const box = $('omap-photo');
+        if (box) box.classList.add('is-missing');
+      });
+    }
+
     const resetBtn = $('omap-reset-view');
     if (resetBtn) resetBtn.addEventListener('click', resetView);
 
@@ -672,7 +989,7 @@ const OfficeMapPage = (function () {
   // ============================================================
   // 公开 API
   // ============================================================
-  return {
+  const api = {
     show() {
       visible = true;
       bindEvents();
@@ -685,6 +1002,8 @@ const OfficeMapPage = (function () {
 
     hide() {
       visible = false;
+      // 离开页面就销毁高德实例：再进来时按当前数据重建，避免隐藏实例泄漏
+      if (typeof AmapMap !== 'undefined') AmapMap.destroy();
     },
 
     refresh() {
@@ -697,5 +1016,11 @@ const OfficeMapPage = (function () {
     isVisible() {
       return visible;
     },
+
+    /** 关于页改完高德 Key 后由 AmapMap 回调（页面可能正开着，也可能没开） */
+    handleAmapConfigChanged,
   };
+
+  window.OfficeMapPage = api;
+  return api;
 })();

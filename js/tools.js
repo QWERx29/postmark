@@ -1432,6 +1432,8 @@
     const keys = new Set();
     if (typeof RecordStore !== 'undefined') {
       for (const rec of RecordStore.getAll()) {
+        // 假邮局不在参考库，不能把同名参考库网点标成「已收集」
+        if (rec.status === 'fake') continue;
         // 记录里叫 postOffice，参考库里叫 name
         const row = {
           province: rec.province,
@@ -1499,7 +1501,7 @@
     if (!po || po.source !== 'post' || po.historical) return [];
     if (typeof RecordStore === 'undefined') return [];
     const key = matchKey(po);
-    return RecordStore.getAll().filter((rec) => matchKey({
+    return RecordStore.getAll().filter((rec) => rec.status !== 'fake' && matchKey({
       province: rec.province,
       district: rec.district,
       name: rec.postOffice,

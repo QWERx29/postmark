@@ -1,13 +1,19 @@
 /**
- * 地图模块 — 基于 ECharts 的中国地图着色与下钻
+ * 地图模块 — 基于 ECharts 的中国地图着色与三级下钻
  * ============================================
  * 依赖: ECharts (全局 echarts), PostmarkData (data.js), IdbKV (idb.js)
  *
  * 职责:
- *   1. 加载 GeoJSON (DataV API) 并注册到 ECharts
- *   2. 省级地图着色 (choropleth)
- *   3. 单击省份 → 下钻至市级
- *   4. 返回全国视图
+ *   1. 加载本地 GeoJSON (geo/<adcode>_full.json) 并注册到 ECharts
+ *   2. 全国 → 省 → 市 三级着色
+ *   3. 单击省份下钻到省级地图，单击地级市下钻到区县地图
+ *   4. 返回上一级 / 返回全国
+ *
+ * 说明:
+ *   - 全国视图按省着色；省级视图按地级市着色；市级视图按区县着色。
+ *   - 直辖市 / 港澳的省级文件本身就是区县，第二级即最深层，不再下钻。
+ *   - 没有下级边界的市（东莞、中山、儋州、嘉峪关、济源、海南各县、
+ *     新疆兵团市等）在 GeoJSON 里 childrenNum 为 0，点击时停在市级。
  */
 
 const MapView = (function () {
@@ -16,43 +22,124 @@ const MapView = (function () {
   // 常量
   // ============================================================
   const CHART_DOM = 'map-chart';
-  const GEO_API_ROOT = 'geo';
+  const GEO_ROOT = 'geo';
   const ADCODE_NATION = 100000;
 
-  // 已收集数量色阶 (绿色系)。深色模式下整体压暗，避免整张地图发白。
-  const COLOR_STOPS_LIGHT = [
-    { min: 0,  max: 0,   color: '#f5f5f5', label: '无' },
-    { min: 1,  max: 5,   color: '#e8f5e9', label: '1 ~ 5' },
-    { min: 5,  max: 20,  color: '#c8e6c9', label: '5 ~ 20' },
-    { min: 20, max: 50,  color: '#81c784', label: '20 ~ 50' },
-    { min: 50, max: 101, color: '#00991A', label: '≥ 50' },
-  ];
-  const COLOR_STOPS_DARK = [
-    { min: 0,  max: 0,   color: '#232a26', label: '无' },
-    { min: 1,  max: 5,   color: '#1d3524', label: '1 ~ 5' },
-    { min: 5,  max: 20,  color: '#245c33', label: '5 ~ 20' },
-    { min: 20, max: 50,  color: '#2f8a45', label: '20 ~ 50' },
-    { min: 50, max: 101, color: '#35c759', label: '≥ 50' },
-  ];
+  // 固定的地图注册名：每次下钻覆盖注册，避免 329 个市级地图常驻内存。
+  const MAP_NAME_NATION = 'china';
+  const MAP_NAME_PROVINCE = 'pm_province';
+  const MAP_NAME_CITY = 'pm_city';
 
-  function colorStops() {
+  // DataV 没有台湾省边界；现有 geo/710000_full.json 是 403 XML。
+  const NO_GEO_ADCODES = new Set([710000]);
+
+  // 已收集数量色阶 (绿色系)。深色模式下整体压暗，避免整张地图发白。
+  // 注意：这里只放“有数据”的 5 档，0 由 outOfRange 单独给灰色，
+  // 否则连续渐变会把 1、2 这种低值插到接近灰色，最低那端看起来没颜色。
+  const COLOR_RAMP_LIGHT = ['#a5d6a7', '#81c784', '#4caf50', '#2e7d32', '#00991A'];
+  const COLOR_RAMP_DARK = ['#1d4a2a', '#245c33', '#2f8a45', '#35c759', '#7ee89a'];
+  const NO_DATA_LIGHT = '#f5f5f5';
+  const NO_DATA_DARK = '#232a26';
+
+  // 各层级色阶的基准上限：全国看省、省看市、市看区县，数量级不同，
+  // 不能共用同一个 0~50。数据最大值超过基准时按实际值向上取整。
+  const LEVEL_BASELINE = {
+    nation: 200,
+    province: 50,
+    city: 10,
+  };
+
+  function colorRamp() {
     return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark())
-      ? COLOR_STOPS_DARK
-      : COLOR_STOPS_LIGHT;
+      ? COLOR_RAMP_DARK
+      : COLOR_RAMP_LIGHT;
   }
 
   // 未收集数据时的颜色
   function noDataColor() {
-    return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark()) ? '#232a26' : '#f5f5f5';
+    return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark())
+      ? NO_DATA_DARK
+      : NO_DATA_LIGHT;
+  }
+
+  // 浅色模式用中灰边界，既能和背景 / 浅色填充区分，又不像纯黑那么重；
+  // 深色模式沿用主题边框色。
+  function mapBorderColor() {
+    return (typeof ChartTheme !== 'undefined' && ChartTheme.isDark())
+      ? ChartTheme.color('border')
+      : '#888888';
+  }
+
+  /** 向上取整到当前数量级的一个整齐上限：120 → 200，1500 → 2000 */
+  function niceCeil(value) {
+    const n = Math.max(1, Math.ceil(Number(value) || 0));
+    const magnitude = Math.pow(10, Math.floor(Math.log10(n)));
+    return Math.ceil(n / magnitude) * magnitude;
+  }
+
+  /**
+   * 按层级生成连续色阶的上限。
+   * 全国默认铺到 200，省到 50，市到 10；实际最大值超过时自动抬高。
+   * 颜色仍然交给 ECharts 的连续渐变（inRange.color），不切成分段图例。
+   */
+  function buildScale(levelName, mapData) {
+    const values = (mapData || []).map(d => Number(d.value) || 0);
+    const dataMax = values.length ? Math.max(...values) : 0;
+    const baseline = LEVEL_BASELINE[levelName] || 50;
+    return {
+      // visualMap 的 min 是 1，max 至少为 2，避免出现 1~1 的零区间
+      max: Math.max(2, niceCeil(Math.max(baseline, dataMax))),
+      colors: [...colorRamp()],
+    };
+  }
+
+  function hexToRgb(hex) {
+    const s = String(hex || '').replace('#', '');
+    const full = s.length === 3 ? s.split('').map(c => c + c).join('') : s;
+    const n = parseInt(full, 16);
+    if (!Number.isFinite(n)) return [0, 0, 0];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function mixHex(a, b, t) {
+    const ca = hexToRgb(a);
+    const cb = hexToRgb(b);
+    const f = Math.max(0, Math.min(1, t));
+    const c = ca.map((v, i) => Math.round(v + (cb[i] - v) * f));
+    return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+  }
+
+  /** 和 ECharts 连续 visualMap 一样，在 [1, max] 区间按比例插值 */
+  function getGradientColor(rate, scale) {
+    const raw = Number(rate) || 0;
+    if (raw <= 0) return noDataColor();
+
+    const max = Math.max(2, scale.max);
+    const value = Math.min(max, raw);
+    const colors = scale.colors;
+    if (!colors || colors.length === 0) return noDataColor();
+    if (colors.length === 1) return colors[0];
+
+    const pos = ((value - 1) / (max - 1)) * (colors.length - 1);
+    const index = Math.min(colors.length - 2, Math.floor(pos));
+    return mixHex(colors[index], colors[index + 1], pos - index);
   }
 
   // ============================================================
   // 状态
   // ============================================================
   let chart = null;
-  let currentLevel = 'province';   // 'province' | 'city'
-  let currentProvinceAdcode = null;
-  let nationGeoJson = null;        // 已缓存的全国 GeoJSON
+
+  /** 当前视图；level: 'nation' | 'province' | 'city' */
+  let view = { level: 'nation', province: null, city: null };
+
+  let nationGeoJson = null;
+  /** 当前层级的地图数据，点击时用来判断能否继续下钻 */
+  let currentGeoJson = null;
+  /** 防止快速连点时旧的异步结果覆盖新视图 */
+  let renderSeq = 0;
+  /** adcode → GeoJSON；市级文件只放内存，不写 IndexedDB */
+  const geoMemory = new Map();
 
   // 回调 (由 app.js 注册)
   let onProvinceClick = null;
@@ -60,21 +147,30 @@ const MapView = (function () {
   let onMapReady = null;
 
   // ============================================================
-  // 颜色工具
+  // 视图快照 / 回调
   // ============================================================
-  function getColorForRate(rate) {
-    const stops = colorStops();
-    if (rate === 0 || rate == null) return noDataColor();
-    for (const s of stops) {
-      if (rate >= s.min && rate < s.max) return s.color;
+  function snapshotView() {
+    return {
+      level: view.level,
+      province: view.province ? { ...view.province } : null,
+      city: view.city ? { ...view.city } : null,
+    };
+  }
+
+  function emitReady() {
+    try {
+      if (onMapReady) onMapReady(snapshotView());
+    } catch (err) {
+      // 地图已经画出来了，界面回调失败不应该反过来把本次下钻判为失败
+      console.error('[Map] onMapReady 回调失败:', err);
     }
-    return stops[stops.length - 1].color;
   }
 
   // ============================================================
   // ECharts 通用配置
   // ============================================================
   function makeMapOption(mapName, mapData, levelName) {
+    const scale = buildScale(levelName, mapData);
     const series = [{
       type: 'map',
       map: mapName,
@@ -82,11 +178,11 @@ const MapView = (function () {
       selectedMode: false,
       label: {
         show: false,
-        fontSize: levelName === 'city' ? 10 : 11,
+        fontSize: levelName === 'nation' ? 11 : 10,
         color: ChartTheme.color('text')
       },
       itemStyle: {
-        borderColor: ChartTheme.color('border'),
+        borderColor: mapBorderColor(),
         borderWidth: 1,
         areaColor: noDataColor(),
       },
@@ -100,12 +196,13 @@ const MapView = (function () {
       },
       data: mapData.map(d => ({
         name: d.name,
-        value: d.value,
+        // 0 不交给 visualMap（否则会被钳到第一档绿色），让它回落到
+        // itemStyle.areaColor 的灰色；tooltip 仍从 _raw 读原始 0。
+        value: d.value > 0 ? d.value : null,
         _raw: d   // 挂载原始数据供点击回调使用
       }))
     }];
 
-    // 视觉效果配置 — 已收集数量着色
     return {
       tooltip: {
         trigger: 'item',
@@ -115,19 +212,25 @@ const MapView = (function () {
         formatter(params) {
           const d = params.data?._raw || {};
           const val = d.value != null ? d.value : 0;
-          const color = getColorForRate(val);
+          const color = getGradientColor(val, scale);
           const bar = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};margin-right:4px"></span>`;
           if (!d.name) return `${params.name}<br/>暂无数据`;
           return `${bar} <b>${d.name}</b><br/>已收集: <b>${val}</b> 枚`;
         }
       },
       visualMap: {
-        min: 0,
-        max: 50,
-        text: ['多', '少'],
+        // 0 在 series.data 里写成 null，回落到 itemStyle.areaColor 的灰色；
+        // 连续 visualMap 会把低于 min 的 0 钳到第一档，不能靠 min/outOfRange 解决。
+        min: 1,
+        max: scale.max,
+        // 仍是原来的渐变条，只在“多”端标出当前层级的色阶上限
+        text: [`多 ≥${scale.max}`, '少'],
         textStyle: { color: ChartTheme.color('text2'), fontSize: 11 },
         inRange: {
-          color: colorStops().map((s) => s.color)
+          color: scale.colors
+        },
+        outOfRange: {
+          color: noDataColor()
         },
         calculable: true,
         left: 'left',
@@ -138,34 +241,54 @@ const MapView = (function () {
   }
 
   // ============================================================
-  // GeoJSON 加载（带超时 + IndexedDB 缓存）
+  // GeoJSON 加载
   // ============================================================
   /**
-   * 缓存落在 IndexedDB（IdbKV）而不是 localStorage：
-   * 24 个省份的 GeoJSON 合计约 337 万字符，独占 localStorage
-   * 5 MiB 配额的 64%，会把 PO 参考库挤到无地可写（详见 idb.js 说明）。
+   * 市级文件约 21 MB，只放内存；省级 / 全国继续用 IndexedDB 缓存。
+   * 这样既不会把本地文件再复制一份到 IndexedDB，也能避免重复解析。
    */
-  async function loadGeoJson(adcode) {
-    // 优先从 IndexedDB 缓存加载
-    const CACHE_KEY = `geojson_cache_${adcode}`;
-    try {
-      const cached = await IdbKV.get(CACHE_KEY);
-      if (cached && cached.features && cached.features.length > 0) return cached;
-    } catch { /* 缓存不可用则忽略，走网络 */ }
+  async function loadGeoJson(adcode, { useIdb = true } = {}) {
+    const code = String(adcode);
+    if (geoMemory.has(code)) return geoMemory.get(code);
 
-    const url = `${GEO_API_ROOT}/${adcode}_full.json`;
+    const CACHE_KEY = `geojson_cache_${code}`;
+    if (useIdb) {
+      try {
+        const cached = await IdbKV.get(CACHE_KEY);
+        if (cached && Array.isArray(cached.features) && cached.features.length > 0) {
+          geoMemory.set(code, cached);
+          return cached;
+        }
+      } catch { /* 缓存不可用则忽略，走本地文件 */ }
+    }
+
+    const url = `${GEO_ROOT}/${code}_full.json`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 秒超时
 
     try {
       const resp = await fetch(url, { signal: controller.signal });
       if (!resp.ok) throw new Error(`GeoJSON 加载失败 (${resp.status})`);
-      const geo = await resp.json();
-      if (!geo.features || geo.features.length === 0) {
+
+      const text = (await resp.text()).replace(/^\uFEFF/, '');
+      // 710000 之类的缺失文件在旧数据源里会返回 XML / HTML，这里给出明确提示。
+      if (!text.trim().startsWith('{')) throw new Error('该地区暂无地图数据');
+
+      let geo;
+      try {
+        geo = JSON.parse(text);
+      } catch {
+        throw new Error('GeoJSON 格式错误');
+      }
+      if (!geo || geo.type !== 'FeatureCollection'
+          || !Array.isArray(geo.features) || geo.features.length === 0) {
         throw new Error('GeoJSON 数据为空');
       }
-      // 写入缓存
-      try { await IdbKV.set(CACHE_KEY, geo); } catch { /* 缓存写不进去不影响本次渲染 */ }
+
+      geoMemory.set(code, geo);
+      if (useIdb) {
+        try { await IdbKV.set(CACHE_KEY, geo); } catch { /* 缓存写不进去不影响本次渲染 */ }
+      }
       return geo;
     } finally {
       clearTimeout(timeoutId);
@@ -191,6 +314,25 @@ const MapView = (function () {
     return doomed.length;
   }
 
+  /** 全国地图可能已被 GeoPoints 注册，直接复用，避免重复解析。 */
+  async function ensureNationGeo() {
+    if (nationGeoJson) return nationGeoJson;
+
+    const existing = (typeof echarts !== 'undefined' && typeof echarts.getMap === 'function')
+      ? echarts.getMap(MAP_NAME_NATION)
+      : null;
+    const existingGeo = existing && (existing.geoJson || existing.geoJSON
+      || (Array.isArray(existing.features) ? existing : null));
+    if (existingGeo && Array.isArray(existingGeo.features) && existingGeo.features.length > 0) {
+      nationGeoJson = existingGeo;
+      geoMemory.set(String(ADCODE_NATION), existingGeo);
+      return existingGeo;
+    }
+
+    nationGeoJson = await loadGeoJson(ADCODE_NATION);
+    return nationGeoJson;
+  }
+
   // ============================================================
   // 渲染 (清空后重绘)
   // ============================================================
@@ -204,40 +346,117 @@ const MapView = (function () {
 
   /** 渲染全国省级地图 */
   async function renderNation() {
-    currentLevel = 'province';
-    currentProvinceAdcode = null;
-
+    if (!chart) return false;
+    const seq = ++renderSeq;
     try {
-      // 加载 GeoJSON (带缓存)
-      if (!nationGeoJson) {
-        nationGeoJson = await loadGeoJson(ADCODE_NATION);
-      }
+      const geo = await ensureNationGeo();
+      if (seq !== renderSeq) return false;
+
       const mapData = PostmarkData.getMapData('province');
-      renderMap(nationGeoJson, mapData, 'china', 'province');
-      if (onMapReady) onMapReady('nation', null);
+      renderMap(geo, mapData, MAP_NAME_NATION, 'nation');
+
+      currentGeoJson = geo;
+      view = { level: 'nation', province: null, city: null };
+      emitReady();
+      return true;
     } catch (err) {
+      if (seq !== renderSeq) return false;
       console.error('全国地图渲染失败:', err);
       showChartError('地图加载失败: ' + err.message);
+      return false;
     }
   }
 
-  /** 渲染某省份的市级下钻地图 */
+  /** 渲染某省份的市级地图 */
   async function renderProvince(provinceAdcode) {
-    currentLevel = 'city';
-    currentProvinceAdcode = provinceAdcode;
+    if (!chart) return false;
+    const code = Number(provinceAdcode);
+    if (!code || NO_GEO_ADCODES.has(code)) return false;
 
+    const prov = PostmarkData.getProvince(code);
+    if (!prov) return false;
+
+    const seq = ++renderSeq;
     try {
-      const geoJson = await loadGeoJson(provinceAdcode);
-      const mapData = PostmarkData.getMapData('city', provinceAdcode);
-      const prov = PostmarkData.getProvince(provinceAdcode);
-      const mapName = 'province_' + provinceAdcode;
+      const geo = await loadGeoJson(code);
+      if (seq !== renderSeq) return true; // 已被更新的下钻取代，由新请求负责提示/渲染
 
-      renderMap(geoJson, mapData, mapName, 'city');
-      if (onMapReady) onMapReady('city', provinceAdcode, prov?.name);
+      const mapData = PostmarkData.getMapData('city', code);
+      renderMap(geo, mapData, MAP_NAME_PROVINCE, 'province');
+
+      currentGeoJson = geo;
+      view = {
+        level: 'province',
+        province: { adcode: code, name: prov.name },
+        city: null,
+      };
+      emitReady();
+      return true;
     } catch (err) {
-      console.error('省级地图渲染失败:', err);
-      showChartError('下钻地图加载失败: ' + err.message);
+      if (seq !== renderSeq) return true;
+      console.error(`省级地图渲染失败 (${code}):`, err);
+      return false;
     }
+  }
+
+  /** 渲染某市的区县地图 */
+  async function renderCity(provinceAdcode, cityAdcode, { skipDrillCheck = false } = {}) {
+    if (!chart) return false;
+    const pcode = Number(provinceAdcode);
+    const ccode = Number(cityAdcode);
+    if (!pcode || !ccode) return false;
+
+    const prov = PostmarkData.getProvince(pcode);
+    const city = prov
+      ? prov.cities.find(c => Number(c.adcode) === ccode)
+      : null;
+    if (!prov || !city) return false;
+    if (!skipDrillCheck && !canDrillToCity(ccode)) return false;
+
+    const seq = ++renderSeq;
+    try {
+      // 市级文件只读本地、不写 IndexedDB，避免 21 MB 再复制一份。
+      const geo = await loadGeoJson(ccode, { useIdb: false });
+      if (seq !== renderSeq) return true; // 已被更新的下钻取代
+
+      const features = (geo.features || [])
+        .map(f => ({
+          name: f && f.properties ? f.properties.name : '',
+          adcode: f && f.properties ? f.properties.adcode : null,
+        }))
+        .filter(f => f.name);
+      if (features.length === 0) throw new Error('区县边界为空');
+
+      const { data, unmatched } = PostmarkData.getCityDistrictMapData(pcode, ccode, features);
+      if (unmatched > 0) {
+        console.warn(`[Map] ${city.name} 有 ${unmatched} 条记录的区县名未匹配到边界`);
+      }
+
+      renderMap(geo, data, MAP_NAME_CITY, 'city');
+
+      currentGeoJson = geo;
+      view = {
+        level: 'city',
+        province: { adcode: pcode, name: prov.name },
+        city: { adcode: ccode, name: city.name },
+      };
+      emitReady();
+      return true;
+    } catch (err) {
+      if (seq !== renderSeq) return true;
+      console.error(`市级地图渲染失败 (${ccode}):`, err);
+      return false;
+    }
+  }
+
+  /** 当前省级地图里，该市是否有下级区县边界 */
+  function canDrillToCity(cityAdcode) {
+    if (view.level !== 'province' || !currentGeoJson) return false;
+    const code = String(cityAdcode);
+    const feature = (currentGeoJson.features || []).find(
+      f => f && f.properties && String(f.properties.adcode) === code
+    );
+    return !!(feature && Number(feature.properties.childrenNum) > 0);
   }
 
   /** 显示错误占位 */
@@ -266,13 +485,18 @@ const MapView = (function () {
       const raw = params.data?._raw;
       if (!raw) return;
 
-      if (currentLevel === 'province') {
-        // 点击省份 → 下钻
+      if (view.level === 'nation') {
         if (onProvinceClick) onProvinceClick(raw.adcode, raw.name);
-      } else if (currentLevel === 'city') {
-        // 点击城市
-        if (onCityClick) onCityClick(raw.adcode, raw.name, currentProvinceAdcode);
+      } else if (view.level === 'province') {
+        // 直辖市 / 港澳的省级文件里是区县，不是地级市；点区县不再下钻。
+        const feature = (currentGeoJson && currentGeoJson.features || []).find(
+          f => f && f.properties && String(f.properties.adcode) === String(raw.adcode)
+        );
+        if (feature && feature.properties.level === 'city' && onCityClick) {
+          onCityClick(raw.adcode, raw.name, view.province.adcode);
+        }
       }
+      // 市级视图点击区县不再下钻；悬停 tooltip 已足够。
     });
   }
 
@@ -295,28 +519,62 @@ const MapView = (function () {
       // 窗口自适应
       window.addEventListener('resize', () => chart?.resize());
 
-      await renderNation();
+      return renderNation();
     },
 
-    /** 下钻到省份 */
+    /** 下钻到省份；失败返回 false（由 app.js 给提示） */
     async drillToProvince(adcode) {
-      await renderProvince(adcode);
+      return renderProvince(adcode);
+    },
+
+    /** 下钻到市；失败返回 false（无下级边界 / 文件缺失） */
+    async drillToCity(provinceAdcode, cityAdcode) {
+      return renderCity(provinceAdcode, cityAdcode);
     },
 
     /** 返回全国视图 */
     async backToNation() {
-      await renderNation();
+      return renderNation();
     },
 
-    /** 获取当前视图层级 */
+    /** 返回上一级：市 → 省，省 → 全国 */
+    async goBack() {
+      if (view.level === 'city') return renderProvince(view.province.adcode);
+      if (view.level === 'province') return renderNation();
+      return false;
+    },
+
+    /** 按当前层级重绘（记录变化 / 刷新时用） */
+    async refresh() {
+      if (view.level === 'city') {
+        return renderCity(view.province.adcode, view.city.adcode, { skipDrillCheck: true });
+      }
+      if (view.level === 'province') return renderProvince(view.province.adcode);
+      return renderNation();
+    },
+
+    /** 当前视图快照 */
+    getViewState() {
+      return snapshotView();
+    },
+
+    /** 获取当前视图层级：nation / province / city */
     getCurrentLevel() {
-      return currentLevel;
+      return view.level;
     },
 
     /** 获取当前省份 adcode */
     getCurrentProvince() {
-      return currentProvinceAdcode;
+      return view.province ? view.province.adcode : null;
     },
+
+    /** 获取当前市 adcode */
+    getCurrentCity() {
+      return view.city ? view.city.adcode : null;
+    },
+
+    /** 当前省级地图里该市能否继续下钻 */
+    canDrillToCity,
 
     /** 注册回调 */
     onProvinceClick(cb) { onProvinceClick = cb; },

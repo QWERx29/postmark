@@ -692,10 +692,12 @@ function listBackups() {
 }
 
 /**
- * 删除一个备份文件（只允许 backup 目录下、文件名合法的 .zip / .json）。
+ * 校验备份文件名，返回它在 backup 目录里的绝对路径。
+ * 只接受 backup 目录下、文件名合法的 .zip / .json。
  * @param {string} name
+ * @returns {{base:string, target:string}}
  */
-function deleteFile(name) {
+function resolveBackupPath(name) {
   const base = path.basename(String(name == null ? '' : name));
   if (!base || base !== name || !/^[A-Za-z0-9._-]+\.(zip|json)$/i.test(base) || base.startsWith('.')) {
     throw badRequest('备份文件名不合法');
@@ -703,6 +705,15 @@ function deleteFile(name) {
   const dir = path.resolve(backupDir());
   const target = path.resolve(dir, base);
   if (!target.startsWith(dir + path.sep)) throw badRequest('备份文件名不合法');
+  return { base, target };
+}
+
+/**
+ * 删除一个备份文件（只允许 backup 目录下、文件名合法的 .zip / .json）。
+ * @param {string} name
+ */
+function deleteFile(name) {
+  const { base, target } = resolveBackupPath(name);
 
   try {
     fs.unlinkSync(target);
@@ -711,6 +722,31 @@ function deleteFile(name) {
     if (e.code === 'ENOENT') return { deleted: false, name: base };
     throw e;
   }
+}
+
+/**
+ * 批量删除备份文件（数据快照批量清理）。
+ * 单个文件失败不影响其余文件：结果里逐条给出 deleted / error，由前端汇总提示。
+ * @param {string[]} names
+ * @returns {{deleted:number, total:number, files:Array<{name:string,deleted:boolean,error?:string}>}}
+ */
+function deleteFiles(names) {
+  const list = Array.from(new Set((Array.isArray(names) ? names : []).map((n) => String(n == null ? '' : n))));
+  if (list.length === 0) throw badRequest('没有指定要删除的备份文件');
+  if (list.length > 500) throw badRequest('一次最多删除 500 个备份文件');
+
+  const files = [];
+  let deleted = 0;
+  for (const name of list) {
+    try {
+      const r = deleteFile(name);
+      if (r.deleted) deleted++;
+      files.push({ name: r.name, deleted: r.deleted });
+    } catch (e) {
+      files.push({ name, deleted: false, error: e.message || String(e) });
+    }
+  }
+  return { deleted, total: list.length, files };
 }
 
 module.exports = {
@@ -737,4 +773,5 @@ module.exports = {
   pruneStaging,
   listBackups,
   deleteFile,
+  deleteFiles,
 };

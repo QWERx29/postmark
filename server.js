@@ -954,9 +954,12 @@ function createRequestHandler(paths) {
           return sendJson(res, 200, { ok: true, ...Backup.discard(body.token) });
         }
 
-        // 删除某个备份文件
+        // 删除备份文件：单个 { name }，或批量 { names: [...] }（数据快照批量清理）
         if (urlPath === '/api/backup/delete') {
           const body = await readJsonBody(req);
+          if (Array.isArray(body.names)) {
+            return sendJson(res, 200, { ok: true, ...Backup.deleteFiles(body.names) });
+          }
           return sendJson(res, 200, { ok: true, ...Backup.deleteFile(body.name) });
         }
 

@@ -58,6 +58,7 @@
     busy: false,
     files: [],
     backupDir: '',
+    snapSelected: new Set(),   // 勾选中的快照文件名（批量删除用）
     images: null,              // { imagesDir, legacyDir, files: [] }
     refs: null,                // Set<relPath>：被记录 / 回收站引用
     imageFilter: 'all',
@@ -329,6 +330,9 @@
         ? '<div class="maint-empty">还没有四表快照。启动应用会自动保存一份。</div>'
         : snapshots.map((f) => `
           <div class="maint-row">
+            <label class="maint-check" title="勾选后可批量删除">
+              <input type="checkbox" data-snapshot-check="${escAttr(f.name)}"${state.snapSelected.has(f.name) ? ' checked' : ''}>
+            </label>
             <span class="maint-row-main">
               <span class="maint-row-name">${esc(f.name)}</span>
               <span class="maint-row-meta">${esc(fmtBytes(f.size))} · ${esc(fmtDateTime(f.mtime))}</span>
@@ -342,7 +346,33 @@
         `).join('');
     }
 
+    renderSnapshotToolbar(snapshots);
     bindBackupListEvents();
+  }
+
+  /** 当前列表里的快照文件（新的在前，顺序由服务端给） */
+  function snapshotFiles() {
+    const files = Array.isArray(state.files) ? state.files : [];
+    return files.filter((f) => f.kind === 'snapshot');
+  }
+
+  /** 同步快照批量选择条：全选状态 / 已选份数 / 删除按钮可用性 */
+  function renderSnapshotToolbar(snapshots) {
+    if (!els) return;
+    const list = Array.isArray(snapshots) ? snapshots : snapshotFiles();
+    const total = list.length;
+    const picked = state.snapSelected.size;
+
+    if (els.snapToolbar) els.snapToolbar.hidden = total === 0;
+    if (els.snapCheckAll) {
+      els.snapCheckAll.disabled = total === 0;
+      els.snapCheckAll.checked = total > 0 && picked === total;
+      els.snapCheckAll.indeterminate = picked > 0 && picked < total;
+    }
+    if (els.snapCount) {
+      els.snapCount.textContent = picked > 0 ? `已选 ${picked} / ${total} 份` : `共 ${total} 份`;
+    }
+    if (els.btnSnapDelete) els.btnSnapDelete.disabled = picked === 0 || state.busy;
   }
 
   function bindBackupListEvents() {
@@ -359,6 +389,18 @@
     document.querySelectorAll('[data-snapshot-restore]').forEach((btn) => {
       btn.addEventListener('click', () => restoreSnapshot(btn.dataset.snapshotRestore));
     });
+
+    // 行内勾选：只更新选择集合，不重绘列表（避免把滚动位置 / 按钮焦点弄丢）
+    if (els.snapshotList) {
+      els.snapshotList.querySelectorAll('[data-snapshot-check]').forEach((box) => {
+        box.addEventListener('change', () => {
+          const name = box.dataset.snapshotCheck;
+          if (box.checked) state.snapSelected.add(name);
+          else state.snapSelected.delete(name);
+          renderSnapshotToolbar();
+        });
+      });
+    }
   }
 
   async function refreshBackupPanel() {
@@ -377,6 +419,9 @@
       state.files = [];
       console.warn('[Maintenance] 读取备份列表失败:', e);
     }
+    // 列表刷新后，已经不在列表里的名字不再算「选中」
+    const names = new Set(state.files.filter((f) => f.kind === 'snapshot').map((f) => f.name));
+    state.snapSelected.forEach((name) => { if (!names.has(name)) state.snapSelected.delete(name); });
     renderBackupLists();
     renderSummary();          // 备份目录路径在拿到列表后才知道，补一次
   }
@@ -397,6 +442,10 @@
     try {
       const res = await postJson(API.backupCreate, { tables, base: baseInfo() });
       await refreshBackupPanel();
+      // 整包备份成功 → 「有备无患」成就（标记只写一次，自动快照不算）
+      if (typeof Achievements !== 'undefined' && typeof Achievements.notifyBackup === 'function') {
+        Achievements.notifyBackup();
+      }
       const ok = await Dialog.confirm(
         `备份完成：${res.name}\n\n`
         + `四表：日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
@@ -433,9 +482,51 @@
     if (!ok) return;
     try {
       await postJson(API.backupDelete, { name });
+      state.snapSelected.delete(name);
       await refreshBackupPanel();
     } catch (e) {
       await Dialog.alert('删除失败：' + e.message);
+    }
+  }
+
+  /**
+   * 批量删除四表快照。
+   * 服务端逐个删，单个失败不影响其余；这里汇总成功数与失败原因。
+   */
+  async function deleteSnapshots(names) {
+    if (state.busy) return;
+    const list = Array.from(new Set((names || []).filter(Boolean)));
+    if (list.length === 0) return;
+
+    const preview = list.slice(0, 8).map((n) => `· ${n}`).join('\n');
+    const more = list.length > 8 ? `\n…等共 ${list.length} 份` : '';
+    const ok = await Dialog.confirm(
+      `确定删除选中的 ${list.length} 份快照？\n\n${preview}${more}\n\n`
+      + '快照删除后无法恢复；整包备份（.zip）不受影响。'
+    );
+    if (!ok) return;
+
+    state.busy = true;
+    renderSnapshotToolbar();
+    try {
+      const res = await postJson(API.backupDelete, { names: list });
+      state.snapSelected.clear();
+      await refreshBackupPanel();
+      const failed = Array.isArray(res.files) ? res.files.filter((f) => f.error) : [];
+      const deleted = Number(res.deleted) || 0;
+      if (failed.length > 0) {
+        await Dialog.alert(
+          `已删除 ${deleted} 份，${failed.length} 份删除失败：\n\n`
+          + failed.map((f) => `· ${f.name}：${f.error}`).join('\n')
+        );
+      } else if (deleted === 0) {
+        await Dialog.alert('这些快照已经不存在了，列表已刷新。');
+      }
+    } catch (e) {
+      await Dialog.alert('批量删除失败：' + e.message);
+    } finally {
+      state.busy = false;
+      renderSnapshotToolbar();
     }
   }
 
@@ -1043,6 +1134,10 @@
       backupDir: $('maint-backup-dir'),
       backupList: $('maint-backup-list'),
       snapshotList: $('maint-snapshot-list'),
+      snapToolbar: $('maint-snapshot-toolbar'),
+      snapCheckAll: $('maint-snapshot-check-all'),
+      snapCount: $('maint-snapshot-count'),
+      btnSnapDelete: $('btn-snapshot-batch-delete'),
       btnBackupCreate: $('btn-backup-create'),
       btnBackupSnapshot: $('btn-backup-snapshot'),
       btnBackupRestore: $('btn-backup-restore'),
@@ -1096,6 +1191,24 @@
 
     if (els.btnBackupCreate) els.btnBackupCreate.addEventListener('click', createPackage);
     if (els.btnBackupSnapshot) els.btnBackupSnapshot.addEventListener('click', saveSnapshot);
+
+    // 快照批量删除：全选只作用于当前列表里的快照，逐个勾选的状态存在 state.snapSelected
+    if (els.snapCheckAll) {
+      els.snapCheckAll.addEventListener('change', () => {
+        const list = snapshotFiles();
+        state.snapSelected.clear();
+        if (els.snapCheckAll.checked) list.forEach((f) => state.snapSelected.add(f.name));
+        if (els.snapshotList) {
+          els.snapshotList.querySelectorAll('[data-snapshot-check]').forEach((box) => {
+            box.checked = state.snapSelected.has(box.dataset.snapshotCheck);
+          });
+        }
+        renderSnapshotToolbar(list);
+      });
+    }
+    if (els.btnSnapDelete) {
+      els.btnSnapDelete.addEventListener('click', () => deleteSnapshots(Array.from(state.snapSelected)));
+    }
     if (els.btnBackupRestore && els.restoreFile) {
       els.btnBackupRestore.addEventListener('click', () => els.restoreFile.click());
       els.restoreFile.addEventListener('change', async (e) => {

@@ -14,7 +14,7 @@
  *   4. 截断提示只在真的被截断时出现，且条数与引擎 cap 一致；
  *   5. 所有外部数据一律经 textContent 赋值 —— 网点名里的 <img onerror>
  *      不会变成 DOM 节点（XSS 回归）；
- *   6. 三个日志区默认折叠、作业启动时自动展开（走真实的按钮点击链路）。
+ *   6. 共用的一份运行日志默认折叠、作业启动时也不自动展开（走真实的按钮点击链路）。
  *
  * 用法: node scripts/test-report-modal.js
  */
@@ -1066,24 +1066,25 @@ function buildLogPanel(doc, preId) {
 async function testLogPanelAndCompareFlow(doc, Page) {
   console.log('\n[5] 日志折叠与「开始对比」端到端接线');
 
-  const panels = {};
-  for (const id of ['crawl-log', 'compare-log', 'cross-log']) panels[id] = buildLogPanel(doc, id);
+  // 三个面板共用页面底部的一份「运行日志」（id: crawler-log），只注册这一个
+  const logPanel = buildLogPanel(doc, 'crawler-log');
 
   Page.init();
   check('init() 不抛错', true);
 
-  for (const id of Object.keys(panels)) {
-    const { title, pre } = panels[id];
-    check(`${id}: 标题被标记为可折叠`, title.classList.contains('collapsible'));
-    eq(`${id}: 默认折叠`, pre.style.display, 'none');
-    eq(`${id}: 箭头为 ▸`, findOne(title, 'collapse-arrow').textContent, '▸');
+  {
+    const { title, pre } = logPanel;
+    check('日志标题被标记为可折叠', title.classList.contains('collapsible'));
+    eq('日志默认折叠', pre.style.display, 'none');
+    eq('日志箭头为 ▸', findOne(title, 'collapse-arrow').textContent, '▸');
     const hint = findOne(title, 'log-hint');
-    check(`${id}: 标题上有日志摘要位`, !!hint);
-    eq(`${id}: 摘要初始为空`, hint && hint.textContent, '');
+    check('日志标题上有摘要位', !!hint);
+    eq('日志摘要初始为空', hint && hint.textContent, '');
     // 手动展开/收起
     clickHeader(title);
-    eq(`${id}: 点击标题可展开`, pre.style.display, 'block');
+    eq('点击日志标题可展开', pre.style.display, 'block');
     clickHeader(title);
+    eq('再点一次收起', pre.style.display, 'none');
   }
 
   // ---- 点「开始对比」→ 走 runJob 全链路 ----
@@ -1108,15 +1109,14 @@ async function testLogPanelAndCompareFlow(doc, Page) {
     };
   };
 
-  const cmpLog = panels['compare-log'];
   doc.getElementById('btn-compare-start').fire('click', { target: doc.getElementById('btn-compare-start') });
   for (let i = 0; i < 8; i++) await settle();
 
   eq('轮询到一次状态', statusCalls, 1);
-  eq('作业启动后日志自动展开', cmpLog.pre.style.display, 'block');
-  eq('日志写入了两行', cmpLog.pre.textContent.split('\n').length, 2);
+  eq('作业启动后日志仍保持收起', logPanel.pre.style.display, 'none');
+  eq('日志写入了两行', logPanel.pre.textContent.split('\n').length, 2);
   eq('标题摘要显示最新一行（行首缩进已被 trim）',
-    findOne(cmpLog.title, 'log-hint').textContent,
+    findOne(logPanel.title, 'log-hint').textContent,
     ' 对比报告已保存: D:\\x\\compare_report_1.txt');
 
   // 弹窗应已自动打开

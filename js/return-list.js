@@ -814,6 +814,8 @@
     openForm: (rec) => openForm(rec || null),
     closeForm: () => closeForm(),
     closeDetail: () => closeDetail(),
+    // 全局搜索命中某条退信时直接打开详情（按 id 取最新数据）
+    openDetail: (id) => openDetail(id),
     setSort: (key, dir) => {
       if (key) sortKey = key;
       if (dir) sortDir = dir === 'asc' ? 'asc' : 'desc';

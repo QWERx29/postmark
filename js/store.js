@@ -10,14 +10,14 @@
  *   city: string,         // 市名
  *   district: string,     // 县/区/县级市名
  *   postOffice: string,   // 邮局名称
- *   status: string,       // 邮局类型/状态: 'open'=营业 | 'delivery'=投递部 | 'closed'=已撤销 | 'themed'=主题邮局 | 'temporary'=临时邮局
+ *   status: string,       // 邮局类型/状态: 'open'=营业 | 'delivery'=投递部 | 'closed'=已撤销 | 'themed'=主题邮局 | 'temporary'=临时邮局 | 'fake'=假邮局（营业但不在参考库）
  *   postalCode: string,   // 邮政编码 (6位)
  *   institutionCode: string, // 机构号 (主键，8位数字，可手动编辑)
  *   origInstCode: string, // 可选：原始机构号（机构号被人工校正前、11185 里能查到的号），只用来查坐标
  *   latitude: number,     // 可选：11185 网点纬度（与 geo/ 下的地图同为国内坐标系，直接叠加）
  *   longitude: number,    // 可选：11185 网点经度；与 latitude 成对出现，缺一个即视为没有
  *   coordCheckedAt: string, // 可选：坐标核验时间（ISO 时间戳，随机构号查询写入）
- *   coordSource: string,  // 可选：坐标来源 'lookup'=11185 查询 | 'manual'=手填
+ *   coordSource: string,  // 可选：坐标来源 'lookup'=11185 查询 | 'manual'=手填 | 'amap'=高德候选
  *   cancelDate: string,   // 盖销日期 YYYY.MM.DD.HH
  *   stamps: Array<{number: string, material: string}>, // 每把日戳：戳号 + 材质
  *                        //   number 为空串表示「无戳号」
@@ -228,9 +228,9 @@ function normalizeCoords(record) {
   const at = String(record.coordCheckedAt == null ? '' : record.coordCheckedAt).trim();
   if (at) record.coordCheckedAt = at;
   else delete record.coordCheckedAt;
-  // 来源只认这两个值；旧数据没有就留空，不猜
+  // 来源只认这三个值；旧数据没有就留空，不猜
   const source = String(record.coordSource == null ? '' : record.coordSource).trim();
-  if (source === 'lookup' || source === 'manual') record.coordSource = source;
+  if (source === 'lookup' || source === 'manual' || source === 'amap') record.coordSource = source;
   else delete record.coordSource;
   return coords;
 }
@@ -471,9 +471,10 @@ const RecordStore = {
   // CRUD
   // ==========================================================
 
-  // 机构号不再由本地生成：旧实现按「邮编 + 随机位 + 校验位」造号，与真实机构号无关。
-  // 现在一律按网点名称查 11185（js/form.js 录入时查、js/app.js 导入前查），
-  // 查不到的记录留空并标 instCodePending，进待核清单。见 TODO.md「机构号」。
+  // 机构号不在这里生成：一律按网点名称查 11185（js/form.js 录入时查、js/app.js 导入前查），
+  // 查不到的记录留空并标 instCodePending，进待核清单。
+  // 唯一的例外是录入表单保存时：按名称查不到就用邮编生成一个兜底码并标待核
+  // （js/form.js 的 buildFallbackInstCode），保证网点能存进去，事后再纠正。
 
   /** 获取所有记录 */
   getAll() {
@@ -891,7 +892,11 @@ const RecordStore = {
     };
   },
 
-  /** 按省份聚合统计 (仅统计营业中的邮局，用于完成率计算) */
+  /**
+   * 按省份聚合统计（用于参考库完成率）。
+   * 只统计状态为「营业」的记录：假邮局虽然营业，但不在参考库，不能进分子；
+   * 已撤销、主题 / 临时邮局同理。
+   */
   getProvinceStats() {
     const records = this._load().filter(r => r.status === 'open');
     const map = {};
@@ -903,7 +908,7 @@ const RecordStore = {
     return map;
   },
 
-  /** 按城市聚合统计 (仅统计营业中的邮局，用于完成率计算) */
+  /** 按城市聚合统计（用于参考库完成率，口径同 getProvinceStats） */
   getCityStats(provinceName) {
     const records = (provinceName
       ? this._load().filter(r => r.province === provinceName)
@@ -916,9 +921,17 @@ const RecordStore = {
     return map;
   },
 
-  /** 按区县聚合统计（直辖市用，仅统计营业中的邮局） */
-  getDistrictStats(provinceName) {
-    const records = this._load().filter(r => r.province === provinceName && r.status === 'open');
+  /**
+   * 按区县聚合统计（直辖市 / 市级地图用，口径同 getProvinceStats）。
+   * @param {string} provinceName
+   * @param {string} [cityName] 传入时只统计该市；直辖市传空即可
+   */
+  getDistrictStats(provinceName, cityName) {
+    const records = this._load().filter(r =>
+      r.status === 'open'
+      && (!provinceName || r.province === provinceName)
+      && (!cityName || r.city === cityName)
+    );
     const map = {};
     records.forEach(r => {
       const key = r.district || r.city;

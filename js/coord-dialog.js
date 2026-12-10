@@ -8,12 +8,16 @@
  *   - 网点分布页 → 未定位记录 → 点一条
  *   - 记录详情 → 「定位」按钮
  *
- * 两种补法（可以只用其中一种）：
+ * 三种补法（可以只用其中一种）：
  *   1. 原始号码：机构号被人工校正过、11185 按号查不到时，填 11185 里能查到的
  *      原始号码，按号查一次坐标；
- *   2. 直接填经纬度。
+ *   2. 直接填经纬度；
+ *   3. 高德查找：用记录的省 / 市 / 区县 + 搜索词在高德地图里找候选 POI
+ *      （或退到地理编码），点一条候选填入经纬度。搜索词默认是网点名称；
+ *      假邮局默认加「中国邮政储蓄银行」，用户也可以改成地址或其它名称。
+ *      高德只给候选，保存前请核对；写入时 coordSource 记为 'amap'。
  *
- * 依赖: RecordStore、OrgCode、Dialog（弹窗样式复用 index.html 的 .modal-overlay）
+ * 依赖: RecordStore、OrgCode、AmapMap（可选）、Dialog（弹窗样式复用 index.html 的 .modal-overlay）
  */
 
 const CoordDialog = (function () {
@@ -25,6 +29,7 @@ const CoordDialog = (function () {
   let current = null;        // { record, onSaved }
   let prevOverflow = '';
   let lookupFilled = false;  // 坐标是不是「按号查」填进来的
+  let amapFilled = false;    // 坐标是不是「高德候选」填进来的
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -52,6 +57,7 @@ const CoordDialog = (function () {
   function sourceLabel(record) {
     if (record && record.coordSource === 'manual') return '手填';
     if (record && record.coordSource === 'lookup') return '11185';
+    if (record && record.coordSource === 'amap') return '高德匹配';
     return '';
   }
 
@@ -75,6 +81,8 @@ const CoordDialog = (function () {
     const office = $('coord-office');
     const status = $('coord-status');
     const orig = $('coord-orig-code');
+    const amapKeyword = $('coord-amap-keyword');
+    const amapHint = $('coord-amap-hint');
     const lat = $('coord-latitude');
     const lng = $('coord-longitude');
 
@@ -89,11 +97,26 @@ const CoordDialog = (function () {
 
     if (orig) orig.value = record.origInstCode || '';
 
+    // 高德搜索词：普通网点默认用名称；假邮局默认加「中国邮政储蓄银行」，
+    // 用户也可以直接改成地址或别的地标再查。
+    if (amapKeyword) {
+      amapKeyword.value = (typeof AmapMap !== 'undefined' && typeof AmapMap.suggestKeyword === 'function')
+        ? AmapMap.suggestKeyword(record)
+        : String(record.postOffice || '');
+    }
+    if (amapHint) {
+      amapHint.textContent = record.status === 'fake'
+        ? '假邮局默认用「中国邮政储蓄银行 + 网点名」，也可以直接输入地址或其他名称。'
+        : '留空则用网点名称；也可以直接输入地址或地标。';
+    }
+
     const coords = coordsOf(record);
     if (lat) lat.value = coords ? String(Number(coords.latitude.toFixed(6))) : '';
     if (lng) lng.value = coords ? String(Number(coords.longitude.toFixed(6))) : '';
 
     lookupFilled = false;
+    amapFilled = false;
+    renderAmapResults([]);
     setHint('坐标只用于地图定位，不在记录里显示。');
   }
 
@@ -142,6 +165,8 @@ const CoordDialog = (function () {
         if ($('coord-latitude')) $('coord-latitude').value = String(Number(lat.toFixed(6)));
         if ($('coord-longitude')) $('coord-longitude').value = String(Number(lng.toFixed(6)));
         lookupFilled = true;
+        amapFilled = false;
+        renderAmapResults([]);
         setHint(`已按 ${code} 查到坐标，保存后生效。`);
       } else if (res && res.ok === false && res.message) {
         setHint(`${res.message}；可以直接填经纬度。`);
@@ -153,6 +178,106 @@ const CoordDialog = (function () {
     } finally {
       btn.disabled = false;
       btn.textContent = label;
+    }
+  }
+
+  function distanceText(meters) {
+    const m = Number(meters);
+    if (!Number.isFinite(m) || m <= 0) return '';
+    return m >= 1000 ? `约 ${(m / 1000).toFixed(1)} 公里` : `约 ${Math.round(m)} 米`;
+  }
+
+  /** 渲染高德候选列表；用 DOM 拼节点，不把高德返回的文字直接塞 innerHTML */
+  function renderAmapResults(candidates) {
+    const box = $('coord-amap-results');
+    if (!box) return;
+
+    box.innerHTML = '';
+    const list = Array.isArray(candidates) ? candidates : [];
+    if (list.length === 0) {
+      box.hidden = true;
+      return;
+    }
+
+    list.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'omap-item';
+
+      const name = document.createElement('span');
+      name.className = 'omap-item-name';
+      name.textContent = item.name || '未命名候选';
+
+      const meta = document.createElement('span');
+      meta.className = 'omap-item-meta';
+      const sourceText = item.source === 'geocode'
+        ? '地址定位（近似）'
+        : (item.kind === 'bank' ? '高德 POI · 储蓄银行' : '高德 POI');
+      meta.textContent = [
+        item.address || '',
+        distanceText(item.distance),
+        sourceText,
+      ].filter(Boolean).join(' · ');
+
+      btn.appendChild(name);
+      btn.appendChild(meta);
+      btn.addEventListener('click', () => applyAmapCandidate(item));
+      box.appendChild(btn);
+    });
+
+    box.hidden = false;
+  }
+
+  function applyAmapCandidate(candidate) {
+    if (!candidate) return;
+    const lat = Number(candidate.lat);
+    const lng = Number(candidate.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    if ($('coord-latitude')) $('coord-latitude').value = String(Number(lat.toFixed(6)));
+    if ($('coord-longitude')) $('coord-longitude').value = String(Number(lng.toFixed(6)));
+    lookupFilled = false;
+    amapFilled = true;
+    setHint(`已填入高德候选「${candidate.name}」，请核对后保存。`);
+  }
+
+  async function amapLookup() {
+    if (!current) return;
+    if (typeof AmapMap === 'undefined' || typeof AmapMap.searchPostOffice !== 'function') {
+      setHint('高德模块未加载，可以直接填经纬度。');
+      return;
+    }
+
+    const btn = $('coord-amap');
+    const label = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '查询中…';
+    }
+    const keywordInput = $('coord-amap-keyword');
+    const keyword = keywordInput ? keywordInput.value.trim() : '';
+    setHint(keyword ? `正在用「${keyword}」查高德…` : '正在用网点名称查高德…');
+    renderAmapResults([]);
+
+    try {
+      const res = await AmapMap.searchPostOffice(current.record, { keyword });
+      if (!res || !res.ok) {
+        setHint((res && res.message) || '高德查询失败，可以直接填经纬度。');
+        return;
+      }
+      renderAmapResults(res.candidates || []);
+      if (res.candidates && res.candidates.length) {
+        setHint('点一条高德候选填入经纬度，核对后保存。');
+      } else {
+        setHint(res.message || '高德没有找到匹配的网点，可以直接填经纬度。');
+      }
+    } catch (e) {
+      setHint('高德查询失败（网络或接口异常），可以直接填经纬度。');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
     }
   }
 
@@ -189,7 +314,7 @@ const CoordDialog = (function () {
         : new Date().toISOString();
       patch.coordSource = unchanged && record.coordSource
         ? record.coordSource
-        : (lookupFilled ? 'lookup' : 'manual');
+        : (lookupFilled ? 'lookup' : (amapFilled ? 'amap' : 'manual'));
     }
 
     const updated = RecordStore.update(record.id, patch);
@@ -208,6 +333,8 @@ const CoordDialog = (function () {
     if ($('coord-latitude')) $('coord-latitude').value = '';
     if ($('coord-longitude')) $('coord-longitude').value = '';
     lookupFilled = false;
+    amapFilled = false;
+    renderAmapResults([]);
     setHint('保存后将清除这条记录的坐标。');
   }
 
@@ -223,14 +350,27 @@ const CoordDialog = (function () {
     $('coord-save').addEventListener('click', save);
     $('coord-clear').addEventListener('click', clearFields);
     $('coord-lookup').addEventListener('click', lookupByCode);
+    const amapBtn = $('coord-amap');
+    if (amapBtn) amapBtn.addEventListener('click', amapLookup);
+    const amapKeyword = $('coord-amap-keyword');
+    if (amapKeyword) {
+      amapKeyword.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        amapLookup();
+      });
+      // 改了搜索词，上一次的候选就不再对应当前条件，先清掉
+      amapKeyword.addEventListener('input', () => renderAmapResults([]));
+    }
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close();
     });
-    // 手改坐标后不再算「按号查到的」
+    // 手改坐标后不再算「按号查到」或「高德候选」
     [$('coord-latitude'), $('coord-longitude')].forEach((el) => {
       if (!el) return;
       el.addEventListener('input', () => {
         lookupFilled = false;
+        amapFilled = false;
         setHint('坐标只用于地图定位，不在记录里显示。');
       });
     });

@@ -35,6 +35,7 @@ const StatisticsPage = (function () {
     { key: 'delivery',  label: '投递部',   color: '#5c6bc0' },
     { key: 'themed',    label: '主题邮局', color: '#26a69a' },
     { key: 'temporary', label: '临时邮局', color: '#ffa726' },
+    { key: 'fake',      label: '假邮局',   color: '#8e24aa' },
     { key: 'closed',    label: '已撤销',   color: '#b0bec5' },
     { key: 'other',     label: '其他',     color: '#8d6e63' },
   ];
@@ -317,6 +318,7 @@ const StatisticsPage = (function () {
     const statusCount = new Map();
     const materialCount = new Map();
     const stampCount = new Map();
+    const kindCount = new Map();
     const hourCount = new Array(24).fill(0);
     const dayCount = new Map();
     const monthRecordCount = new Map();
@@ -331,6 +333,7 @@ const StatisticsPage = (function () {
 
     let photoTotal = 0;
     let photoRecords = 0;
+    let photoUnlabeled = 0;
     let scenicTotal = 0;
     let scenicRecords = 0;
     let datedRecords = 0;
@@ -352,7 +355,8 @@ const StatisticsPage = (function () {
 
       const statusKey = RECORD_STATUS_KEYS.has(r.status) ? r.status : 'other';
       statusCount.set(statusKey, (statusCount.get(statusKey) || 0) + 1);
-      // 与首页排名口径一致：完成率只统计营业中、且填了省份的网点
+      // 与首页排名口径一致：完成率只统计状态为「营业」且填了省份的网点；
+      // 假邮局虽然营业但不在参考库，不能进分子。
       if (r.status === 'open' && province !== '未填写') openRecords++;
 
       // 材质与戳号绑定：按「把」统计，一把日戳一个材质
@@ -384,6 +388,17 @@ const StatisticsPage = (function () {
       const photos = Array.isArray(r.photos) ? r.photos.filter(Boolean) : [];
       photoTotal += photos.length;
       if (photos.length) photoRecords++;
+      // 戳种构成：按照片上标记的六类戳计数，没标记的单列一项
+      photos.forEach((relPath) => {
+        let kind = '';
+        try {
+          if (typeof PhotoKind !== 'undefined' && PhotoKind.idOf) {
+            kind = PhotoKind.idOf(r.photoKinds, relPath) || '';
+          }
+        } catch (e) { kind = ''; }
+        if (kind) kindCount.set(kind, (kindCount.get(kind) || 0) + 1);
+        else photoUnlabeled++;
+      });
 
       const scenic = Array.isArray(r.scenicNames) ? r.scenicNames.filter(Boolean) : [];
       scenicTotal += scenic.length;
@@ -435,11 +450,11 @@ const StatisticsPage = (function () {
     return {
       records, meters, mails, returns, ranking,
       provinceSet, citySet, districtSet,
-      provinceCount, statusCount, materialCount, stampCount,
+      provinceCount, statusCount, materialCount, stampCount, kindCount,
       hourCount, dayCount, monthRecordCount, monthMeterCount,
       meterProvinces, meterModelCount,
       mailStatusCount, returnCountries, returnStageCount,
-      photoTotal, photoRecords, scenicTotal, scenicRecords,
+      photoTotal, photoRecords, photoUnlabeled, scenicTotal, scenicRecords,
       datedRecords,
       monthAddedRecords, monthAddedMeters,
       collectedOpen: openRecords, totalPostal, coveragePct,
@@ -521,7 +536,7 @@ const StatisticsPage = (function () {
   // ============================================================
   const PANEL_CHART_KEYS = {
     overview: ['province', 'trend', 'geomap', 'calendar'],
-    postmark: ['status', 'material', 'stamp', 'hour', 'gauge', 'meter'],
+    postmark: ['status', 'material', 'kinds', 'stamp', 'hour', 'gauge', 'meter'],
     mail: ['mail', 'return'],
     province: ['prov-district', 'prov-trend', 'prov-status', 'prov-stamp'],
   };
@@ -1218,6 +1233,75 @@ const StatisticsPage = (function () {
   }
 
   // ============================================================
+  // 戳种构成（六类戳环形图）
+  // ============================================================
+  function renderKinds(data) {
+    const kinds = (typeof PhotoKind !== 'undefined' && Array.isArray(PhotoKind.KINDS))
+      ? PhotoKind.KINDS
+      : [];
+
+    const items = kinds
+      .map(kind => ({
+        name: kind.short,
+        value: data.kindCount.get(kind.id) || 0,
+        itemStyle: { color: kind.color },
+      }))
+      .filter(d => d.value > 0);
+
+    if (data.photoUnlabeled > 0) {
+      items.push({
+        name: '未标记',
+        value: data.photoUnlabeled,
+        itemStyle: { color: '#b0bec5' },
+      });
+    }
+
+    const total = items.reduce((sum, d) => sum + d.value, 0);
+    setText('stat-kinds-note', total ? `按邮戳图片 · ${fmtNum(total)} 张` : '');
+
+    if (!total) {
+      setChart('kinds', emptyOption('还没有邮戳图片'));
+      return;
+    }
+
+    setChart('kinds', {
+      tooltip: {
+        trigger: 'item',
+        renderMode: 'richText',
+        confine: true,
+        formatter: '{b}: {c} 张 ({d}%)',
+      },
+      title: {
+        text: fmtNum(total),
+        subtext: '张图片',
+        left: 'center',
+        top: '34%',
+        textAlign: 'center',
+        textStyle: { fontSize: 22, color: ChartTheme.color('text'), fontWeight: 700 },
+        subtextStyle: { fontSize: 11, color: ChartTheme.color('text5') },
+      },
+      legend: {
+        bottom: 0,
+        left: 'center',
+        type: 'scroll',
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: ChartTheme.color('text3'), fontSize: 11 },
+      },
+      series: [{
+        type: 'pie',
+        radius: ['44%', '66%'],
+        center: ['50%', '44%'],
+        avoidLabelOverlap: true,
+        itemStyle: { borderColor: ChartTheme.color('border'), borderWidth: 2 },
+        label: { color: ChartTheme.color('text3'), fontSize: 11, formatter: '{b}\n{c}' },
+        labelLine: { length: 8, length2: 8, lineStyle: { color: ChartTheme.color('axis') } },
+        data: items,
+      }],
+    });
+  }
+
+  // ============================================================
   // 戳号使用频次（横向柱状图）
   // ============================================================
   function renderStamp(data) {
@@ -1623,7 +1707,7 @@ const StatisticsPage = (function () {
     });
 
     const areaBody = $('stat-prov-area-body');
-    if (areaBody) areaBody.innerHTML = tableEmptyRow(12, '暂无分省数据');
+    if (areaBody) areaBody.innerHTML = tableEmptyRow(13, '暂无分省数据');
     const stampBody = $('stat-prov-stamp-body');
     if (stampBody) stampBody.innerHTML = tableEmptyRow(5, '暂无分省数据');
     const monthBody = $('stat-prov-month-body');
@@ -1949,6 +2033,7 @@ const StatisticsPage = (function () {
           delivery: 0,
           themedTemp: 0,
           closed: 0,
+          fake: 0,
           misc: 0,
           meters: 0,
           photos: 0,
@@ -1986,6 +2071,7 @@ const StatisticsPage = (function () {
       if (status === 'open') district.open++;
       else if (status === 'delivery') district.delivery++;
       else if (status === 'closed') district.closed++;
+      else if (status === 'fake') district.fake++;
       else if (status === 'themed' || status === 'temporary') district.themedTemp++;
       else district.misc++;
       district.photos += photos.length;
@@ -2095,7 +2181,7 @@ const StatisticsPage = (function () {
     const districtBody = $('stat-prov-area-body');
     if (districtBody) {
       districtBody.innerHTML = !hasProvinceData
-        ? tableEmptyRow(12, '暂无分省数据')
+        ? tableEmptyRow(13, '暂无分省数据')
         : districtRows.map(d => `
           <tr>
             <td>${escapeHtml(d.name)}</td>
@@ -2106,6 +2192,7 @@ const StatisticsPage = (function () {
             <td>${fmtNum(d.delivery)}</td>
             <td>${fmtNum(d.themedTemp)}</td>
             <td>${fmtNum(d.closed)}</td>
+            <td>${fmtNum(d.fake)}</td>
             <td>${fmtNum(d.misc)}</td>
             <td>${fmtNum(d.meters)}</td>
             <td>${fmtNum(d.photos)}</td>
@@ -2258,6 +2345,7 @@ const StatisticsPage = (function () {
     renderCalendar(data);
     renderStatus(data);
     renderMaterial(data);
+    renderKinds(data);
     renderStamp(data);
     renderHour(data);
     renderGauge(data);
@@ -2301,6 +2389,20 @@ const StatisticsPage = (function () {
     }
   }
 
+  // ============================================================
+  // 年度总结入口
+  // ------------------------------------------------------------
+  // 统计页不重复实现一份年度汇总：把当前日历选中的年份带过去，
+  // 由 app.js 收起统计页并打开成就页的「年度总结」tab。
+  // ============================================================
+  function openYearSummary() {
+    const select = $('stat-calendar-year');
+    const year = select && select.value ? select.value : String(new Date().getFullYear());
+    window.dispatchEvent(new CustomEvent('postmark-open-year-summary', {
+      detail: { year },
+    }));
+  }
+
   function bindEvents() {
     // 收集目标：输入后立即保存；页面可见时同步进度与趋势目标线
     const annualInput = $('stat-goal-annual');
@@ -2323,6 +2425,12 @@ const StatisticsPage = (function () {
     if (exportBtn && !exportBtn.dataset.bound) {
       exportBtn.dataset.bound = '1';
       exportBtn.addEventListener('click', exportActiveCharts);
+    }
+
+    const yearBtn = $('btn-statistics-year');
+    if (yearBtn && !yearBtn.dataset.bound) {
+      yearBtn.dataset.bound = '1';
+      yearBtn.addEventListener('click', openYearSummary);
     }
 
     // 地图点位弹窗

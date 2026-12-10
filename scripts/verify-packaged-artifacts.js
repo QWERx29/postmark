@@ -191,7 +191,10 @@ async function main() {
     readApp('uprins.js').includes('parseLabeledMachineStamp') &&
     readApp('uprins.js').includes('parseSlashMachineStamp') &&
     readApp('uprins.js').includes('parseMachineStampToken') &&
-    readApp('uprins.js').includes('detectImageMime'),
+    readApp('uprins.js').includes('detectImageMime') &&
+    readApp('uprins.js').includes('parseHzrxsmLink') &&
+    readApp('uprins.js').includes('formatCents') &&
+    readApp('uprins.js').includes('GetBackImage'),
     '疑似陈旧构建：请重新 npm run build');
   check('打包的机戳查询页面含图片展示区',
     packedHtml.includes('tool-uprins-image-wrap') &&

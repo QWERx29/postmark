@@ -193,6 +193,35 @@ const GeoPoints = (function () {
     return { name: String(props.name || target), adcode: String(props.adcode) };
   }
 
+  /** 已注册地图的 GeoJSON（echarts.getMap 在不同版本里可能直接给 geoJson） */
+  function mapGeoJson(mapName) {
+    if (typeof echarts === 'undefined' || typeof echarts.getMap !== 'function') return null;
+    const item = echarts.getMap(String(mapName || ''));
+    if (!item) return null;
+    return item.geoJson || item;
+  }
+
+  /** 地图里的下级区域名：省图给地市、市图给区县 */
+  function mapFeatureNames(mapName) {
+    const geo = mapGeoJson(mapName);
+    return ((geo && geo.features) || [])
+      .map((f) => clean(f && f.properties && f.properties.name))
+      .filter(Boolean);
+  }
+
+  /** 在指定地图里按区域名找下级区域 { name, adcode }（逐级下钻用） */
+  function regionByRegionName(mapName, name) {
+    const geo = mapGeoJson(mapName);
+    const target = clean(name);
+    if (!geo || !target) return null;
+    const feature = (geo.features || []).find((f) => {
+      return clean(f && f.properties && f.properties.name) === target;
+    });
+    const props = (feature && feature.properties) || {};
+    if (!props.adcode) return null;
+    return { name: String(props.name || target), adcode: String(props.adcode) };
+  }
+
   /**
    * 记录 → 地图点位。
    * @param {Array<object>} records
@@ -287,5 +316,13 @@ const GeoPoints = (function () {
     return points;
   }
 
-  return { build, ensureChinaMap, ensureProvinceMap, provinceByRegionName };
+  return {
+    build,
+    ensureChinaMap,
+    ensureProvinceMap,
+    provinceByRegionName,
+    mapGeoJson,
+    mapFeatureNames,
+    regionByRegionName,
+  };
 })();

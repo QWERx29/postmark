@@ -126,6 +126,7 @@
 
   /** 把一段日志折叠起来，标题右侧显示行数与最新一行 */
   function registerLog(logEl) {
+    if (!logEl) return;
     const title = logEl.previousElementSibling;
     if (!title || !title.classList.contains('tool-section-title')) return;
 
@@ -133,7 +134,7 @@
     hint.className = 'log-hint';
     title.appendChild(hint);
 
-    // 默认收起：长时间抓取时日志会很长，需要时点开即可
+    // 默认收起，且作业开始时不自动展开：日志可能很长，需要明细时点标题
     const ctl = makeCollapsible(title, logEl, { open: false });
     ctl.hint = hint;
     logPanels.set(logEl, ctl);
@@ -163,10 +164,19 @@
     activeJob = null;
   }
 
+  /** 日志标题上的作业标签：如「爬取数据 · 运行中」 */
+  function setLogJob(label, state) {
+    const el = $('crawler-log-job');
+    if (!el) return;
+    const text = String(label || '').trim();
+    el.textContent = text ? (state ? `${text} · ${state}` : text) : '尚未运行';
+  }
+
   /**
    * 启动作业并轮询到结束。
    * @param {object} cfg
    * @param {object} cfg.body         POST /api/crawl/start 的请求体
+   * @param {string} cfg.jobLabel     写进日志标题的作业名（三个面板共用一份日志）
    * @param {HTMLElement} cfg.logEl   日志区
    * @param {HTMLElement} cfg.statusEl 状态文字
    * @param {Function} [cfg.onProgress] (progress) => void
@@ -175,11 +185,9 @@
   async function runJob(cfg) {
     stopPolling();
     clearLog(cfg.logEl);
+    setLogJob(cfg.jobLabel, '运行中');
 
-    // 作业一开始就把日志摊开，收起状态下用户只看得到标题上的摘要
-    const logCtl = logPanels.get(cfg.logEl);
-    if (logCtl) logCtl.setOpen(true);
-
+    // 日志保持默认收起：进度看状态文字 / 进度条 / 标题上的最新一行，需要明细时点标题展开
     let started;
     try {
       const res = await fetch('/api/crawl/start', {
@@ -192,6 +200,7 @@
     } catch (e) {
       setStatus(cfg.statusEl, '启动失败: ' + e.message, '#d93025');
       appendLog(cfg.logEl, ['[错误] 启动失败: ' + e.message]);
+      setLogJob(cfg.jobLabel, '启动失败');
       if (cfg.onDone) cfg.onDone(null);
       return;
     }
@@ -212,6 +221,7 @@
         );
         if (res.status === 404) {
           setStatus(cfg.statusEl, '作业已过期', '#d93025');
+          setLogJob(cfg.jobLabel, '作业已过期');
           stopPolling();
           if (cfg.onDone) cfg.onDone(null);
           return;
@@ -237,10 +247,13 @@
       const elapsed = (st.elapsedMs / 1000).toFixed(1);
       if (st.state === 'done') {
         setStatus(cfg.statusEl, `完成（${elapsed}s）`, '#00991A');
+        setLogJob(cfg.jobLabel, '完成');
       } else if (st.state === 'cancelled') {
         setStatus(cfg.statusEl, '已取消', '#fa8c16');
+        setLogJob(cfg.jobLabel, '已取消');
       } else {
         setStatus(cfg.statusEl, '失败: ' + (st.error || '未知错误'), '#d93025');
+        setLogJob(cfg.jobLabel, '失败');
       }
       if (cfg.onDone) cfg.onDone(st);
     };
@@ -277,6 +290,7 @@
       provinceList = Array.isArray(list) ? list : [];
     } catch (e) {
       $('crawl-province-list').textContent = '省份列表加载失败: ' + e.message;
+      renderSummaries();
       return;
     }
 
@@ -313,7 +327,11 @@
     [$('crawl-province-list'), $('cross-province-list')].forEach(box => {
       box.addEventListener('change', updateProvinceCount);
     });
-    updateProvinceCount();
+    // 省份表到位后才能按名字还原上次的勾选
+    ensureSettings();
+    syncCrawlForm();
+    syncCrossForm();
+    renderSummaries();
     provincesLoaded = true;
   }
 
@@ -341,36 +359,392 @@
   }
 
   // ============================================================
+  // 设置：数据来源 / 省份 / 抓取节奏（保存在本机）
+  // ============================================================
+  // 页面上只留一份只读摘要，具体项都在「设置」弹窗里改；
+  // 点「保存」才写 localStorage，下次打开「数据抓取」页自动恢复。
+
+  /** localStorage 键 */
+  const SETTINGS_KEY = 'postmark_crawler_settings';
+
+  /** 抓取面板的出厂设置；省份 null = 全选（省份表以后加省份也能自动带上） */
+  const CRAWL_DEFAULTS = {
+    doPost: true,
+    doSpb: true,
+    provinces: null,
+    delay: 1,
+    interDelay: 1,
+    spbConcurrency: SPB_CONCURRENCY_DEFAULT,
+  };
+
+  /** 横向对比面板的出厂设置；省份空数组 = 不限定，由引擎自动扫描 */
+  const CROSS_DEFAULTS = {
+    useBase: false,
+    provinces: [],
+  };
+
+  /** 数值项的取值范围（与输入框的 min / max 一致），越界时夹到边界 */
+  const NUM_RULES = {
+    delay: { min: 0, max: 30, def: CRAWL_DEFAULTS.delay },
+    interDelay: { min: 0, max: 60, def: CRAWL_DEFAULTS.interDelay },
+    spbConcurrency: { min: 1, max: SPB_CONCURRENCY_MAX, def: SPB_CONCURRENCY_DEFAULT, int: true },
+  };
+
+  /** 当前设置：内存里的唯一副本，控件与摘要都从它派生 */
+  let settings = null;
+  /** 两个设置弹窗的开关状态（Esc / 遮罩 / 取消都要把控件还原） */
+  const settingsOpen = { crawl: false, cross: false };
+  let prevBodyOverflow = '';
+
+  function clampNumber(value, rule) {
+    // 空输入框按「没填」处理：Number('') 是 0，不能让它悄悄变成 0 秒
+    const text = String(value == null ? '' : value).trim();
+    if (text === '') return rule.def;
+    let n = Number(text);
+    if (!Number.isFinite(n)) return rule.def;
+    if (rule.int) n = Math.round(n);
+    return Math.min(rule.max, Math.max(rule.min, n));
+  }
+
+  function normalizeNameList(value) {
+    return Array.isArray(value)
+      ? value.map((v) => String(v == null ? '' : v).trim()).filter(Boolean)
+      : null;
+  }
+
+  /** 把 localStorage 里的内容（可能是旧版本 / 脏数据）规整成完整设置 */
+  function normalizeSettings(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const crawl = src.crawl && typeof src.crawl === 'object' ? src.crawl : {};
+    const cross = src.cross && typeof src.cross === 'object' ? src.cross : {};
+    return {
+      crawl: {
+        doPost: crawl.doPost !== false,
+        doSpb: crawl.doSpb !== false,
+        provinces: normalizeNameList(crawl.provinces),
+        delay: clampNumber(crawl.delay, NUM_RULES.delay),
+        interDelay: clampNumber(crawl.interDelay, NUM_RULES.interDelay),
+        spbConcurrency: clampNumber(crawl.spbConcurrency, NUM_RULES.spbConcurrency),
+      },
+      cross: {
+        useBase: cross.useBase === true,
+        provinces: normalizeNameList(cross.provinces) || [],
+      },
+    };
+  }
+
+  function ensureSettings() {
+    if (settings) return settings;
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    } catch (e) { raw = null; }   // 隐私模式 / 脏数据：按出厂设置走
+    settings = normalizeSettings(raw);
+    return settings;
+  }
+
+  function persistSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (e) { /* 隐私模式写不进去，本次会话内仍然生效 */ }
+  }
+
+  /**
+   * 把设置里的省份名对齐到当前省份表。
+   * @param {string[]|null} names null = 全选
+   * @param {'all'|'none'} fallback 一个都对不上时的兜底（省份表改过名）
+   * @returns {string[]}
+   */
+  function resolveProvinceNames(names, fallback) {
+    const all = provinceList.map((p) => p.name);
+    if (names === null || names === undefined) return all;
+    if (names.length === 0) return [];
+    const known = new Set(all);
+    const hit = names.filter((n) => known.has(n));
+    if (hit.length) return hit;
+    return fallback === 'none' ? [] : all;
+  }
+
+  /** 按省份名勾选（空数组 = 全不选） */
+  function applyProvinceSelection(role, names) {
+    const boxes = document.querySelectorAll(`input[data-role="${role}"]`);
+    if (!boxes.length) return;
+    const wanted = new Set(names);
+    boxes.forEach((cb) => { cb.checked = wanted.has(cb.value); });
+  }
+
+  /** 并发数只对邮管局生效：没勾邮管局时置灰，避免误以为改了 POST 的节奏 */
+  function syncConcurrencyState() {
+    const on = Boolean($('crawl-src-spb') && $('crawl-src-spb').checked);
+    const el = $('crawl-spb-concurrency');
+    const hint = $('crawl-concurrency-hint');
+    if (el) el.disabled = !on;
+    if (hint) {
+      hint.textContent = on
+        ? '仅作用于邮管局省份抓取；邮政官网始终串行'
+        : '未选择邮管局，本项不生效';
+    }
+  }
+
+  // ---- 控件 ⇄ 设置 ----
+
+  function syncCrawlForm() {
+    const s = ensureSettings().crawl;
+    if ($('crawl-src-post')) $('crawl-src-post').checked = s.doPost;
+    if ($('crawl-src-spb')) $('crawl-src-spb').checked = s.doSpb;
+    if ($('crawl-delay')) $('crawl-delay').value = String(s.delay);
+    if ($('crawl-inter-delay')) $('crawl-inter-delay').value = String(s.interDelay);
+    if ($('crawl-spb-concurrency')) $('crawl-spb-concurrency').value = String(s.spbConcurrency);
+    applyProvinceSelection('crawl-province', resolveProvinceNames(s.provinces, 'all'));
+    updateProvinceCount();
+    syncConcurrencyState();
+  }
+
+  function syncCrossForm() {
+    const s = ensureSettings().cross;
+    const dir = document.querySelector(
+      `input[name="cross-dir"][value="${s.useBase ? 'base' : 'output'}"]`
+    );
+    if (dir) dir.checked = true;
+    applyProvinceSelection('cross-province', resolveProvinceNames(s.provinces, 'none'));
+    updateProvinceCount();
+  }
+
+  function readCrawlForm() {
+    const total = document.querySelectorAll('input[data-role="crawl-province"]').length;
+    const picked = getChecked('crawl-province');
+    return {
+      doPost: $('crawl-src-post').checked,
+      doSpb: $('crawl-src-spb').checked,
+      // 全选存 null；省份表没加载出来时沿用原值，别把已保存的选择清掉
+      provinces: total === 0
+        ? ensureSettings().crawl.provinces
+        : (picked.length === total ? null : picked),
+      delay: clampNumber($('crawl-delay').value, NUM_RULES.delay),
+      interDelay: clampNumber($('crawl-inter-delay').value, NUM_RULES.interDelay),
+      spbConcurrency: clampNumber($('crawl-spb-concurrency').value, NUM_RULES.spbConcurrency),
+    };
+  }
+
+  function readCrossForm() {
+    const dir = document.querySelector('input[name="cross-dir"]:checked');
+    return {
+      useBase: dir ? dir.value === 'base' : false,
+      provinces: getChecked('cross-province'),
+    };
+  }
+
+  // ---- 摘要 ----
+
+  function setSummary(el, text, isWarn) {
+    if (!el) return;
+    el.textContent = text || '';
+    el.title = text || '';
+    el.classList.toggle('is-warn', Boolean(isWarn));
+  }
+
+  function renderCrawlSummary() {
+    const s = ensureSettings().crawl;
+
+    const src = s.doPost && s.doSpb ? '邮政官网 + 邮管局'
+      : s.doPost ? '仅邮政官网'
+        : s.doSpb ? '仅邮管局'
+          : '未选择';
+    setSummary($('crawl-summary-src'), src, !s.doPost && !s.doSpb);
+
+    const total = provinceList.length;
+    const names = resolveProvinceNames(s.provinces, 'all');
+    if (!total) {
+      setSummary($('crawl-summary-prov'), '省份列表未加载', true);
+    } else if (names.length === 0) {
+      setSummary($('crawl-summary-prov'), '未选择（点「设置」勾选省份）', true);
+    } else if (names.length === total) {
+      setSummary($('crawl-summary-prov'), `全部 ${total} 个省份`);
+    } else {
+      setSummary($('crawl-summary-prov'), `${names.length}/${total} 个省份：${names.join('、')}`);
+    }
+
+    const pace = [`源间 ${s.delay} 秒`, `省间 ${s.interDelay} 秒`];
+    if (s.doSpb) pace.push(`邮管局并发 ${s.spbConcurrency}`);
+    setSummary($('crawl-summary-pace'), pace.join(' · '));
+  }
+
+  function renderCrossSummary() {
+    const s = ensureSettings().cross;
+    setSummary($('cross-summary-dir'), s.useBase ? 'base（参考库）' : 'output（本次抓取结果）');
+
+    const names = resolveProvinceNames(s.provinces, 'none');
+    setSummary($('cross-summary-prov'), names.length === 0
+      ? '未限定（自动扫描有数据的省份）'
+      : `已限定 ${names.length} 个省：${names.join('、')}`);
+  }
+
+  function renderSummaries() {
+    renderCrawlSummary();
+    renderCrossSummary();
+  }
+
+  // ---- 弹窗 ----
+
+  function setSettingsHint(el, text, isOk) {
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('is-ok', Boolean(isOk));
+  }
+
+  function openSettingsOverlay(id, which) {
+    const overlay = $(id);
+    if (!overlay || settingsOpen[which]) return;
+    prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    overlay.classList.add('active');
+    settingsOpen[which] = true;
+  }
+
+  function closeSettingsOverlay(id, which) {
+    const overlay = $(id);
+    if (overlay) overlay.classList.remove('active');
+    if (settingsOpen[which]) {
+      document.body.style.overflow = prevBodyOverflow || '';
+      settingsOpen[which] = false;
+    }
+  }
+
+  function openCrawlSettings() {
+    if (settingsOpen.crawl) return;
+    ensureSettings();
+    syncCrawlForm();
+    setSettingsHint($('crawl-settings-hint'), '');
+    openSettingsOverlay('crawl-settings-overlay', 'crawl');
+  }
+
+  /** @param {boolean} saved 是否由「保存」触发；否则把控件还原成已保存的设置 */
+  function closeCrawlSettings(saved) {
+    if (!settingsOpen.crawl) return false;
+    closeSettingsOverlay('crawl-settings-overlay', 'crawl');
+    if (!saved) syncCrawlForm();
+    return true;
+  }
+
+  function saveCrawlSettings() {
+    const form = readCrawlForm();
+    if (!form.doPost && !form.doSpb) {
+      setSettingsHint($('crawl-settings-hint'), '请至少选择一个数据来源。');
+      return;
+    }
+    if (Array.isArray(form.provinces) && form.provinces.length === 0) {
+      setSettingsHint($('crawl-settings-hint'), '请至少选择一个省份。');
+      return;
+    }
+    settings.crawl = form;
+    // 把输入框回写成夹取后的值（清空 / 越界时用户能立刻看到实际生效的数字）
+    syncCrawlForm();
+    persistSettings();
+    renderCrawlSummary();
+    closeCrawlSettings(true);
+  }
+
+  /** 恢复默认：只改控件，点「保存」才生效 */
+  function resetCrawlSettings() {
+    if ($('crawl-src-post')) $('crawl-src-post').checked = CRAWL_DEFAULTS.doPost;
+    if ($('crawl-src-spb')) $('crawl-src-spb').checked = CRAWL_DEFAULTS.doSpb;
+    if ($('crawl-delay')) $('crawl-delay').value = String(CRAWL_DEFAULTS.delay);
+    if ($('crawl-inter-delay')) $('crawl-inter-delay').value = String(CRAWL_DEFAULTS.interDelay);
+    if ($('crawl-spb-concurrency')) $('crawl-spb-concurrency').value = String(CRAWL_DEFAULTS.spbConcurrency);
+    applyProvinceSelection('crawl-province', resolveProvinceNames(null, 'all'));
+    updateProvinceCount();
+    syncConcurrencyState();
+    setSettingsHint($('crawl-settings-hint'), '已恢复默认值，点「保存」生效。', true);
+  }
+
+  function openCrossSettings() {
+    if (settingsOpen.cross) return;
+    ensureSettings();
+    syncCrossForm();
+    setSettingsHint($('cross-settings-hint'), '');
+    openSettingsOverlay('cross-settings-overlay', 'cross');
+  }
+
+  function closeCrossSettings(saved) {
+    if (!settingsOpen.cross) return false;
+    closeSettingsOverlay('cross-settings-overlay', 'cross');
+    if (!saved) syncCrossForm();
+    return true;
+  }
+
+  function saveCrossSettings() {
+    settings.cross = readCrossForm();
+    persistSettings();
+    renderCrossSummary();
+    closeCrossSettings(true);
+  }
+
+  function resetCrossSettings() {
+    const dir = document.querySelector(
+      `input[name="cross-dir"][value="${CROSS_DEFAULTS.useBase ? 'base' : 'output'}"]`
+    );
+    if (dir) dir.checked = true;
+    applyProvinceSelection('cross-province', CROSS_DEFAULTS.provinces);
+    updateProvinceCount();
+    setSettingsHint($('cross-settings-hint'), '已恢复默认值，点「保存」生效。', true);
+  }
+
+  function bindCrawlerSettings() {
+    $('btn-crawl-settings').addEventListener('click', openCrawlSettings);
+    $('crawl-settings-close').addEventListener('click', () => closeCrawlSettings(false));
+    $('crawl-settings-cancel').addEventListener('click', () => closeCrawlSettings(false));
+    $('crawl-settings-save').addEventListener('click', saveCrawlSettings);
+    $('crawl-settings-reset').addEventListener('click', resetCrawlSettings);
+    $('crawl-settings-overlay').addEventListener('click', (e) => {
+      if (e.target === $('crawl-settings-overlay')) closeCrawlSettings(false);
+    });
+
+    $('btn-cross-settings').addEventListener('click', openCrossSettings);
+    $('cross-settings-close').addEventListener('click', () => closeCrossSettings(false));
+    $('cross-settings-cancel').addEventListener('click', () => closeCrossSettings(false));
+    $('cross-settings-save').addEventListener('click', saveCrossSettings);
+    $('cross-settings-reset').addEventListener('click', resetCrossSettings);
+    $('cross-settings-overlay').addEventListener('click', (e) => {
+      if (e.target === $('cross-settings-overlay')) closeCrossSettings(false);
+    });
+
+    // Esc 关闭：捕获阶段拦下，避免同一次按键继续传给 app.js 的「关闭页面」。
+    // 上层还压着 Dialog 时让 Dialog 自己处理。
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('#dialog-overlay.active')) return;
+      if (settingsOpen.crawl) {
+        e.stopPropagation();
+        closeCrawlSettings(false);
+        return;
+      }
+      if (settingsOpen.cross) {
+        e.stopPropagation();
+        closeCrossSettings(false);
+      }
+    }, true);
+  }
+
+  // ============================================================
   // 面板①：爬取数据
   // ============================================================
 
   function bindCrawlPanel() {
-    const logEl = $('crawl-log');
+    const logEl = $('crawler-log');
     const statusEl = $('crawl-status');
     const startBtn = $('btn-crawl-start');
     const cancelBtn = $('btn-crawl-cancel');
     const progWrap = $('crawl-progress-wrap');
     const progFill = $('crawl-progress-fill');
     const progText = $('crawl-progress-text');
+    const settingsBtn = $('btn-crawl-settings');
 
     $('crawl-prov-all').addEventListener('click', () => setAllProvinces('crawl-province', true));
     $('crawl-prov-none').addEventListener('click', () => setAllProvinces('crawl-province', false));
 
-    // 并发数只对邮管局生效：没勾邮管局时置灰，避免误以为改了 POST 的节奏
-    const concurrencyEl = $('crawl-spb-concurrency');
-    const concurrencyHint = $('crawl-concurrency-hint');
-    const syncConcurrencyState = () => {
-      const on = $('crawl-src-spb').checked;
-      if (concurrencyEl) concurrencyEl.disabled = !on;
-      if (concurrencyHint) {
-        concurrencyHint.textContent = on
-          ? '仅作用于邮管局省份抓取；邮政官网始终串行'
-          : '未选择邮管局，本项不生效';
-      }
-    };
+    // 并发数只对邮管局生效；勾选状态变了就同步置灰 / 提示
     $('crawl-src-post').addEventListener('change', syncConcurrencyState);
     $('crawl-src-spb').addEventListener('change', syncConcurrencyState);
-    syncConcurrencyState();
 
     cancelBtn.addEventListener('click', () => cancelJob(statusEl));
 
@@ -393,6 +767,7 @@
 
       startBtn.disabled = true;
       cancelBtn.disabled = false;
+      settingsBtn.disabled = true;
       progWrap.style.display = 'flex';
       progFill.style.width = '0%';
       progText.textContent = `0 / ${provinces.length}`;
@@ -407,6 +782,7 @@
           interDelay: Number($('crawl-inter-delay').value) || 0,
           spbConcurrency: readSpbConcurrency(),
         },
+        jobLabel: '爬取数据',
         logEl,
         statusEl,
         onProgress: (p) => {
@@ -418,6 +794,7 @@
         onDone: async (st) => {
           startBtn.disabled = false;
           cancelBtn.disabled = true;
+          settingsBtn.disabled = false;
           if (st && st.state === 'done') {
             progFill.style.width = '100%';
             progText.textContent = `完成 — 邮政 ${st.result.totalPost} 条 / 邮管 ${st.result.totalSpb} 条`;
@@ -457,7 +834,7 @@
     }
 
     invalidateCompareState();
-    appendLog($('crawl-log'), [
+    appendLog($('crawler-log'), [
       '',
       `[提示] 数据已写入 output 目录（邮政 ${result.totalPost} 条 / 邮管 ${result.totalSpb} 条）。`,
       '[提示] 参考库不在这里刷新：请到「对比并更新 base」执行对比，比对时同步刷新。',
@@ -487,7 +864,7 @@
    */
   async function refreshReference(refLibrary) {
     const statusEl = $('compare-status');
-    const logEl = $('compare-log');
+    const logEl = $('crawler-log');
 
     // 没有快照就静默跳过：主进程已在作业日志里说明了原因（生成快照失败等），
     // 这里再补一行只会把「最新一行」的提示挤掉。
@@ -535,8 +912,11 @@
       }
       // 排名表的「总计」取自参考库里的邮政官网网点数，也要跟着重算
       if (typeof StatsView !== 'undefined' && typeof MapView !== 'undefined') {
-        const level = MapView.getCurrentLevel();
-        StatsView.update(level === 'province' ? 'nation' : 'city', MapView.getCurrentProvince());
+        const state = MapView.getViewState();
+        StatsView.update(
+          state.level === 'nation' ? 'nation' : 'city',
+          state.province ? state.province.adcode : null
+        );
       }
 
       const stats = PODatabase.getStats();
@@ -567,7 +947,7 @@
   // ============================================================
 
   function bindComparePanel() {
-    const logEl = $('compare-log');
+    const logEl = $('crawler-log');
     const statusEl = $('compare-status');
     const startBtn = $('btn-compare-start');
     const applyBtn = $('btn-compare-apply');
@@ -598,6 +978,7 @@
 
       await runJob({
         body: { kind: 'compare' },
+        jobLabel: '对比并更新 base',
         logEl,
         statusEl,
         onDone: async (st) => {
@@ -644,6 +1025,7 @@
       startBtn.disabled = true;
       await runJob({
         body: { kind: 'apply-base' },
+        jobLabel: '确认更新 base',
         logEl,
         statusEl,
         onDone: async (st) => {
@@ -680,11 +1062,12 @@
   // ============================================================
 
   function bindCrossPanel() {
-    const logEl = $('cross-log');
+    const logEl = $('crawler-log');
     const statusEl = $('cross-status');
     const startBtn = $('btn-cross-start');
     const cancelBtn = $('btn-cross-cancel');
     const viewReportBtn = $('btn-cross-view-report');
+    const settingsBtn = $('btn-cross-settings');
 
     $('cross-prov-all').addEventListener('click', () => setAllProvinces('cross-province', true));
     $('cross-prov-none').addEventListener('click', () => setAllProvinces('cross-province', false));
@@ -708,6 +1091,7 @@
 
       startBtn.disabled = true;
       cancelBtn.disabled = false;
+      settingsBtn.disabled = true;
 
       await runJob({
         body: {
@@ -715,11 +1099,13 @@
           useBase,
           provinces,
         },
+        jobLabel: '横向对比',
         logEl,
         statusEl,
         onDone: async (st) => {
           startBtn.disabled = false;
           cancelBtn.disabled = true;
+          settingsBtn.disabled = false;
           if (!st || st.state !== 'done') return;
 
           const r = st.result;
@@ -740,7 +1126,8 @@
     });
   }
 
-  function renderCrossSummary(container, result) {
+  /** 报告弹窗里的「多省汇总」表（与面板摘要的 renderCrossSummary 区分开） */
+  function renderCrossSummaryTable(container, result) {
     container.textContent = '';
     const table = document.createElement('table');
     table.className = 'crawler-table';
@@ -1348,9 +1735,9 @@
         const box = document.createElement('div');
         if (value === SUMMARY_KEY) {
           box.appendChild(makeHeading('多省汇总'));
-          // renderCrossSummary 会先清空容器，所以给它一个独立的子节点
+          // renderCrossSummaryTable 会先清空容器，所以给它一个独立的子节点
           const table = document.createElement('div');
-          renderCrossSummary(table, result);
+          renderCrossSummaryTable(table, result);
           box.appendChild(table);
           return box;
         }
@@ -1901,21 +2288,25 @@
     if (inited) return;
     inited = true;
 
-    // 三个面板的日志区都改成可折叠
-    for (const id of ['crawl-log', 'compare-log', 'cross-log']) {
-      const el = $(id);
-      if (el) registerLog(el);
-    }
+    // 三个面板共用页面底部的一份运行日志，默认收起
+    registerLog($('crawler-log'));
 
     bindCrawlPanel();
     bindComparePanel();
     bindCrossPanel();
+    bindCrawlerSettings();
+
+    // 设置先还原数值与数据来源；省份勾选等省份表加载回来再还原
+    ensureSettings();
+    syncCrawlForm();
+    syncCrossForm();
   }
 
   /** 页面显示时调用：首次加载省份列表 */
   function refresh() {
     init();
     loadProvinces();
+    if (provincesLoaded) renderSummaries();
   }
 
   /** 页面隐藏时调用：停止 UI 轮询（后台作业继续跑） */
@@ -1924,7 +2315,9 @@
       clearTimeout(pollTimer);
       pollTimer = null;
     }
-    // 切走页面时报告弹窗不该留在屏幕上
+    // 切走页面时报告弹窗与设置弹窗都不该留在屏幕上
+    closeCrawlSettings(false);
+    closeCrossSettings(false);
     closeReportModal();
   }
 

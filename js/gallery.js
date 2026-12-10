@@ -45,6 +45,7 @@
     closed: '已撤销',
     themed: '主题邮局',
     temporary: '临时邮局',
+    fake: '假邮局',
   };
 
   /** 每页展示的图片数（日戳 24 张 / 邮资机 20 张，分页加载避免一次插入过多节点） */
@@ -280,6 +281,7 @@
     } else {
       parts.push(stampText(rec, ' '));
       parts.push(Array.isArray(rec.scenicNames) ? rec.scenicNames.join(' ') : '');
+      parts.push(STATUS_LABEL[rec.status] || '');
     }
     return parts.map((v) => String(v == null ? '' : v)).join(' ').toLowerCase();
   }
@@ -492,9 +494,12 @@
     const kindBadge = photoKind
       ? `<span class="photo-kind-badge">${esc(photoKind.short || photoKind.label)}</span>`
       : '';
-    // 已撤销网点没有单独的状态位，在图片左上角加标签区分
+    // 已撤销 / 假邮局没有单独的状态位，在图片左上角加标签区分
     const closedBadge = !meter && (r.status || 'open') === 'closed'
       ? '<span class="gallery-closed-badge">已撤销</span>'
+      : '';
+    const fakeBadge = !meter && (r.status || 'open') === 'fake'
+      ? '<span class="gallery-fake-badge">假邮局</span>'
       : '';
     const kindClass = photoKind ? ' has-photo-kind' : '';
     const kindStyle = photoKind ? ` style="${escAttr(PhotoKind.styleVars(photoKind))}"` : '';
@@ -502,6 +507,7 @@
       office || '(无名称)',
       date || (meter ? '未记录打印日期' : '未记录盖销日期'),
       photoKind ? `戳种类：${photoKind.label}` : '',
+      (r.status || 'open') === 'fake' ? '假邮局（营业，不在参考库）' : '',
       locOf(r),
     ].filter(Boolean).join('\n');
 
@@ -511,6 +517,7 @@
           <img src="${escAttr(photoUrl(it.relPath))}" alt="${escAttr(office || '邮戳图片')}" loading="lazy">
           <span class="gallery-tile-fallback">图片缺失</span>
           ${closedBadge}
+          ${fakeBadge}
           ${countBadge}
         </span>
         <span class="gallery-tile-cap">
