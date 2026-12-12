@@ -1194,6 +1194,8 @@
     const imageEl = $('tool-uprins-image');
     const resultWrap = $('tool-uprins-result-wrap');
     const resultEl = $('tool-uprins-result');
+    const resultLabel = $('tool-uprins-result-label');
+    const jsonTableWrap = $('tool-uprins-json-table-wrap');
     const copyFieldsBtn = $('tool-uprins-copy-fields');
 
     if (!input || !btn || !statusEl || !fieldsEl || !imageWrap || !imageEl || !resultWrap || !resultEl) return;
@@ -1215,6 +1217,12 @@
       imageEl.alt = '机戳图片';
       imageWrap.style.display = 'none';
       resultEl.textContent = '';
+      resultEl.style.display = '';
+      if (jsonTableWrap) {
+        jsonTableWrap.innerHTML = '';
+        jsonTableWrap.style.display = 'none';
+      }
+      if (resultLabel) resultLabel.textContent = '原始扫描内容';
       resultWrap.style.display = 'none';
       if (copyFieldsBtn) copyFieldsBtn.style.display = 'none';
     }
@@ -1280,6 +1288,119 @@
       if (copyFieldsBtn) copyFieldsBtn.style.display = '';
     }
 
+    function jsonCellText(value) {
+      if (value == null) return '';
+      if (typeof value === 'object') {
+        try { return JSON.stringify(value); } catch (e) { return String(value); }
+      }
+      return String(value);
+    }
+
+    function appendJsonTable(title, columns, rows) {
+      if (!jsonTableWrap) return;
+
+      const section = document.createElement('div');
+      section.className = 'tool-uprins-json-table-section';
+
+      const heading = document.createElement('div');
+      heading.className = 'tool-uprins-json-table-title';
+      heading.textContent = title;
+
+      const scroll = document.createElement('div');
+      scroll.className = 'tool-uprins-json-table-scroll';
+
+      const table = document.createElement('table');
+      table.className = 'tool-uprins-json-table';
+
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      columns.forEach((column) => {
+        const th = document.createElement('th');
+        th.textContent = column;
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      rows.forEach((row) => {
+        const tr = document.createElement('tr');
+        columns.forEach((column, index) => {
+          const td = document.createElement('td');
+          td.textContent = jsonCellText(row[index]);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+
+      scroll.appendChild(table);
+      section.appendChild(heading);
+      section.appendChild(scroll);
+      jsonTableWrap.appendChild(section);
+    }
+
+    function appendJsonDataTable(title, items, prefix) {
+      if (!items.length) return false;
+
+      const objects = items.filter((item) => item && typeof item === 'object' && !Array.isArray(item));
+      const columns = ['字段', ...items.map((item, index) => `${prefix}${index + 1}`)];
+
+      if (objects.length === items.length) {
+        const keys = [];
+        objects.forEach((item) => {
+          Object.keys(item).forEach((key) => {
+            if (!keys.includes(key)) keys.push(key);
+          });
+        });
+        if (!keys.length) return false;
+        const rows = keys.map((key) => [key, ...objects.map((item) => item[key])]);
+        appendJsonTable(title, columns, rows);
+        return true;
+      }
+
+      appendJsonTable(title, columns, [['值', ...items]]);
+      return true;
+    }
+
+    function renderJsonTable(text) {
+      if (!jsonTableWrap) return false;
+
+      jsonTableWrap.innerHTML = '';
+      jsonTableWrap.style.display = 'none';
+
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (e) {
+        return false;
+      }
+
+      let sections = 0;
+
+      if (Array.isArray(parsed)) {
+        if (appendJsonDataTable('数据', parsed, '数据')) sections += 1;
+      } else if (parsed && typeof parsed === 'object') {
+        const scalarRows = Object.entries(parsed)
+          .filter(([, value]) => value === null || typeof value !== 'object');
+        if (scalarRows.length) {
+          appendJsonTable('概要', ['字段', '值'], scalarRows);
+          sections += 1;
+        }
+
+        Object.entries(parsed).forEach(([key, value]) => {
+          if (!Array.isArray(value) || !value.length) return;
+          const title = key === 'data' ? '数据' : key;
+          const prefix = key === 'data' ? '数据' : key;
+          if (appendJsonDataTable(title, value, prefix)) sections += 1;
+        });
+      }
+
+      if (!sections) return false;
+      jsonTableWrap.style.display = 'block';
+      return true;
+    }
+
     function fieldsToText() {
       return currentFields
         .map((field) => `${field.label}：${field.value == null ? '' : field.value}`)
@@ -1342,8 +1463,18 @@
         renderFields(data.fields);
         const hasImage = renderImage(data.image);
         const hasText = Boolean(data.text);
+        const hasTable = hasText ? renderJsonTable(data.text) : false;
         resultEl.textContent = data.text || '';
-        resultWrap.style.display = hasText ? 'block' : 'none';
+
+        if (hasTable) {
+          resultEl.style.display = 'none';
+          resultWrap.style.display = 'block';
+          if (resultLabel) resultLabel.textContent = '接口返回数据';
+        } else {
+          resultEl.style.display = '';
+          resultWrap.style.display = hasText ? 'block' : 'none';
+          if (resultLabel) resultLabel.textContent = '原始扫描内容';
+        }
 
         if (hasImage && currentFields.length) {
           setStatus('查询完成，已获取机戳信息和图片', '#00991A');
@@ -1351,6 +1482,8 @@
           setStatus('查询完成，已获取机戳图片', '#00991A');
         } else if (currentFields.length) {
           setStatus('查询完成，已识别机戳信息', '#00991A');
+        } else if (hasTable) {
+          setStatus('查询完成，已显示接口返回数据', '#d48806');
         } else if (hasText) {
           setStatus('查询完成，未识别为机戳格式，已显示原始内容', '#d48806');
         } else {

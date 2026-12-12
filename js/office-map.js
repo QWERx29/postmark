@@ -8,6 +8,10 @@
  *     点一条打开「定位」弹窗补原始号码或经纬度
  *
  * 点击省份可下钻到省级行政区，再点「返回全国」回到全国视图。
+ * 工具栏的省 / 市 / 区县三级下拉按行政区划筛选；选中市或区县时，
+ * 地图会聚焦到该行政区（有边界数据时），只在这个范围内看点位的分布。
+ * 选到区县后还可以打开「含未收集网点」：把参考库里该区县尚未收集的网点
+ * 也画到地图上（坐标按 11185 名称查询补，查不到的弹窗手动匹配，见 js/office-refs.js）。
  * 点位构建统一走 js/geo-points.js（与统计页同一份口径）。
  *
  * 三种底图共用同一套筛选 / 选中 / 未定位记录逻辑：
@@ -16,7 +20,7 @@
  *   - amap：高德 JS API 2.0（GCJ-02，与记录坐标同基准，不做换算）
  *
  * 依赖: GeoPoints、RecordStore、PostmarkData、RecordDetail、CoordDialog、
- *       CoordDatum、OsmLayer、AmapMap、echarts
+ *       CoordDatum、OsmLayer、AmapMap、OfficeRefs、OfficeRefDialog、echarts
  */
 
 const OfficeMapPage = (function () {
@@ -39,9 +43,11 @@ const OfficeMapPage = (function () {
   const DEFAULT_ZOOM = 1.2;
   const BASEMAP_KEY = 'postmark_office_map_basemap';
   const BASEMAPS = ['builtin', 'osm', 'amap'];
+  /** 聚焦到市 / 区县时，范围外留一圈边距（比例），免得点位贴着画布边缘 */
+  const FOCUS_PADDING = 0.15;
 
   let chart = null;
-  /** 当前图表用的是哪张地图（china / province-<adcode>）；换图时重建实例 */
+  /** 当前图表用的是哪张地图（china / province-<adcode> / city-<adcode>）；换图时重建实例 */
   let chartMapName = '';
   /** OSM 瓦片图层（只在 basemap = 'osm' 时启用） */
   let osm = null;
@@ -57,11 +63,32 @@ const OfficeMapPage = (function () {
   let photoIndex = 0;
   /** 下钻到的省：{ name, adcode }；null = 全国 */
   let currentRegion = null;
+  /**
+   * 工具栏选中的市 / 区县焦点：
+   * { label, mapName, featureName, adcode, bounds }；mapName 为空表示没有边界数据，只按条件筛选。
+   */
+  let currentFocus = null;
+  /** 上一次绘制的焦点（同一焦点重绘时沿用缩放 / 平移） */
+  let lastFocusKey = '';
   /** 未定位记录（点「定位」时按 id 找） */
   let missingRecords = [];
   let bound = false;
 
-  const filters = { province: '', status: '', keyword: '' };
+  /** 「含未收集网点」开关是否打开（本机偏好，不进 localStorage） */
+  let refOn = false;
+  /** 未收集网点点位（已按当前底图换算过坐标） */
+  let refPoints = [];
+  /** 查不到坐标的未收集网点：[{po, candidates, reason}] */
+  let refUnmatched = [];
+  /** 匹配进度 / 结果提示，显示在右侧统计里 */
+  let refStatus = '';
+  /** 已加载的未收集点位对应的范围键与底图（变了就重新匹配） */
+  let refLoadedKey = '';
+  let refLoadedBasemap = '';
+  /** 已经自动弹过「手动匹配」的范围键集合，避免来回切换时反复弹 */
+  const refAutoKeys = new Set();
+
+  const filters = { province: '', city: '', district: '', status: '', keyword: '' };
 
   // 上次选的底图（本机偏好）；高德要先有本机保存的 Key，否则静默回到内置地图
   try {
@@ -150,6 +177,69 @@ const OfficeMapPage = (function () {
       .replace(/[省市]$/, '');
   }
 
+  /** 直辖市与港澳：市名与省同名，省图已经覆盖整个范围，不再单独聚焦 */
+  const FOCUS_SKIP_CITY = new Set(['北京', '天津', '上海', '重庆', '香港', '澳门']);
+
+  /** 记录 / 参考库里的「市」对应的 adcode；直辖市与港澳返回空（边界在省级文件里） */
+  function cityAdcodeOf(provinceName, cityName) {
+    if (typeof PostmarkData === 'undefined' || !provinceName || !cityName) return '';
+    if (FOCUS_SKIP_CITY.has(provinceKey(provinceName))) return '';
+
+    let prov = null;
+    try { prov = PostmarkData.getProvinceByName(provinceName); } catch (e) { prov = null; }
+    if (!prov || !Array.isArray(prov.cities)) return '';
+
+    const city = prov.cities.find((c) => clean(c && c.name) === clean(cityName));
+    return city && city.adcode ? String(city.adcode) : '';
+  }
+
+  /**
+   * 由筛选条件推导出的行政区焦点（同步计算，边界在 render 里异步取）。
+   * 区县优先；只选了市时按市聚焦（港澳、东莞这类「市」本身就是县级单位）。
+   * @returns {{provinceAdcode:string, cityAdcode:string, name:string, label:string}|null}
+   */
+  function focusRequest() {
+    if (typeof PostmarkData === 'undefined') return null;
+    const province = clean(filters.province);
+    if (!province) return null;
+
+    const city = clean(filters.city);
+    const district = clean(filters.district);
+    if (!city && !district) return null;
+    // 直辖市只选了「市」时省图就是全部范围，不重复聚焦
+    if (!district && city && provinceKey(city) === provinceKey(province)) return null;
+
+    let prov = null;
+    try { prov = PostmarkData.getProvinceByName(province); } catch (e) { prov = null; }
+    if (!prov || !prov.adcode) return null;
+
+    return {
+      provinceAdcode: String(prov.adcode),
+      cityAdcode: cityAdcodeOf(province, city),
+      name: district || city,
+      label: [province, city, district].filter(Boolean).join(' / '),
+    };
+  }
+
+  /** 合并两个经纬度范围 [[西, 南], [东, 北]] */
+  function unionBounds(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return [
+      [Math.min(a[0][0], b[0][0]), Math.min(a[0][1], b[0][1])],
+      [Math.max(a[1][0], b[1][0]), Math.max(a[1][1], b[1][1])],
+    ];
+  }
+
+  /** 按比例外扩经纬度范围 */
+  function padBounds(bounds, ratio) {
+    if (!bounds) return null;
+    const [[west, south], [east, north]] = bounds;
+    const dx = (east - west) * ratio;
+    const dy = (north - south) * ratio;
+    return [[west - dx, south - dy], [east + dx, north + dy]];
+  }
+
   function persistBasemap() {
     try { localStorage.setItem(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
   }
@@ -178,17 +268,217 @@ const OfficeMapPage = (function () {
     const all = (typeof RecordStore !== 'undefined') ? RecordStore.getAll() : [];
     const keyword = filters.keyword.toLowerCase();
     const province = filters.province ? provinceKey(filters.province) : '';
+    const city = clean(filters.city);
+    const district = clean(filters.district);
 
     return all.filter((r) => {
       if (!r || typeof r !== 'object') return false;
       if (isClosed(r)) return false;
       if (province && provinceKey(r.province) !== province) return false;
+      if (city && clean(r.city) !== city) return false;
+      if (district && clean(r.district) !== district) return false;
       if (filters.status && clean(r.status) !== filters.status) return false;
       if (keyword) {
         const hay = `${clean(r.postOffice)} ${clean(r.institutionCode)} ${clean(r.postalCode)}`.toLowerCase();
         if (!hay.includes(keyword)) return false;
       }
       return true;
+    });
+  }
+
+  // ============================================================
+  // 参考库网点（未收集）
+  // ============================================================
+  const REF_SOURCE_LABEL = { lookup: '11185', amap: '高德匹配', manual: '手填' };
+
+  /** 开关的适用范围：只有选到区县才有「该区县内所有网点」 */
+  function refScope() {
+    const province = clean(filters.province);
+    const district = clean(filters.district);
+    if (!province || !district) return null;
+    return { province, city: clean(filters.city), district };
+  }
+
+  function refScopeKey(scope) {
+    return scope ? [scope.province, scope.city, scope.district].join('|') : '';
+  }
+
+  /** 开关可用性：没选区县时禁用并关掉，避免留着一个看不见的筛选 */
+  function syncRefToggle() {
+    const input = $('omap-ref-toggle');
+    const wrap = $('omap-ref-wrap');
+    if (!input) return;
+
+    const usable = Boolean(refScope());
+    input.disabled = !usable;
+    if (wrap) {
+      wrap.classList.toggle('is-disabled', !usable);
+      wrap.title = usable
+        ? '把参考库里该区县还没收集的网点也画到地图上；查不到坐标的会弹出「手动匹配」'
+        : '选到区县后可用';
+    }
+
+    if (!usable && refOn) {
+      refOn = false;
+      input.checked = false;
+      clearRefPoints();
+    }
+  }
+
+  /** 丢掉未收集点位与匹配结果（范围 / 底图变了时用） */
+  function clearRefPoints() {
+    refPoints = [];
+    refUnmatched = [];
+    refStatus = '';
+    refLoadedKey = '';
+    refLoadedBasemap = '';
+  }
+
+  /** 记录点位 + 未收集网点点位 */
+  function allPoints() {
+    return refPoints.length ? points.concat(refPoints) : points;
+  }
+
+  /** 参考库网点 → 地图散点 */
+  function toRefPoint(entry) {
+    const po = (entry && entry.po) || {};
+    return {
+      name: clean(po.name) || '未命名网点',
+      province: clean(po.province),
+      value: [Number(entry.longitude), Number(entry.latitude), 1],
+      records: [],
+      approx: false,
+      ref: true,
+      refPo: po,
+      refPostalCode: clean(po.postalCode),
+      refAddress: clean(po.address),
+      refSource: clean(entry.source),
+    };
+  }
+
+  /** OSM 底图是 WGS84，未收集点位也要换算（与记录点位一致） */
+  function convertRefPointsForOsm() {
+    if (typeof CoordDatum === 'undefined') return;
+    refPoints = refPoints.map((p) => {
+      const value = p.value || [];
+      const [lng, lat] = CoordDatum.gcj02ToWgs84(Number(value[0]), Number(value[1]));
+      return { ...p, value: [lng, lat, value[2]] };
+    });
+  }
+
+  /** 高德底图的当前范围：焦点有边界就用它的经纬度范围，否则沿用省级下钻 */
+  function amapRegion() {
+    const focus = currentFocus;
+    return (focus && focus.bounds)
+      ? { name: focus.label, adcode: focus.adcode, bounds: focus.bounds }
+      : currentRegion;
+  }
+
+  /**
+   * 异步补「未收集网点」点位：先画记录点位，查完再重画一次。
+   * @param {number} token renderToken
+   * @param {Array} records 当前筛选后的记录（重绘统计用）
+   */
+  async function loadRefPoints(token, records) {
+    const scope = refScope();
+    if (!scope || !refOn) return;
+
+    if (typeof OfficeRefs === 'undefined') {
+      refStatus = '参考网点模块未加载';
+      renderSummary(records);
+      return;
+    }
+
+    const scopeKey = refScopeKey(scope);
+
+    // 坐标都在本机缓存里时 resolve 很快，先不闪「正在匹配」，等 250ms 还没完再提示
+    let progressTimer = setTimeout(() => {
+      if (token !== renderToken || !visible) return;
+      refStatus = '正在匹配未收集网点…';
+      renderSummary(records);
+    }, 250);
+
+    let result = null;
+    try {
+      result = await OfficeRefs.resolve(scope, {
+        shouldAbort: () => token !== renderToken || !visible || !refOn
+          || refScopeKey(refScope()) !== scopeKey,
+        onProgress: (done, total) => {
+          if (token !== renderToken || !visible) return;
+          refStatus = `正在匹配未收集网点 ${done} / ${total}…`;
+          renderSummary(records);
+        },
+      });
+    } catch (e) {
+      console.warn('[OfficeMap] 未收集网点匹配失败:', e);
+      refStatus = '匹配失败，可稍后重试';
+      renderSummary(records);
+      return;
+    } finally {
+      clearTimeout(progressTimer);
+    }
+    if (token !== renderToken || !visible || !refOn) return;
+
+    refLoadedKey = scopeKey;
+    refLoadedBasemap = basemap;
+    refPoints = (result.located || []).map(toRefPoint);
+    refUnmatched = result.unmatched || [];
+    if (result.error === 'request-failed') {
+      refStatus = '11185 查询失败，已跳过自动匹配';
+    } else if (result.total === 0) {
+      refStatus = '参考库里没有这个区县的网点（可能还没导入 base）';
+    } else {
+      refStatus = '';
+    }
+    if (basemap === 'osm') convertRefPointsForOsm();
+
+    if (basemap === 'amap') {
+      if (typeof AmapMap !== 'undefined' && typeof AmapMap.isMounted === 'function' && AmapMap.isMounted()) {
+        AmapMap.update(allPoints(), amapRegion());
+      }
+    } else {
+      drawChart();
+    }
+    renderSummary(records);
+    renderPointList();
+
+    // 接口整体不可用时不要弹一堆待匹配，避免把断网当成「都没匹配到」
+    if (!result.error && refUnmatched.length > 0 && !refAutoKeys.has(scopeKey)) {
+      refAutoKeys.add(scopeKey);
+      openRefDialog();
+    }
+  }
+
+  /** 打开「未收集网点坐标匹配」弹窗（自动弹出与右侧统计里的入口共用） */
+  function openRefDialog() {
+    if (typeof OfficeRefDialog === 'undefined') return;
+    const scope = refScope();
+    if (!scope) return;
+    OfficeRefDialog.open({
+      scope,
+      items: refUnmatched,
+      onSaved: () => {
+        // 保存的坐标已进本机缓存：重新匹配一次，新点位就会出现在图上
+        refAutoKeys.add(refScopeKey(refScope()));
+        render();
+      },
+    });
+  }
+
+  /** 调整某个未收集点位的坐标（右侧「选中点位」里的入口） */
+  function openRefDialogForPoint(point) {
+    if (!point || !point.refPo || typeof OfficeRefDialog === 'undefined') return;
+    const po = point.refPo;
+    OfficeRefDialog.open({
+      scope: refScope() || { province: po.province, city: po.city, district: po.district },
+      title: '调整未收集网点坐标',
+      items: [{ po }],
+      onSaved: () => {
+        // 手动调整完不要让自动弹出又盖上来，只重画一次
+        refAutoKeys.add(refScopeKey(refScope()));
+        clearRefPoints();
+        render();
+      },
     });
   }
 
@@ -259,8 +549,8 @@ const OfficeMapPage = (function () {
     if (!params) return;
 
     if (params.componentType === 'geo') {
-      // 全国视图点省份 = 下钻；已经下钻时点空白只取消选中
-      if (!currentRegion && params.name) {
+      // 全国视图点省份 = 下钻；已经下钻 / 正聚焦某个区县时点空白只取消选中
+      if (!currentRegion && !focusMapName() && params.name) {
         drillTo(params.name);
         return;
       }
@@ -272,8 +562,20 @@ const OfficeMapPage = (function () {
     }
   }
 
+  /** 当前焦点要用的地图名（没有焦点 / 没有边界数据时返回空） */
+  function focusMapName() {
+    return currentFocus && currentFocus.mapName ? currentFocus.mapName : '';
+  }
+
+  /** 当前焦点对应的地图范围（没有焦点 / 没有边界数据时返回 null） */
+  function focusBounds() {
+    const bounds = currentFocus && currentFocus.bounds;
+    return Array.isArray(bounds) && bounds.length === 2 ? bounds : null;
+  }
+
   function drawChart() {
-    const mapName = currentRegion ? `province-${currentRegion.adcode}` : 'china';
+    const mapName = focusMapName()
+      || (currentRegion ? `province-${currentRegion.adcode}` : 'china');
     if (chart && !chart.isDisposed() && chartMapName && chartMapName !== mapName) {
       resetChart();
     }
@@ -295,21 +597,42 @@ const OfficeMapPage = (function () {
       return;
     }
 
-    // 重绘时沿用用户当前的缩放 / 平移，不要每次都跳回全国
-    let zoom = currentRegion ? 1.05 : DEFAULT_ZOOM;
-    let center = currentRegion ? null : DEFAULT_CENTER;
+    const realPoints = points.filter((p) => !p.approx);
+    const approxPoints = points.filter((p) => p.approx);
+
+    // 聚焦到市 / 区县：范围取边界，并纳入「城市中心估算」与未收集点位，
+    // 免得估算点 / 参考库网点落在范围外、一放大就看不见了
+    let viewBounds = focusBounds();
+    if (viewBounds) {
+      approxPoints.concat(refPoints).forEach((p) => {
+        const lng = Number(p.value && p.value[0]);
+        const lat = Number(p.value && p.value[1]);
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+        viewBounds = unionBounds(viewBounds, [[lng, lat], [lng, lat]]);
+      });
+      viewBounds = padBounds(viewBounds, FOCUS_PADDING);
+    }
+
+    const focusKey = currentFocus
+      ? `${currentFocus.mapName || ''}|${currentFocus.featureName || ''}`
+      : '';
+    const sameFocus = focusKey === lastFocusKey;
+    lastFocusKey = focusKey;
+
+    // 重绘时沿用用户当前的缩放 / 平移，不要每次都跳回全国；
+    // 换了焦点就重新贴合新范围（聚焦图没有范围数据时按整张图铺满）
+    const fitMap = Boolean(viewBounds) || Boolean(focusMapName()) || Boolean(currentRegion);
+    let zoom = viewBounds ? 1 : (fitMap ? 1.05 : DEFAULT_ZOOM);
+    let center = fitMap ? null : DEFAULT_CENTER;
     try {
       const prev = c.getOption();
       const geo = prev && prev.geo && prev.geo[0];
-      if (geo) {
+      if (geo && sameFocus) {
         if (Number.isFinite(Number(geo.zoom))) zoom = Number(geo.zoom);
-        if (!currentRegion && Array.isArray(geo.center) && geo.center.length === 2) center = geo.center;
+        if (Array.isArray(geo.center) && geo.center.length === 2) center = geo.center;
       }
     } catch (e) { /* 首次绘制还没有 geo，用默认值 */ }
     chartMapName = mapName;
-
-    const realPoints = points.filter((p) => !p.approx);
-    const approxPoints = points.filter((p) => p.approx);
 
     const series = [];
     if (realPoints.length > 0) {
@@ -347,6 +670,28 @@ const OfficeMapPage = (function () {
         zlevel: 1,
       });
     }
+    if (refPoints.length > 0) {
+      // 未收集网点：空心圈，和已收集的实心点区分开
+      series.push({
+        name: '未收集网点',
+        type: 'scatter',
+        coordinateSystem: 'geo',
+        data: refPoints,
+        symbolSize: 10,
+        itemStyle: {
+          color: ChartTheme.isDark() ? '#1c211e' : '#ffffff',
+          borderColor: ChartTheme.isDark() ? '#35c759' : '#00991A',
+          borderWidth: 1.4,
+          opacity: 0.9,
+        },
+        emphasis: {
+          scale: 1.6,
+          itemStyle: { color: ChartTheme.isDark() ? '#24402c' : '#e8f5e9' },
+        },
+        label: { show: false },
+        zlevel: 2,
+      });
+    }
 
     const usingTiles = basemap === 'osm';
 
@@ -373,6 +718,13 @@ const OfficeMapPage = (function () {
         formatter(p) {
           if (!p.data) return '';
           const where = p.data.province ? `${p.data.province} · ` : '';
+          if (p.data.ref) {
+            const meta = [
+              p.data.refPostalCode ? `邮编 ${p.data.refPostalCode}` : '',
+              p.data.refAddress || '',
+            ].filter(Boolean).join(' · ');
+            return `${where}${p.data.name}\n未收集（参考库）${meta ? `\n${meta}` : ''}（点击查看）`;
+          }
           const tail = p.data.approx ? '（城市中心估算）' : '';
           const fake = (Array.isArray(p.data.records) ? p.data.records : [])
             .filter((r) => r && r.status === 'fake').length;
@@ -384,7 +736,7 @@ const OfficeMapPage = (function () {
         map: mapName,
         roam: true,
         zoom,
-        ...(center ? { center } : {}),
+        ...(viewBounds ? { boundingCoords: viewBounds } : (center ? { center } : {})),
         top: 12,
         bottom: 12,
         // OSM 底图时把内置地图的填充和边框都让出来（OSM 自带边界，
@@ -401,6 +753,26 @@ const OfficeMapPage = (function () {
           label: { show: false },
         },
         select: { disabled: true },
+        // 聚焦的市 / 区县单独描边填色，其余区域照常作背景
+        ...(currentFocus && currentFocus.featureName ? {
+          regions: [{
+            name: currentFocus.featureName,
+            itemStyle: {
+              areaColor: usingTiles
+                ? (ChartTheme.isDark() ? 'rgba(53,199,89,0.10)' : 'rgba(0,153,26,0.06)')
+                : (ChartTheme.isDark() ? '#24402c' : '#e8f5e9'),
+              borderColor: ChartTheme.isDark() ? '#35c759' : '#00991A',
+              borderWidth: 1.4,
+            },
+            emphasis: {
+              itemStyle: {
+                areaColor: usingTiles
+                  ? (ChartTheme.isDark() ? 'rgba(53,199,89,0.18)' : 'rgba(0,153,26,0.10)')
+                  : (ChartTheme.isDark() ? '#2a4a33' : '#dcf0dd'),
+              },
+            },
+          }],
+        } : {}),
       },
       series,
     };
@@ -447,19 +819,32 @@ const OfficeMapPage = (function () {
   }
 
   // ============================================================
-  // 下钻（全国 ↔ 省级）
+  // 下钻（全国 ↔ 省级）与行政区焦点（市 / 区县）
   // ============================================================
   function updateRegionUi() {
     const backBtn = $('omap-back-nation');
     const regionEl = $('omap-current-region');
     const provinceSel = $('omap-province');
 
-    if (backBtn) backBtn.hidden = !currentRegion;
+    const label = regionLabel();
+    if (backBtn) backBtn.hidden = !(currentRegion || currentFocus);
     if (regionEl) {
-      regionEl.textContent = currentRegion ? currentRegion.name : '';
-      regionEl.hidden = !currentRegion;
+      regionEl.textContent = label;
+      regionEl.hidden = !label;
     }
     if (provinceSel) provinceSel.disabled = Boolean(currentRegion);
+    syncRefToggle();
+  }
+
+  /** 顶部当前范围文案：聚焦的市 / 区县优先，其次是下钻到的省 */
+  function regionLabel() {
+    if (currentFocus) {
+      // 有选区但本地没有边界数据：说明只按条件筛选，免得以为地图坏了
+      return currentFocus.mapName
+        ? currentFocus.label
+        : `${currentFocus.label}（无边界数据，仅按条件筛选）`;
+    }
+    return currentRegion ? currentRegion.name : '';
   }
 
   /** 下钻到某个省（点地图上的省份触发；高德模式下还会带上 adcode） */
@@ -487,21 +872,26 @@ const OfficeMapPage = (function () {
     }
 
     currentRegion = province;
+    // 下钻到省 = 换了一个省的范围，原来的市 / 区县选择作废
     filters.province = province.name;
-    const sel = $('omap-province');
-    if (sel) sel.value = province.name;
+    filters.city = '';
+    filters.district = '';
+    currentFocus = null;
+    syncFilterSelects();
     selectedPoint = null;
     updateRegionUi();
     render();
   }
 
-  /** 返回全国 */
+  /** 返回全国：清掉下钻层级和市 / 区县选择 */
   function drillUp() {
-    if (!currentRegion) return;
+    if (!currentRegion && !filters.province && !filters.city && !filters.district) return;
     currentRegion = null;
+    currentFocus = null;
     filters.province = '';
-    const sel = $('omap-province');
-    if (sel) sel.value = '';
+    filters.city = '';
+    filters.district = '';
+    syncFilterSelects();
     selectedPoint = null;
     updateRegionUi();
     render();
@@ -522,7 +912,24 @@ const OfficeMapPage = (function () {
     bits.push(`真实点位 <b>${real}</b>`);
     if (approx > 0) bits.push(`城市中心 <b>${approx}</b>`);
     bits.push(`已上图 <b>${mapped}</b> 条`);
-    el.innerHTML = bits.join(' · ');
+
+    let html = bits.join(' · ');
+
+    if (refOn && refScope()) {
+      const refBits = [];
+      if (refStatus) {
+        refBits.push(esc(refStatus));
+      } else {
+        refBits.push(`未收集 <b>${refPoints.length}</b>`);
+        if (refUnmatched.length > 0) refBits.push(`待匹配 <b>${refUnmatched.length}</b>`);
+      }
+      const link = refUnmatched.length > 0
+        ? ' · <button type="button" class="omap-link" data-ref-open="1">手动匹配</button>'
+        : '';
+      html += `<div class="omap-summary-ref">${refBits.join(' · ')}${link}</div>`;
+    }
+
+    el.innerHTML = html;
   }
 
   /**
@@ -602,11 +1009,32 @@ const OfficeMapPage = (function () {
 
     const point = selectedPoint;
     if (head) {
-      head.textContent = point.approx
-        ? `${[point.province, point.name].filter(Boolean).join(' ')}（城市中心估算）`
-        : point.name;
+      head.textContent = point.ref
+        ? point.name
+        : (point.approx
+          ? `${[point.province, point.name].filter(Boolean).join(' ')}（城市中心估算）`
+          : point.name);
     }
     if (clearBtn) clearBtn.hidden = false;
+
+    // 未收集网点：没有日戳记录，显示参考库里的地址 / 邮编与坐标来源
+    if (point.ref) {
+      const rows = [
+        ['邮编', point.refPostalCode],
+        ['地址', point.refAddress],
+        ['坐标来源', REF_SOURCE_LABEL[point.refSource] || ''],
+      ].filter((row) => clean(row[1]));
+
+      list.innerHTML = '<p class="omap-empty">未收集（参考库）</p>'
+        + rows.map((row) => `<div class="omap-ref-row">`
+          + `<span class="omap-ref-label">${esc(row[0])}</span>`
+          + `<span class="omap-ref-value">${esc(row[1])}</span></div>`).join('')
+        + '<button type="button" class="btn-small omap-ref-adjust" data-ref-adjust="1">调整坐标</button>';
+
+      const adjust = list.querySelector('[data-ref-adjust]');
+      if (adjust) adjust.addEventListener('click', () => openRefDialogForPoint(point));
+      return;
+    }
 
     const records = point.records.slice().sort((a, b) => {
       return String(b.cancelDate || '').localeCompare(String(a.cancelDate || ''));
@@ -744,12 +1172,23 @@ const OfficeMapPage = (function () {
     const records = filteredRecords();
 
     let list = [];
+    let focus = null;
     if (typeof GeoPoints !== 'undefined') {
       try {
         // 地图底图先就位：没有任何记录时也要能画出空白地图
         await GeoPoints.ensureChinaMap();
-        // 高德底图的省界由 DistrictSearch 负责，不需要 ECharts 的省地图
-        if (basemap !== 'amap' && currentRegion && typeof GeoPoints.ensureProvinceMap === 'function') {
+        // 工具栏选了市 / 区县：先把边界找出来（有边界才聚焦，没有就只按条件筛选）
+        const request = focusRequest();
+        if (request && typeof GeoPoints.ensureRegionMap === 'function') {
+          const region = await GeoPoints.ensureRegionMap(request);
+          focus = region
+            ? { ...region, label: request.label }
+            : { mapName: '', featureName: '', adcode: '', bounds: null, label: request.label };
+        }
+        // 高德底图的省界由 DistrictSearch 负责，不需要 ECharts 的省地图；
+        // 已经聚焦到市 / 区县时画的是那张图，省图也不用准备
+        if (basemap !== 'amap' && currentRegion && !(focus && focus.mapName)
+          && typeof GeoPoints.ensureProvinceMap === 'function') {
           await GeoPoints.ensureProvinceMap(currentRegion.adcode);
         }
         list = await GeoPoints.build(records);
@@ -759,6 +1198,8 @@ const OfficeMapPage = (function () {
       }
     }
     if (!visible || token !== renderToken) return;
+
+    currentFocus = focus;
 
     // OSM 瓦片是 WGS84，库里的坐标是 GCJ-02（与内置地图一致），
     // 开 OSM 底图时把点位换算过去，否则会有 400~600 米偏移。
@@ -772,13 +1213,20 @@ const OfficeMapPage = (function () {
     }
 
     points = list;
-    // 选中的点位在重新筛选后可能已经不在了
+    // 选中的点位在重新筛选后可能已经不在了（未收集点位也算在可选范围里）
     if (selectedPoint) {
       const key = pointKey(selectedPoint);
-      selectedPoint = points.find((p) => pointKey(p) === key) || null;
+      selectedPoint = allPoints().find((p) => pointKey(p) === key) || null;
+    }
+
+    // 未收集网点：范围或底图变了就清掉，等下面异步补回来
+    const scope = refScope();
+    if (!refOn || !scope || refScopeKey(scope) !== refLoadedKey || refLoadedBasemap !== basemap) {
+      clearRefPoints();
     }
 
     syncBasemapContainers();
+    updateRegionUi();
 
     if (basemap === 'amap') {
       if (typeof AmapMap === 'undefined') {
@@ -792,7 +1240,7 @@ const OfficeMapPage = (function () {
         fallbackFromAmap(result && result.message);
         return;
       }
-      AmapMap.update(points, currentRegion);
+      AmapMap.update(allPoints(), amapRegion());
     } else {
       drawChart();
     }
@@ -801,6 +1249,13 @@ const OfficeMapPage = (function () {
     renderPointList();
     renderPointPhoto();
     renderMissing(records);
+
+    // 未收集网点要联网按名称查坐标，放到首屏画完之后再补，不挡地图显示
+    if (refOn && scope) {
+      loadRefPoints(token, records).catch((e) => {
+        console.warn('[OfficeMap] 未收集网点加载失败:', e);
+      });
+    }
   }
 
   // ============================================================
@@ -817,6 +1272,85 @@ const OfficeMapPage = (function () {
     });
     sel.innerHTML = options.join('');
     sel.dataset.filled = '1';
+  }
+
+  /** 省下的市名（直辖市 / 港澳返回省名或区名，与录入表单口径一致） */
+  function cityNames(provinceName) {
+    if (!provinceName || typeof PostmarkData === 'undefined') return [];
+    try {
+      return PostmarkData.getProvinceCityNames(provinceName) || [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /** 市下的区县名：参考库为主，记录里出现但参考库没有的补在后面 */
+  function districtNames(cityName) {
+    const name = clean(cityName);
+    if (!name) return [];
+
+    let out = [];
+    if (typeof PostmarkData !== 'undefined' && typeof PostmarkData.getDistricts === 'function') {
+      try { out = (PostmarkData.getDistricts(name) || []).slice(); } catch (e) { out = []; }
+    }
+
+    try {
+      const all = (typeof RecordStore !== 'undefined') ? RecordStore.getAll() : [];
+      all.forEach((r) => {
+        if (!r || clean(r.city) !== name) return;
+        const district = clean(r.district);
+        if (district && !out.includes(district)) out.push(district);
+      });
+    } catch (e) { /* 记录读不到时只用参考库 */ }
+
+    return out;
+  }
+
+  /** 市下拉：随省份变化重建；省没选或该省没有下级市时禁用 */
+  function fillCitySelect() {
+    const sel = $('omap-city');
+    if (!sel) return;
+
+    const names = cityNames(clean(filters.province));
+    if (filters.city && !names.includes(filters.city)) filters.city = '';
+
+    sel.innerHTML = '<option value="">全部城市</option>'
+      + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = filters.city || '';
+    sel.disabled = names.length === 0;
+  }
+
+  /** 区县下拉：随市变化重建；市没选或该市没有下级区县时禁用 */
+  function fillDistrictSelect() {
+    const sel = $('omap-district');
+    if (!sel) return;
+
+    const names = districtNames(clean(filters.city));
+    if (filters.district && !names.includes(filters.district)) filters.district = '';
+
+    sel.innerHTML = '<option value="">全部区县</option>'
+      + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = filters.district || '';
+    sel.disabled = names.length === 0;
+  }
+
+  /** 三个下拉的显示与筛选值对齐（下钻、返回全国、筛选项变化后都走这里） */
+  function syncFilterSelects() {
+    const provinceSel = $('omap-province');
+    if (provinceSel) {
+      // 记录 / 地图里的省名偶尔不在参考库里，缺了补一项，免得下拉显示空白
+      if (filters.province
+        && !Array.from(provinceSel.options).some((o) => o.value === filters.province)) {
+        const option = document.createElement('option');
+        option.value = filters.province;
+        option.textContent = filters.province;
+        provinceSel.appendChild(option);
+      }
+      provinceSel.value = filters.province || '';
+      provinceSel.disabled = Boolean(currentRegion);
+    }
+    fillCitySelect();
+    fillDistrictSelect();
   }
 
   /**
@@ -914,7 +1448,53 @@ const OfficeMapPage = (function () {
     if (province) {
       province.addEventListener('change', () => {
         filters.province = province.value;
+        // 换省以后原来的市 / 区县不再适用
+        filters.city = '';
+        filters.district = '';
+        syncFilterSelects();
+        selectedPoint = null;
         render();
+      });
+    }
+
+    const city = $('omap-city');
+    if (city) {
+      city.addEventListener('change', () => {
+        filters.city = city.value;
+        filters.district = '';
+        fillDistrictSelect();
+        selectedPoint = null;
+        render();
+      });
+    }
+
+    const district = $('omap-district');
+    if (district) {
+      district.addEventListener('change', () => {
+        filters.district = district.value;
+        selectedPoint = null;
+        render();
+      });
+    }
+
+    const refToggle = $('omap-ref-toggle');
+    if (refToggle) {
+      refToggle.addEventListener('change', () => {
+        refOn = refToggle.checked;
+        refAutoKeys.clear();
+        clearRefPoints();
+        selectedPoint = null;
+        render();
+      });
+    }
+
+    // 右侧统计里的「手动匹配」入口（内容随渲染变化，用事件委托）
+    const summary = $('omap-summary');
+    if (summary) {
+      summary.addEventListener('click', (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        if (target.closest('[data-ref-open]')) openRefDialog();
       });
     }
 
@@ -994,6 +1574,7 @@ const OfficeMapPage = (function () {
       visible = true;
       bindEvents();
       fillProvinceSelect();
+      syncFilterSelects();
       updateRegionUi();
       render();
       // 页面刚显示时容器尺寸还没算好，下一帧再校正一次
@@ -1004,6 +1585,8 @@ const OfficeMapPage = (function () {
       visible = false;
       // 离开页面就销毁高德实例：再进来时按当前数据重建，避免隐藏实例泄漏
       if (typeof AmapMap !== 'undefined') AmapMap.destroy();
+      // 「未收集网点坐标匹配」弹窗挂在页面上层，离开页面要一起收起
+      if (typeof OfficeRefDialog !== 'undefined') OfficeRefDialog.close();
     },
 
     refresh() {

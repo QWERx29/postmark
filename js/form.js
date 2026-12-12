@@ -11,7 +11,7 @@
  *   4. 邮资机条件字段
  *   5. 风景/文化日戳条件字段 + 动态名称增删
  *   6. 日戳图片上传 / 保存（ImageUpload 直接落盘，不进入编辑器）
- *   7. 图片戳种类标记（单击缩略图选择，六类戳按颜色区分）
+ *   7. 图片戳种类标记（单击缩略图选择，六类戳按颜色区分；另可勾「已停用」备注）
  */
 
 const EntryForm = (function () {
@@ -817,6 +817,7 @@ const EntryForm = (function () {
 
   let photoSaved = [];                 // 已保存的相对路径
   let photoKinds = {};                 // 相对路径 → 戳种类 id（见 photo-kind.js）
+  let photoStopped = {};               // 相对路径 → true：该张图片的戳已停用（备注，可与种类并存）
   let imagesDir = '';                  // 服务端图片根目录（用于提示里显示完整路径）
   let kindPopover = null;              // 戳种类选择浮层
   let kindPopoverCleanup = null;       // 浮层的全局事件解绑函数
@@ -870,6 +871,19 @@ const EntryForm = (function () {
     renderPhotos();
   }
 
+  /** 该图片是否标记了「已停用」 */
+  function isPhotoStopped(relPath) {
+    const key = String(relPath == null ? '' : relPath);
+    return Boolean(key) && Boolean(photoStopped[key]);
+  }
+
+  /** 设置 / 取消「已停用」。停用只是备注，不动戳种类 */
+  function setPhotoStopped(relPath, on) {
+    if (!relPath) return;
+    if (on) photoStopped[relPath] = true;
+    else delete photoStopped[relPath];
+  }
+
   /** 浮层里的一行：kind 传 null 表示「清除种类」 */
   function makeKindOption(kind, active, onPick) {
     const btn = document.createElement('button');
@@ -902,6 +916,64 @@ const EntryForm = (function () {
   }
 
   /**
+   * 浮层里的「已停用」勾选项。
+   * 与戳种类互不干扰：勾上不改变当前种类，选种类也不会清掉勾。
+   * 勾选后就地更新缩略图，浮层保持打开，方便接着改种类。
+   */
+  function makeStopOption(relPath, anchor) {
+    const on = isPhotoStopped(relPath);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'photo-kind-option photo-kind-stop' + (on ? ' is-active' : '');
+    btn.setAttribute('role', 'menuitemcheckbox');
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+
+    const box = document.createElement('span');
+    box.className = 'photo-kind-box';
+    box.textContent = on ? '✓' : '';
+
+    const label = document.createElement('span');
+    label.className = 'photo-kind-option-label';
+    label.textContent = '已停用（备注）';
+
+    btn.append(box, label);
+
+    btn.addEventListener('click', () => {
+      const next = !isPhotoStopped(relPath);
+      setPhotoStopped(relPath, next);
+      btn.classList.toggle('is-active', next);
+      btn.setAttribute('aria-checked', next ? 'true' : 'false');
+      box.textContent = next ? '✓' : '';
+      syncThumbStopped(anchor, relPath);
+    });
+
+    return btn;
+  }
+
+  /** 缩略图上的「已停用」标签与 aria 文案（不动种类，避免整块重绘） */
+  function syncThumbStopped(thumb, relPath) {
+    if (!thumb) return;
+    const on = isPhotoStopped(relPath);
+    const bar = thumb.querySelector('.photo-thumb-bar');
+    if (!bar) return;
+
+    let tag = bar.querySelector('.photo-stopped-tag');
+    if (on && !tag) {
+      tag = document.createElement('span');
+      tag.className = 'photo-stopped-tag';
+      tag.textContent = '已停用';
+      bar.appendChild(tag);
+    } else if (!on && tag) {
+      tag.remove();
+    }
+
+    const kind = photoKindOf(relPath);
+    thumb.setAttribute('aria-label',
+      `${savedFileName(relPath)}，${kind ? kind.label : '未选择戳种类'}`
+      + `${on ? '，已停用' : ''}，单击选择戳种类`);
+  }
+
+  /**
    * 在缩略图旁边打开戳种类选择浮层。
    * 浮层挂到 body 上并用 fixed 定位，避免被表单容器的 overflow 裁掉。
    */
@@ -926,6 +998,12 @@ const EntryForm = (function () {
         setPhotoKind(relPath, kind.id);
       }));
     });
+
+    // 「已停用」不是第七类戳，而是与种类并存的备注标记：单独一行勾选，不互斥
+    const stopSep = document.createElement('div');
+    stopSep.className = 'photo-kind-sep';
+    pop.appendChild(stopSep);
+    pop.appendChild(makeStopOption(relPath, anchor));
 
     if (currentId) {
       const sep = document.createElement('div');
@@ -995,6 +1073,7 @@ const EntryForm = (function () {
 
   function makePhotoThumb(entry) {
     const kind = photoKindOf(entry.relPath);
+    const stopped = isPhotoStopped(entry.relPath);
     const thumb = document.createElement('div');
     thumb.className = 'photo-thumb photo-thumb-kindable' + (kind ? ' has-photo-kind' : '');
     if (kind && typeof PhotoKind !== 'undefined') thumb.setAttribute('style', PhotoKind.styleVars(kind));
@@ -1002,7 +1081,8 @@ const EntryForm = (function () {
     thumb.setAttribute('role', 'button');
     thumb.setAttribute('aria-haspopup', 'menu');
     thumb.setAttribute('aria-label',
-      `${entry.name}，${kind ? kind.label : '未选择戳种类'}，单击选择戳种类`);
+      `${entry.name}，${kind ? kind.label : '未选择戳种类'}`
+      + `${stopped ? '，已停用' : ''}，单击选择戳种类`);
 
     const img = document.createElement('img');
     img.alt = entry.name;
@@ -1016,6 +1096,14 @@ const EntryForm = (function () {
     nameEl.className = 'photo-thumb-name';
     nameEl.textContent = entry.name;
     bar.appendChild(nameEl);
+
+    // 「已停用」是备注标记，放在文件名后面，不占戳种类标签的位置
+    if (stopped) {
+      const stopTag = document.createElement('span');
+      stopTag.className = 'photo-stopped-tag';
+      stopTag.textContent = '已停用';
+      bar.appendChild(stopTag);
+    }
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -1068,6 +1156,7 @@ const EntryForm = (function () {
     if (i >= 0) {
       photoSaved.splice(i, 1);
       delete photoKinds[relPath];
+      delete photoStopped[relPath];
     }
     // 服务端文件不在这里删：记录还没保存，删了文件反而会让"取消"无法回退。
     // 文件清理交给记录删除流程（或在编辑保存时按 photos 差集处理）。
@@ -1154,6 +1243,7 @@ const EntryForm = (function () {
   function resetPhotos() {
     photoSaved = [];
     photoKinds = {};
+    photoStopped = {};
     renderPhotos();
   }
 
@@ -1161,17 +1251,25 @@ const EntryForm = (function () {
    * 回填图片列表。
    * @param {string[]} list 图片相对路径
    * @param {object} [kinds] 相对路径 → 戳种类 id
+   * @param {object} [stopped] 相对路径 → true（戳已停用）
    */
-  function setPhotos(list, kinds) {
+  function setPhotos(list, kinds, stopped) {
     photoSaved = Array.isArray(list)
       ? list.filter(p => typeof p === 'string' && p.trim())
       : [];
     photoKinds = {};
+    photoStopped = {};
 
     if (kinds && typeof kinds === 'object' && !Array.isArray(kinds)) {
       photoSaved.forEach((relPath) => {
         const value = kinds[relPath];
         if (typeof value === 'string' && value.trim()) photoKinds[relPath] = value.trim();
+      });
+    }
+
+    if (stopped && typeof stopped === 'object' && !Array.isArray(stopped)) {
+      photoSaved.forEach((relPath) => {
+        if (stopped[relPath]) photoStopped[relPath] = true;
       });
     }
 
@@ -1189,6 +1287,15 @@ const EntryForm = (function () {
     photoSaved.forEach((relPath) => {
       const kind = PhotoKind.of(photoKinds, relPath);
       if (kind) out[relPath] = kind.id;
+    });
+    return out;
+  }
+
+  /** 只返回仍被当前图片列表引用的「已停用」标记 */
+  function getPhotoStopped() {
+    const out = {};
+    photoSaved.forEach((relPath) => {
+      if (photoStopped[relPath]) out[relPath] = true;
     });
     return out;
   }
@@ -1504,8 +1611,20 @@ const EntryForm = (function () {
       });
     }
 
+    // 「已停用」标记同样跟着新图片带过去
+    const mergedStopped = (existing.photoStopped && typeof existing.photoStopped === 'object')
+      ? { ...existing.photoStopped }
+      : {};
+    if (incoming.photoStopped && typeof incoming.photoStopped === 'object') {
+      Object.keys(incoming.photoStopped).forEach((relPath) => {
+        if (photos.includes(relPath) && incoming.photoStopped[relPath]) {
+          mergedStopped[relPath] = true;
+        }
+      });
+    }
+
     // 已有记录没有坐标时，把这次查询到的带过去（不覆盖已有值）
-    const patch = { stamps: merged, photos, photoKinds: mergedKinds };
+    const patch = { stamps: merged, photos, photoKinds: mergedKinds, photoStopped: mergedStopped };
     const existingCoords = RecordStore.getCoords(existing);
     const incomingCoords = RecordStore.getCoords(incoming);
     if (!existingCoords && incomingCoords) {
@@ -1583,7 +1702,7 @@ const EntryForm = (function () {
     toggleScenicFields();
 
     // 图片：记录里只存相对路径，界面按路径从 /images/ 取缩略图
-    setPhotos(record.photos, record.photoKinds);
+    setPhotos(record.photos, record.photoKinds, record.photoStopped);
 
     dom.notes.value = record.notes || '';
     refreshNotesPreview();
@@ -1693,6 +1812,7 @@ const EntryForm = (function () {
       scenicNames: dom.hasScenic.checked ? getScenicValues() : [],
       photos: getPhotoPaths(),
       photoKinds: getPhotoKinds(),
+      photoStopped: getPhotoStopped(),
       notes: dom.notes.value.trim(),
     };
 
@@ -1759,6 +1879,7 @@ const EntryForm = (function () {
             extraStamps: record.stamps,
             extraPhotos: record.photos,
             extraPhotoKinds: record.photoKinds,
+            extraPhotoStopped: record.photoStopped,
           });
           return;
         }
@@ -1856,7 +1977,15 @@ const EntryForm = (function () {
           }
         });
       }
-      setPhotos(photos, mergedKinds);
+      const mergedStopped = { ...photoStopped };
+      if (opts.extraPhotoStopped && typeof opts.extraPhotoStopped === 'object') {
+        Object.keys(opts.extraPhotoStopped).forEach((relPath) => {
+          if (photos.includes(relPath) && opts.extraPhotoStopped[relPath]) {
+            mergedStopped[relPath] = true;
+          }
+        });
+      }
+      setPhotos(photos, mergedKinds, mergedStopped);
     }
   }
 

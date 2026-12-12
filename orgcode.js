@@ -259,6 +259,24 @@ function toResult(record) {
   };
 }
 
+/**
+ * 候选网点：除名称 / 地址外带上坐标。
+ * 「未收集网点坐标匹配」弹窗要靠它直接填经纬度，只给名称和地址没法用。
+ */
+function toCandidate(record) {
+  const row = record || {};
+  const lat = Number(row.latitude);
+  const lng = Number(row.longitude);
+  return {
+    orgCode: String(row.orgCode || ''),
+    orgName: String(row.orgName || ''),
+    orgAddress: String(row.orgAddress || ''),
+    provName: String(row.provName || ''),
+    latitude: Number.isFinite(lat) ? lat : null,
+    longitude: Number.isFinite(lng) ? lng : null,
+  };
+}
+
 function remember(key, value) {
   if (lookupCache.size >= CACHE_MAX) {
     // 简单的先进先出淘汰，够用即可
@@ -349,6 +367,17 @@ async function lookup(input, options) {
     }
 
     const rows = (json && json.data && json.data.orgInfo) || [];
+    // 接口限流时会回 retCode -1：交给调用方退避重试，不能当成「没找到」，
+    // 否则批量匹配时会把网点误判成未匹配。
+    if (String(json && json.retCode) === '-1') {
+      return {
+        ok: false,
+        matched: false,
+        reason: 'throttled',
+        message: (json && json.retMessage) || '前方拥挤，请稍后重试',
+        tried,
+      };
+    }
     // 先认完全同名的；没有完全同名时，再容忍「支局 / 所」的写法差异
     const exactRows = rows.filter((row) => normalizeText(row.orgName) === name);
     const looseRows = exactRows.length
@@ -373,12 +402,7 @@ async function lookup(input, options) {
         matched: false,
         reason: 'ambiguous',
         message: `该地区有 ${inRegionRows.length} 个名称相近的网点，请从候选里选`,
-        candidates: inRegionRows.slice(0, 5).map((row) => ({
-          orgCode: String(row.orgCode || ''),
-          orgName: String(row.orgName || ''),
-          orgAddress: String(row.orgAddress || ''),
-          provName: String(row.provName || ''),
-        })),
+        candidates: inRegionRows.slice(0, 5).map(toCandidate),
         tried,
       });
     }
@@ -387,12 +411,7 @@ async function lookup(input, options) {
   }
 
   // 名称对得上、但不在所选行政区：把候选带回去，界面上可以提示「同名网点在别处」
-  const candidates = lastExact.slice(0, 5).map((row) => ({
-    orgCode: String(row.orgCode || ''),
-    orgName: String(row.orgName || ''),
-    orgAddress: String(row.orgAddress || ''),
-    provName: String(row.provName || ''),
-  }));
+  const candidates = lastExact.slice(0, 5).map(toCandidate);
 
   return remember(key, {
     ok: true,

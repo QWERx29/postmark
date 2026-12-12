@@ -12,6 +12,9 @@
  * 返回的点位形如：
  *   { name, province, value: [lng, lat, 条数], records, approx: boolean }
  *
+ * 另外提供 ensureRegionMap()：按「省 / 市 + 名称」找某个市或区县的边界，
+ * 把所属地图注册好并给出聚焦范围，供网点分布页「只看这个区县」用。
+ *
  * 依赖: RecordStore.getCoords（可选）、PostmarkData、echarts、geo/*.json
  */
 
@@ -26,6 +29,8 @@ const GeoPoints = (function () {
   let mapPromise = null;
   /** adcode → Map(要素名 → [lng, lat]) */
   const provinceCentersCache = new Map();
+  /** adcode → 整份 GeoJSON（省级 / 市级文件各一份；失败也缓存，避免反复请求） */
+  const geoJsonCache = new Map();
 
   function clean(value) {
     return String(value == null ? '' : value).trim();
@@ -75,15 +80,32 @@ const GeoPoints = (function () {
     return mapPromise;
   }
 
+  /** 读取并缓存某个 adcode 的 GeoJSON（省级 / 市级文件同名规则）；失败返回 null */
+  async function loadGeoJson(adcode) {
+    const key = String(adcode == null ? '' : adcode).trim();
+    if (!/^\d{6}$/.test(key)) return null;
+    if (geoJsonCache.has(key)) return geoJsonCache.get(key);
+
+    try {
+      const resp = await fetch(`geo/${key}_full.json`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const geo = await resp.json();
+      geoJsonCache.set(key, geo);
+      return geo;
+    } catch (e) {
+      // 没有下级边界的市（东莞、中山等）本来就没有市级文件，不算异常
+      geoJsonCache.set(key, null);
+      return null;
+    }
+  }
+
   async function loadProvinceCenters(adcode) {
     const key = String(adcode);
     if (provinceCentersCache.has(key)) return provinceCentersCache.get(key);
 
     const map = new Map();
-    try {
-      const resp = await fetch(`geo/${key}_full.json`);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const geo = await resp.json();
+    const geo = await loadGeoJson(key);
+    if (geo) {
       (geo.features || []).forEach((feature) => {
         const p = (feature && feature.properties) || {};
         const center = p.center || p.centroid;
@@ -91,8 +113,6 @@ const GeoPoints = (function () {
           map.set(String(p.name), [Number(center[0]), Number(center[1])]);
         }
       });
-    } catch (e) {
-      // 单个省加载失败不影响其它省；退回省级中心点
     }
     provinceCentersCache.set(key, map);
     return map;
@@ -161,20 +181,19 @@ const GeoPoints = (function () {
     if (typeof echarts.getMap === 'function' && echarts.getMap(name)) return true;
     if (provinceMapPromises.has(name)) return provinceMapPromises.get(name);
 
-    const promise = fetch(`geo/${code}_full.json`)
-      .then((resp) => {
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        return resp.json();
-      })
-      .then((geo) => {
-        echarts.registerMap(name, geo);
-        return true;
-      })
-      .catch((err) => {
-        console.warn('[GeoPoints] 省地图加载失败:', err);
+    const promise = loadGeoJson(code).then((geo) => {
+      if (!geo) {
+        console.warn(`[GeoPoints] 省地图加载失败: ${code}`);
+        // 失败不留缓存，下次进入 / 重试时还能再取一次
+        geoJsonCache.delete(code);
         provinceMapPromises.delete(name);
         return false;
-      });
+      }
+      if (typeof echarts.getMap !== 'function' || !echarts.getMap(name)) {
+        echarts.registerMap(name, geo);
+      }
+      return true;
+    });
     provinceMapPromises.set(name, promise);
     return promise;
   }
@@ -220,6 +239,121 @@ const GeoPoints = (function () {
     const props = (feature && feature.properties) || {};
     if (!props.adcode) return null;
     return { name: String(props.name || target), adcode: String(props.adcode) };
+  }
+
+  // ============================================================
+  // 行政区焦点（网点分布页：只看某个市 / 区县）
+  // ============================================================
+
+  /** 去掉区县名末尾的行政级别后缀，用于「米林市 / 米林县」这类唯一匹配 */
+  function regionStem(name) {
+    return clean(name).replace(/(自治县|自治旗|林区|特区|新区|矿区|区|县|市|旗)$/, '');
+  }
+
+  /**
+   * 在 GeoJSON 里按名称找要素。
+   * 先精确匹配，再按去掉后缀后的唯一名称兜底；不唯一时宁可不匹配。
+   * @param {object} geo
+   * @param {string} name
+   * @returns {object|null}
+   */
+  function findFeatureByName(geo, name) {
+    const target = clean(name);
+    if (!geo || !target) return null;
+    const features = (geo.features || []).filter(
+      (f) => f && f.properties && clean(f.properties.name)
+    );
+
+    const exact = features.find((f) => clean(f.properties.name) === target);
+    if (exact) return exact;
+
+    const stem = regionStem(target);
+    if (!stem) return null;
+    let hit = null;
+    for (const feature of features) {
+      if (regionStem(feature.properties.name) !== stem) continue;
+      if (hit) return null; // 不唯一
+      hit = feature;
+    }
+    return hit;
+  }
+
+  /**
+   * 要素的经纬度范围 [[西, 南], [东, 北]]。
+   * @param {object} feature
+   * @returns {number[][]|null}
+   */
+  function featureBounds(feature) {
+    const geometry = feature && feature.geometry;
+    if (!geometry) return null;
+
+    let west = Infinity;
+    let south = Infinity;
+    let east = -Infinity;
+    let north = -Infinity;
+    const walk = (coords) => {
+      if (!Array.isArray(coords)) return;
+      if (typeof coords[0] === 'number') {
+        const lng = Number(coords[0]);
+        const lat = Number(coords[1]);
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+        if (lng < west) west = lng;
+        if (lng > east) east = lng;
+        if (lat < south) south = lat;
+        if (lat > north) north = lat;
+        return;
+      }
+      coords.forEach(walk);
+    };
+    walk(geometry.coordinates);
+
+    if (![west, south, east, north].every(Number.isFinite)) return null;
+    if (east <= west || north <= south) return null;
+    return [[west, south], [east, north]];
+  }
+
+  /**
+   * 找某个市 / 区县的边界，并把所属地图注册好。
+   * 查找顺序：市级文件（区县边界）→ 省级文件（地市 / 直辖市的区县）。
+   *
+   * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string}} target
+   * @returns {Promise<{mapName:string, featureName:string, adcode:string,
+   *   bounds:number[][]|null}|null>}
+   */
+  async function ensureRegionMap(target) {
+    if (typeof echarts === 'undefined') return null;
+
+    const provinceAdcode = String((target && target.provinceAdcode) || '').trim();
+    const cityAdcode = String((target && target.cityAdcode) || '').trim();
+    const name = clean(target && target.name);
+    if (!name) return null;
+
+    const candidates = [];
+    // 普通省份的区县边界在市级文件里；直辖市 / 港澳的区县直接在省级文件里
+    if (/^\d{6}$/.test(cityAdcode) && cityAdcode !== provinceAdcode) {
+      candidates.push({ adcode: cityAdcode, mapName: `city-${cityAdcode}` });
+    }
+    if (/^\d{6}$/.test(provinceAdcode)) {
+      candidates.push({ adcode: provinceAdcode, mapName: `province-${provinceAdcode}` });
+    }
+
+    for (const candidate of candidates) {
+      const geo = await loadGeoJson(candidate.adcode);
+      const feature = findFeatureByName(geo, name);
+      if (!feature) continue;
+
+      const registered = typeof echarts.getMap === 'function' && echarts.getMap(candidate.mapName);
+      if (!registered) echarts.registerMap(candidate.mapName, geo);
+
+      const props = feature.properties || {};
+      return {
+        mapName: candidate.mapName,
+        featureName: clean(props.name),
+        adcode: props.adcode == null ? '' : String(props.adcode),
+        bounds: featureBounds(feature),
+      };
+    }
+    return null;
   }
 
   /**
@@ -324,5 +458,6 @@ const GeoPoints = (function () {
     mapGeoJson,
     mapFeatureNames,
     regionByRegionName,
+    ensureRegionMap,
   };
 })();

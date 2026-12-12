@@ -1531,6 +1531,81 @@ function _provinceTotal(province, official) {
   return n > 0 ? n : province.total;
 }
 
+/**
+ * 网点名称去掉末尾的状态括注，与「网点检索」/ OfficeRefs.normName 同一规则。
+ * 参考库归档里的撤销网点叫「复兴中路邮政所（撤销）」，记录里存的是
+ * 「复兴中路邮政所」，比对前先把括注剥掉。
+ * @param {*} value
+ * @returns {string}
+ */
+function _normalizeOfficeName(value) {
+  let name = String(value == null ? '' : value).trim();
+  const trailing = /\s*[（(][^（()）]*[）)]\s*$/;
+  while (trailing.test(name)) name = name.replace(trailing, '');
+  return name;
+}
+
+/**
+ * 参考库归档（base_old）里归档原因为「撤销」的网点键。
+ *
+ * 参考库把撤销网点从当前库移进归档库，名称带「（撤销）」括注；
+ * 排名表的「已收集」按营业记录条数统计，不剔除这些记录就会出现
+ * 「上海 538 / 537 = 100.2%」——分子里含着已经撤销的网点。
+ *
+ * 只认「撤销」：归档原因还有「名称变化」（网点还在，只是改名）和
+ * 「疑似撤下」（不确定），剔除它们会少算。
+ *
+ * @returns {{strict: Set<string>, loose: Set<string>}|null} 参考库不可用时返回 null
+ */
+function _revokedOfficeKeys() {
+  if (typeof PODatabase === 'undefined' || typeof PODatabase.historyRecords !== 'function') {
+    return null;
+  }
+  let rows = null;
+  try { rows = PODatabase.historyRecords(); } catch (e) { rows = null; }
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+
+  const strict = new Set();
+  const loose = new Set();
+  for (const row of rows) {
+    if (!row) continue;
+    const reason = String(row.archiveReason == null ? '' : row.archiveReason).trim();
+    if (reason !== '撤销' && reason !== '已撤销') continue;
+    const name = _normalizeOfficeName(row.name);
+    if (!name) continue;
+    const province = String(row.province == null ? '' : row.province).trim();
+    const district = String(row.district == null ? '' : row.district).trim();
+    const code = String(row.postalCode == null ? '' : row.postalCode).trim();
+    strict.add([province, district, name, code].join('|'));
+    loose.add([province, district, name].join('|'));
+  }
+  return strict.size ? { strict, loose } : null;
+}
+
+/**
+ * 统计每个省命中「参考库已撤销」键的营业记录条数（排名表分子要减掉）。
+ * @param {{strict: Set<string>, loose: Set<string>}} keys
+ * @returns {Object<string, number>}
+ */
+function _countRevokedRecords(keys) {
+  const counts = Object.create(null);
+  const all = (typeof RecordStore !== 'undefined' && typeof RecordStore.getAll === 'function')
+    ? RecordStore.getAll()
+    : [];
+  for (const r of all) {
+    if (!r || r.status !== 'open') continue;
+    const province = String(r.province == null ? '' : r.province).trim();
+    const district = String(r.district == null ? '' : r.district).trim();
+    const name = _normalizeOfficeName(r.postOffice);
+    if (!name) continue;
+    const code = String(r.postalCode == null ? '' : r.postalCode).trim();
+    const hit = keys.strict.has([province, district, name, code].join('|'))
+      || keys.loose.has([province, district, name].join('|'));
+    if (hit) counts[province] = (counts[province] || 0) + 1;
+  }
+  return counts;
+}
+
 const PostmarkData = {
   /** 获取所有省份数据 */
   getAllProvinces() {
@@ -1735,11 +1810,18 @@ const PostmarkData = {
     const hasRecs = _hasRecords();
     const provStats = hasRecs ? RecordStore.getProvinceStats() : {};
     const official = _officialProvinceCounts();
+    // 参考库已撤销的网点不计入「已收集」：分母（总计）已经不含它们，
+    // 分子再算就会超过 100%（见 _revokedOfficeKeys 注释）。
+    const revoked = hasRecs ? _revokedOfficeKeys() : null;
+    const revokedCounts = revoked ? _countRevokedRecords(revoked) : null;
     return PROVINCE_DATA
       .map(p => {
-        const collected = hasRecs
+        let collected = hasRecs
           ? (provStats[p.name] ? provStats[p.name].collected : 0)
           : p.collected;
+        if (revokedCounts && revokedCounts[p.name]) {
+          collected = Math.max(0, collected - revokedCounts[p.name]);
+        }
         const total = _provinceTotal(p, official);
         return {
           name: p.name,

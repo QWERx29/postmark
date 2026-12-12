@@ -317,16 +317,20 @@ async function testBaseOldRules(tmpDir) {
   const oldNames = old.map((e) => e.name);
   eq('归档条数', old.length, 4);
   check('归档：更名前的旧名称', oldNames.indexOf('朝阳门邮政支局') >= 0, oldNames.join(' / '));
-  check('归档：带（撤销）的记录', oldNames.indexOf('中关村邮政支局（撤销）') >= 0, oldNames.join(' / '));
+  check('归档：撤销记录（名称去掉状态括注）',
+    oldNames.indexOf('中关村邮政支局') >= 0, oldNames.join(' / '));
   check('归档：output 里消失的记录', oldNames.indexOf('丰台邮政支局') >= 0, oldNames.join(' / '));
-  check('归档：SPB 撤销记录', oldNames.indexOf('南京东路邮政所（撤销）') >= 0, oldNames.join(' / '));
+  check('归档：SPB 撤销记录（名称去掉状态括注）',
+    oldNames.indexOf('南京东路邮政所') >= 0, oldNames.join(' / '));
   check('状态变化不进归档（旧名称不该出现）',
-    oldNames.indexOf('西单邮政支局') < 0 && oldNames.indexOf('中关村邮政支局') < 0,
+    oldNames.indexOf('西单邮政支局') < 0, oldNames.join(' / '));
+  check('归档名称不带营业状态括注',
+    oldNames.every((n) => !/[（(](?:撤销|暂停|装修中|临时停业|假期营业|停用|歇业)/.test(n)),
     oldNames.join(' / '));
 
   const reasonOf = (n) => (old.find((e) => e.name === n) || {}).reason;
   eq('归档原因：更名', reasonOf('朝阳门邮政支局'), Engine.ARCHIVE_REASON.rename);
-  eq('归档原因：撤销', reasonOf('中关村邮政支局（撤销）'), Engine.ARCHIVE_REASON.revoked);
+  eq('归档原因：撤销', reasonOf('中关村邮政支局'), Engine.ARCHIVE_REASON.revoked);
   eq('归档原因：疑似撤下', reasonOf('丰台邮政支局'), Engine.ARCHIVE_REASON.removed);
 
   const spbOld = old.find((e) => e.source === 'spb') || {};

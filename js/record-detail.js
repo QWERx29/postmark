@@ -102,6 +102,14 @@
     return PhotoKind.of(rec.photoKinds, relPath);
   }
 
+  /** 图片是否标记了「已停用」（备注性质，可与戳种类并存） */
+  function photoStopped(rec, relPath) {
+    if (typeof RecordStore === 'undefined' || typeof RecordStore.isPhotoStopped !== 'function') {
+      return false;
+    }
+    return RecordStore.isPhotoStopped(rec, relPath);
+  }
+
   // ============================================================
   // 渲染
   // ============================================================
@@ -126,16 +134,18 @@
     if (photos.length === 0) {
       return '<div class="record-detail-empty">这条记录还没有图片</div>';
     }
-    // 只要有一条带种类，就给所有图片预留标签位，保证同一行图片顶部对齐
-    const hasAnyKind = photos.some((p) => Boolean(photoKind(rec, p)));
+    // 只要有一条带标记，就给所有图片预留标签位，保证同一行图片顶部对齐
+    const hasAnyTag = photos.some((p) => Boolean(photoKind(rec, p)) || photoStopped(rec, p));
     // 邮资机戳图片是横向长条（5:2），缩略图按同样比例展示，避免方形裁切掉两端
     const meterClass = currentType === 'meter' ? ' record-detail-photos-meter' : '';
     return `<div class="record-detail-photos${meterClass}">${photos.map((p, i) => {
       const kind = photoKind(rec, p);
+      const stopped = photoStopped(rec, p);
       const kindStyle = kind ? ` style="${escAttr(PhotoKind.styleVars(kind))}"` : '';
       const kindClass = kind ? ' has-photo-kind' : '';
       const badge = kind ? `<span class="photo-kind-badge">${esc(kind.label)}</span>` : '';
-      const tag = hasAnyKind ? `<span class="record-detail-photo-tag">${badge}</span>` : '';
+      const stopBadge = stopped ? '<span class="photo-stopped-badge">已停用</span>' : '';
+      const tag = hasAnyTag ? `<span class="record-detail-photo-tag">${badge}${stopBadge}</span>` : '';
       return `
       <div class="record-detail-photo-item"${kindStyle}>
         ${tag}

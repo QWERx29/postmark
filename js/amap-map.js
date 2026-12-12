@@ -1115,6 +1115,8 @@ const AmapMap = (function () {
     const highColor = dark ? '#35c759' : '#00991A';
     const approxColor = dark ? '#7c887e' : '#b0bec5';
     const strokeColor = dark ? '#1c211e' : '#ffffff';
+    const refBorder = dark ? '#35c759' : '#00991A';
+    const refFill = dark ? '#1c211e' : '#ffffff';
 
     points.forEach((point) => {
       if (!point) return;
@@ -1125,21 +1127,25 @@ const AmapMap = (function () {
 
       const count = Math.max(1, Number(value[2]) || 1);
       const approx = Boolean(point.approx);
+      // 未收集网点：与内置地图一致，画成空心圈
+      const isRef = Boolean(point.ref);
       // 半径约为 ECharts 散点直径的一半，视觉上两种底图接近
-      const radius = approx
-        ? Math.max(4, Math.min(12, 3.5 + Math.sqrt(count) * 2))
-        : Math.max(5, Math.min(17, 4.5 + Math.sqrt(count) * 3));
+      const radius = isRef
+        ? 6
+        : (approx
+          ? Math.max(4, Math.min(12, 3.5 + Math.sqrt(count) * 2))
+          : Math.max(5, Math.min(17, 4.5 + Math.sqrt(count) * 3)));
 
       let marker = null;
       try {
         marker = new window.AMap.CircleMarker({
           center: [lng, lat],
           radius,
-          strokeColor,
-          strokeWeight: 1,
+          strokeColor: isRef ? refBorder : strokeColor,
+          strokeWeight: isRef ? 2 : 1,
           strokeOpacity: 0.9,
-          fillColor: approx ? approxColor : mixColor(lowColor, highColor, count / realMax),
-          fillOpacity: approx ? 0.62 : 0.88,
+          fillColor: isRef ? refFill : (approx ? approxColor : mixColor(lowColor, highColor, count / realMax)),
+          fillOpacity: isRef ? 1 : (approx ? 0.62 : 0.88),
           zIndex: approx ? 60 : 100,
           cursor: 'pointer',
           bubble: false,
@@ -1192,7 +1198,9 @@ const AmapMap = (function () {
 
     const meta = document.createElement('div');
     meta.className = 'omap-amap-tip-meta';
-    meta.textContent = `收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
+    meta.textContent = point.ref
+      ? `未收集（参考库）${point.refPostalCode ? ` · 邮编 ${point.refPostalCode}` : ''}（点击查看）`
+      : `收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
 
     tip.appendChild(head);
     tip.appendChild(meta);
@@ -1258,6 +1266,26 @@ const AmapMap = (function () {
     } catch (err) { /* 忽略 */ }
   }
 
+  /** 经纬度范围 [[西, 南], [东, 北]] → AMap.Bounds；数据不合法时返回 null */
+  function boundsFromArray(value) {
+    if (!Array.isArray(value) || value.length !== 2) return null;
+    const sw = value[0];
+    const ne = value[1];
+    if (!Array.isArray(sw) || !Array.isArray(ne)) return null;
+
+    const lngs = [Number(sw[0]), Number(ne[0])];
+    const lats = [Number(sw[1]), Number(ne[1])];
+    if (![...lngs, ...lats].every(Number.isFinite)) return null;
+    try {
+      return new window.AMap.Bounds(
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)]
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
   function applyRegionView(region) {
     if (!map) return;
     hideTip();
@@ -1265,7 +1293,9 @@ const AmapMap = (function () {
       setNationView();
       return;
     }
-    const bounds = findProvinceBounds(region.name);
+    // 市 / 区县焦点直接给经纬度范围（与 11185 同为 GCJ-02，不做换算）；
+    // 省级下钻仍按 DistrictSearch 拿到的省界
+    const bounds = boundsFromArray(region.bounds) || findProvinceBounds(region.name);
     if (!bounds) return; // 省界还没加载好：保持当前视野
     try {
       map.setBounds(bounds);
@@ -1274,7 +1304,8 @@ const AmapMap = (function () {
 
   function regionKey(region) {
     if (!region) return '__nation__';
-    return `${region.adcode || ''}|${region.name || ''}`;
+    const bounds = Array.isArray(region.bounds) ? region.bounds.flat().join(',') : '';
+    return `${region.adcode || ''}|${region.name || ''}|${bounds}`;
   }
 
   function applyTheme() {
@@ -1303,7 +1334,8 @@ const AmapMap = (function () {
   /**
    * 更新点位与视野。
    * @param {Array<object>} points GeoPoints.build 的结果（GCJ-02，原样使用）
-   * @param {{name:string, adcode:string}|null} region 当前下钻到的省
+   * @param {{name:string, adcode:string, bounds?:number[][]}|null} region
+   *   当前范围：省级下钻 {name, adcode}，或市 / 区县焦点 {name, adcode, bounds}
    */
   function update(points, region) {
     if (!map) return;

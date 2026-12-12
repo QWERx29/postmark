@@ -233,6 +233,24 @@ const PODatabase = (function () {
   }
 
   // ================================================================
+  // 归档名称
+  // ================================================================
+
+  /**
+   * 归档名称去掉营业状态括注（「（撤销）」「（暂停）」等）。
+   * 归档原因已经单独成列；名称再带状态会和当前库里的同名网点对不上。
+   * 规则与 crawler-engine.archiveName / Intelligent.STATUS_PATTERNS 一致，
+   * 额外兼容「停用」「歇业」两种旧写法。
+   */
+  function _archiveName(name) {
+    const raw = String(name == null ? '' : name);
+    const clean = raw
+      .replace(/[（(]\s*(?:已?撤销|假期暂停|假期营业|暂停|装修中|临时停业|停用|歇业)\s*[）)]/g, '')
+      .trim();
+    return clean || raw;
+  }
+
+  // ================================================================
   // 手动 CSV 解析 (支持引号转义、混合换行)
   // ================================================================
 
@@ -834,6 +852,7 @@ const PODatabase = (function () {
         if (!rec) { errors.push(`第 ${i + 2} 行: 归档记录不完整`); continue; }
 
         rec.historical = true;
+        rec.name = _archiveName(rec.name);
         rec.archiveReason = cell('reason');
         rec.archiveDate = cell('at');
         records.push(rec);
@@ -960,6 +979,16 @@ const PODatabase = (function () {
     /** 历史归档条数（base_old.csv 的内容，不计入 count()） */
     historyCount() {
       return _historyData.length;
+    },
+
+    /**
+     * 历史归档记录（base_old.csv 的内容，只读副本）。
+     * 排名表用它剔除「归档原因 = 撤销」的网点：这些网点已从当前库移除，
+     * 不应再计入「已收集」。调用方不要改返回的数组。
+     * @returns {Array}
+     */
+    historyRecords() {
+      return _historyData.slice();
     },
 
     /**

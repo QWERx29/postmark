@@ -37,6 +37,19 @@
 - ❌ 不因为「想确认一下」而反复执行长耗时命令；这类确认交给用户。
 - ❌ 不做与需求无关的重构、格式化、依赖升级。
 
+## 目录联接（junction）
+
+**禁止创建指向本项目的联接或符号链接**。`mklink /J`、`New-Item -ItemType Junction`、`fs.symlink` / `fs.symlinkSync`、`ln -s` 一律不用，项目内和 `%TEMP%` 内都不建。临时目录里需要复用 `node_modules` 或静态资源时，用真实路径：`NODE_PATH`、`--prefix`、直接在项目根运行。
+
+**原因**：旧版 `scripts/smoke-app-page.js` 把 `js/css/geo/base/node_modules` 以 junction 链进 `%TEMP%\dsh-<会话>\postmark-site-<随机>`。任何递归清理（清理软件、`Remove-Item -Recurse`、`rd /s`、`fs.rmSync`）都会穿透联接删掉真实文件，只留下目录壳。2026-10-08、2026-10-18、2026-12-03、2026-12-10 共四次清空 `node_modules`。现在的实现改为在项目根写一个临时 HTML，用完只删这一个文件，不建链接。
+
+**现状核对**：`%TEMP%` 下指向本项目的联接应为 0。
+`Get-ChildItem $env:TEMP -Recurse -Force -Directory | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }`
+
+**发现残留联接**：只删链接本身，`cmd /c rd "<junction>"`，不带 `/s`；不要递归删除它的父目录。
+
+**依赖恢复**：`npm ci`，按 `package-lock.json` 复现并复用本地缓存，不重复下载；不用 `npm install`。沙箱内直接跑会因 postinstall 的 `spawn` 报 `EPERM`，用一次完整权限重试。
+
 ## 允许的轻量检查
 
 - 阅读代码、搜索引用、静态推演调用链。

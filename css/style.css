@@ -1404,6 +1404,58 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   border-radius: 4px;
   background: var(--surface);
 }
+.tool-uprins-json-table-wrap {
+  margin-bottom: 12px;
+}
+.tool-uprins-json-table-section + .tool-uprins-json-table-section {
+  margin-top: 12px;
+}
+.tool-uprins-json-table-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-4);
+}
+.tool-uprins-json-table-scroll {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.tool-uprins-json-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.tool-uprins-json-table th,
+.tool-uprins-json-table td {
+  padding: 7px 10px;
+  border-right: 1px solid var(--border-3);
+  border-bottom: 1px solid var(--border-3);
+  text-align: left;
+  vertical-align: top;
+}
+.tool-uprins-json-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-4);
+  background: var(--surface-3);
+}
+.tool-uprins-json-table td {
+  color: var(--text-2);
+  word-break: break-all;
+}
+.tool-uprins-json-table th:last-child,
+.tool-uprins-json-table td:last-child {
+  border-right: 0;
+}
+.tool-uprins-json-table tr:last-child td {
+  border-bottom: 0;
+}
 .tool-uprins-result {
   min-height: 80px;
   max-height: 420px;
@@ -2204,7 +2256,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 }
 .ret-country-en { display: block; color: var(--text-4); font-size: 11px; }
 .ret-date-cell { font-family: 'Consolas', 'Courier New', monospace; }
-.return-table-hint { margin-top: 8px; font-size: 12px; color: var(--text-5); }
 
 /* ------------------------------------------------------------
    国际退信：寄达地详情弹窗（邮路信息 + 备注）
@@ -2794,6 +2845,18 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   font-size: 14px; cursor: pointer; padding: 0;
 }
 .photo-thumb-del:hover { background: rgba(200,0,0,.8); }
+/* 「已停用」备注标签：排在文件名后面，不占戳种类角标的位置 */
+.photo-thumb-bar .photo-stopped-tag {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--surface-4);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
 .photo-thumb.photo-pending { border-color: #f0c36d; }
 .photo-thumb.photo-pending::after {
   content: '待保存'; position: absolute; left: 0; bottom: 22px;
@@ -2881,6 +2944,26 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 .photo-kind-sep { height: 1px; margin: 4px 6px; background: var(--surface-4); }
 .photo-kind-clear { color: var(--text-4); }
 .photo-kind-clear .photo-kind-dot { background: #c4c4c4; box-shadow: none; }
+/* 「已停用」勾选项：方形勾选框，与上面圆点的单选项区分开（可并存） */
+.photo-kind-box {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-2);
+  border-radius: 3px;
+  background: var(--surface);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+}
+.photo-kind-stop.is-active { background: var(--surface-3); font-weight: 600; }
+.photo-kind-stop.is-active .photo-kind-box {
+  border-color: var(--text-3);
+  background: var(--text-3);
+}
 
 .photo-actions {
   display: flex; align-items: center; gap: 10px;
@@ -3253,38 +3336,33 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   border-radius: 3px;
   line-height: 16px;
 }
-/* 假邮局：图片左上角贴「假邮局」标签；紫色与已撤销的红色区分 */
-.gallery-tile-media .gallery-fake-badge {
+/* 图片左上角的状态标签：已撤销 / 假邮局 / 已停用 纵向排列，互不遮挡 */
+.gallery-tile-tags {
   position: absolute;
   top: 6px;
   left: 6px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+.gallery-tile-tags > span {
   padding: 0 6px;
   border-radius: 3px;
-  background: rgba(123, 31, 162, .92);
   color: #fff;
   font-size: 11px;
   font-weight: 600;
   line-height: 17px;
   white-space: nowrap;
-  pointer-events: none;
 }
-/* 已撤销网点：图片左上角贴「已撤销」标签 */
-.gallery-tile-media .gallery-closed-badge {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 2;
-  padding: 0 6px;
-  border-radius: 3px;
-  background: rgba(192, 57, 43, .92);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 17px;
-  white-space: nowrap;
-  pointer-events: none;
-}
+/* 已撤销网点：红色 */
+.gallery-tile-tags .gallery-closed-badge { background: rgba(192, 57, 43, .92); }
+/* 假邮局：紫色 */
+.gallery-tile-tags .gallery-fake-badge { background: rgba(123, 31, 162, .92); }
+/* 已停用：灰色，备注性质，可与上面两种状态同时出现 */
+.gallery-tile-tags .gallery-stopped-badge { background: rgba(55, 65, 81, .92); }
 .gallery-tile-name-row {
   display: flex;
   align-items: center;
@@ -3521,10 +3599,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   flex-wrap: wrap;
   gap: 8px;
 }
-.statistics-hint {
-  font-size: 12px;
-  color: var(--text-5);
-}
 
 /* 维度分页 */
 .stat-tabs { min-width: 0; }
@@ -3682,7 +3756,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   #statistics-page { padding: 16px; }
   .stat-chart-grid { grid-template-columns: 1fr; }
   .stat-card.stat-span-2 { grid-column: auto; }
-  .statistics-hint { display: none; }
 }
 @media (max-width: 480px) {
   .stat-kpi-grid { grid-template-columns: 1fr; }
@@ -3707,11 +3780,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   color: var(--text);
   font-size: 16px;
   font-weight: 600;
-}
-.stat-section-desc {
-  margin-top: 3px;
-  color: var(--text-5);
-  font-size: 12px;
 }
 .stat-province-tools {
   display: flex;
@@ -4342,6 +4410,7 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 .record-detail-photo-tag {
   display: flex;
   align-items: center;
+  gap: 4px;
   min-height: 16px;
   min-width: 0;
 }
@@ -4372,6 +4441,20 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   padding: 0 5px;
   border-radius: 3px;
   line-height: 16px;
+}
+/* 「已停用」是备注标记，与种类标签并排显示，灰色区别于六类戳的彩色 */
+.record-detail-photo-tag .photo-stopped-badge {
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--surface-4);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .record-detail-lines { display: flex; flex-direction: column; }
 .record-detail-line {
@@ -4776,8 +4859,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 }
 #office-map-header h2 { font-weight: 600; color: var(--text); }
 .omap-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.omap-hint { font-size: 12px; color: var(--text-5); }
-.omap-hint-small { margin: 0 0 6px; font-size: 11px; line-height: 1.5; }
 .omap-toolbar {
   display: flex;
   align-items: center;
@@ -4786,6 +4867,9 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   margin-bottom: 12px;
 }
 .omap-toolbar .form-select { width: 140px; }
+/* 省 / 市 / 区县三个下拉挨在一起，市和区县稍窄一点，工具栏不至于换行太散 */
+.omap-toolbar #omap-city,
+.omap-toolbar #omap-district { width: 124px; }
 .omap-toolbar .form-input { width: 220px; }
 #office-map-body {
   display: flex;
@@ -4916,6 +5000,63 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   color: var(--accent);
 }
 .omap-empty { margin: 0; padding: 6px 2px; font-size: 12px; color: var(--text-6); }
+
+/* ===== 网点分布页：含未收集网点 ===== */
+.omap-ref-toggle { margin-left: 2px; }
+.omap-ref-toggle.is-disabled { color: var(--text-7); cursor: not-allowed; }
+.omap-ref-toggle.is-disabled input { cursor: not-allowed; }
+.omap-summary-ref {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px dashed var(--border-2);
+  color: var(--text-3);
+}
+.omap-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.omap-link:hover { color: var(--accent-strong); }
+.omap-ref-row {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.omap-ref-label { flex: 0 0 56px; color: var(--text-5); }
+.omap-ref-value { flex: 1 1 auto; color: var(--text-2); word-break: break-all; }
+.omap-ref-adjust { align-self: flex-start; margin-top: 6px; }
+
+/* ===== 未收集网点坐标匹配弹窗 ===== */
+.oref-scope { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text); }
+.oref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+.oref-list::-webkit-scrollbar { width: 4px; }
+.oref-list::-webkit-scrollbar-thumb { background: var(--surface-4); border-radius: 2px; }
+.oref-edit[hidden] { display: none; }
+.oref-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.oref-edit-name { font-size: 14px; font-weight: 600; color: var(--text); }
+.oref-edit-meta { margin: 0 0 12px; font-size: 12px; color: var(--text-5); word-break: break-all; }
+.oref-status { margin: 0 0 10px; min-height: 18px; font-size: 12px; color: var(--accent); }
+.oref-status.is-error { color: var(--danger); }
+#oref-list-actions[hidden] { display: none; }
 
 /* ===== 网点分布页：选中点位的日戳图片（一次一张，左右翻页） ===== */
 .omap-photo {
@@ -5056,7 +5197,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 }
 @media (max-width: 900px) {
   #office-map-page { padding: 16px; }
-  .omap-actions .omap-hint { display: none; }
   .omap-toolbar .form-input { width: 100%; }
 }
 
@@ -5335,8 +5475,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 .wish-status-sent { background: var(--info-soft); color: var(--info); }
 .wish-status-replied { background: var(--accent-soft-3); color: var(--accent-strong); }
 .wish-status-abandoned { background: var(--surface-3); color: var(--text-5); }
-
-.wish-table-hint { margin-top: 8px; font-size: 12px; color: var(--text-5); }
 
 /* 表单 */
 #wish-form-overlay .modal-container { width: 94%; max-width: 780px; }

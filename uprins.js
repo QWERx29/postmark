@@ -16,7 +16,7 @@
  *      不落盘、不缓存，每次查询重新获取。
  *   7. 另支持 m.hzrxsm.com/?code=...：解析 code 后请求其 8005 接口，
  *      返回接口原始 JSON、机戳字段和图片；不依赖页面 localStorage 里的 FmAuth 头。
- *      94 位 code 还会拆出流水号 / 面额等；底图/宣传图编号、3位验证码、时间、冗余不展示。
+ *      新码用 I + 21位宣传图 + 5位面额 + 14位时间定位；Re 码保留原有字段并补充流水号 / 宣传图名称 / 面额。
  *
  * 与 Python 版的差异：
  *   - 使用 Node 内置 http/https，不依赖 requests；
@@ -1153,13 +1153,31 @@ function padHzrxsmCode(value, length) {
 
 /**
  * 复刻 m.hzrxsm.com 页面里的 parseCode。
- * 取工具需要的表头号、机型、验证码，以及 94 位链接里的流水号和面额。
- * 长度分支与页面 JS 保持一致。
+ * 取工具需要的表头号、机型、验证码，以及二维码里的流水号和面额。
+ * 流水号 / 面额不按固定字符数切，而是围绕 I + 21位宣传图 + 5位面额 + 14位时间
+ * 这段结构定位；前三位是验证码，再往前 7 位是流水号。
+ * 表头 / 型号 / 验证码仍按页面 JS 的长度分支取，新老码都保留原有字段。
  */
 function parseHzrxsmCode(code) {
   const text = String(code || '').trim();
   const len = text.length;
   if (len < 79) return null;
+
+  // 结构定位：I + 21位宣传图文件 + 5位面额（分）+ 14位日期时间。
+  // 命中后，I 前 3 位是验证码，再往前 7 位是流水号。
+  let structure = null;
+  const match = /I(\d{21})(\d{5})(\d{14})/.exec(text);
+  if (match && match.index >= 10) {
+    const markerIndex = match.index;
+    const serial = text.slice(markerIndex - 10, markerIndex - 3);
+    if (/^\d{7}$/.test(serial)) {
+      structure = {
+        serial,
+        amountDigits: match[2],
+        promoDigits: match[1],
+      };
+    }
+  }
 
   let deviceTypeRaw;
   let acCode;
@@ -1175,26 +1193,30 @@ function parseHzrxsmCode(code) {
     acCode = text.slice(37, 45);
   }
 
-  // 94 位链接的固定结构：
-  // 8位表头号 + M + 21位底图文件 + 7位流水号 + 3位验证码 + I
-  // + 21位宣传图文件 + 5位面额（分）+ 14位日期时间 + 8~13位冗余
-  // 只保留要展示的流水号和面额，其余分段不解析。
-  let structure = null;
-  if (len >= 89 && len <= 94 && text[8] === 'M' && text[40] === 'I') {
-    const serial = text.slice(30, 37);
-    const amountDigits = text.slice(62, 67);
-
-    if (/^\d{7}$/.test(serial) && /^\d{5}$/.test(amountDigits)) {
-      structure = { serial, amountDigits };
-    }
-  }
-
   return {
     deviceNum: text.slice(0, 8),
     deviceType: HZRXSM_DEVICE_TYPES[deviceTypeRaw] || 'RL750',
     acCode,
     structure,
   };
+}
+
+function pickHzrxsmPromo(payload, promoDigits) {
+  const list = Array.isArray(payload && payload.data) ? payload.data : [];
+  const wanted = promoDigits ? `I${promoDigits}` : '';
+
+  return (
+    (wanted && list.find((item) => item && String(item.File_Number || '') === wanted)) ||
+    list.find((item) => item && /^I\d{21}$/.test(String(item.File_Number || ''))) ||
+    list.find((item) => item && item.FileType_Number === 'FT0002') ||
+    list[0] ||
+    null
+  );
+}
+
+function hzrxsmPromoName(promo) {
+  if (!promo) return '';
+  return String(promo.Alias || promo.Name || promo.OldFileName || promo.FileCode || '');
 }
 
 function buildHzrxsmFields(config, payload) {
@@ -1210,6 +1232,9 @@ function buildHzrxsmFields(config, payload) {
 
   const stamp = payload.data[0] || {};
   const mask = payload.data[1] || {};
+  const structure = config.structure;
+  const promo = pickHzrxsmPromo(payload, structure ? structure.promoDigits : '');
+  const promoName = hzrxsmPromoName(promo);
 
   const fields = [
     { key: 'headerNo', label: '邮资机编号', value: config.deviceNum },
@@ -1231,15 +1256,10 @@ function buildHzrxsmFields(config, payload) {
     },
   ];
 
-  const structure = config.structure;
   if (structure) {
     fields.push(
       { key: 'serialNo', label: '流水号', value: structure.serial },
-      {
-        key: 'promoName',
-        label: '宣传图名称',
-        value: String(stamp.Alias || ''),
-      },
+      { key: 'promoName', label: '宣传图名称', value: promoName },
       {
         key: 'amount',
         label: '面额',

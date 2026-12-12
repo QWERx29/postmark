@@ -34,6 +34,8 @@
  *   photos: string[],     // 已保存图片相对路径（相对 images/，见 img-export.js）
  *   photoKinds: object,   // 图片相对路径 → 戳种类 id（receipt / computer / delivery / scenic / culture / temporary）
  *                         //   只记录有标记的图片；为空时不写这个字段
+ *   photoStopped: object, // 图片相对路径 → true，表示该张图片的戳「已停用」
+ *                         //   备注性质的标记，可与 photoKinds 并存；为空时不写这个字段
  *   createdAt: string     // ISO 时间戳
  * }
  */
@@ -182,6 +184,38 @@ function normalizePhotoKinds(record) {
     else delete record.photoKinds;
   }
   return out;
+}
+
+/**
+ * 归一化「戳已停用」标记：只保留仍被 photos 引用的路径，值统一成 true。
+ * 停用是备注性质的附加标记，与戳种类并存（同一张图片可以既是收寄日戳、又已停用），
+ * 所以单独存一个映射，不挤进 photoKinds。
+ */
+function normalizePhotoStopped(record) {
+  const photos = Array.isArray(record && record.photos) ? record.photos : [];
+  const raw = record && record.photoStopped;
+  const out = {};
+
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    photos.forEach((relPath) => {
+      if (typeof relPath !== 'string' || !relPath) return;
+      if (raw[relPath]) out[relPath] = true;
+    });
+  }
+
+  if (record) {
+    if (Object.keys(out).length > 0) record.photoStopped = out;
+    else delete record.photoStopped;
+  }
+  return out;
+}
+
+/** 该图片是否标记了「已停用」（备注性质，可与戳种类并存） */
+function photoStoppedOf(record, relPath) {
+  const map = record && record.photoStopped;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+  const key = String(relPath == null ? '' : relPath);
+  return Boolean(key) && Boolean(map[key]);
 }
 
 // ============================================================
@@ -348,6 +382,7 @@ const RecordStore = {
     if (!Array.isArray(rec.scenicNames)) rec.scenicNames = [];
     if (!Array.isArray(rec.photos)) rec.photos = [];
     normalizePhotoKinds(rec);
+    normalizePhotoStopped(rec);
     normalizeCoords(rec);
     normalizeOrigCode(rec);
     return rec;
@@ -528,6 +563,7 @@ const RecordStore = {
     if (!record.scenicNames) record.scenicNames = [];
     if (!record.photos) record.photos = [];
     normalizePhotoKinds(record);
+    normalizePhotoStopped(record);
     normalizeCoords(record);
     normalizeOrigCode(record);
     records.push(record);
@@ -567,6 +603,7 @@ const RecordStore = {
 
     syncLegacyStampFields(merged);
     normalizePhotoKinds(merged);
+    normalizePhotoStopped(merged);
     normalizeCoords(merged);
     normalizeOrigCode(merged);
     records[idx] = merged;
@@ -580,6 +617,14 @@ const RecordStore = {
    */
   getCoords(record) {
     return coordsOf(record);
+  },
+
+  /**
+   * 该图片是否标记了「已停用」。
+   * 停用是备注性质的标记，与戳种类并存，不参与戳种类 / 成就的统计。
+   */
+  isPhotoStopped(record, relPath) {
+    return photoStoppedOf(record, relPath);
   },
 
   /**

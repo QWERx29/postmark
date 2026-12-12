@@ -352,5 +352,18 @@ function renameRecordImages(rec, oldCode, newCode) {
     if (Object.keys(newKinds).length > 0) rec.photoKinds = newKinds;
     else delete rec.photoKinds;
   }
+
+  // 「已停用」标记按路径存，改名后要跟着换键，否则会指向不存在的旧路径
+  const stopped = (rec.photoStopped && typeof rec.photoStopped === 'object') ? rec.photoStopped : null;
+  if (stopped) {
+    const reverse = new Map();
+    for (const [oldRel, newRel] of renamed) reverse.set(newRel, oldRel);
+    const outStopped = {};
+    rec.photos.forEach((p) => {
+      if (stopped[p] || stopped[reverse.get(p)]) outStopped[p] = true;
+    });
+    if (Object.keys(outStopped).length > 0) rec.photoStopped = outStopped;
+    else delete rec.photoStopped;
+  }
   return { logs };
 }

@@ -216,7 +216,7 @@
           <tr>
             <th>#</th>
             <th>省份</th>
-            <th>已收集</th>
+            <th title="状态为「营业」的记录条数；参考库归档中标记为「撤销」的网点不计入">已收集</th>
             <th title="该省邮政网点总数，取自 base 参考库里的邮政官网数据（无官网数据时退回内置估算值）">总计</th>
             <th>完成率</th>
           </tr>
@@ -396,7 +396,7 @@
           <div id="f-photo-list" class="photo-list"></div>
           <div class="photo-actions">
             <button type="button" id="f-photo-add" class="btn-small">+ 上传图片</button>
-            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存。单击图片可选择戳的种类，不同种类以颜色区分。</span>
+            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存。</span>
           </div>
           <input type="file" id="f-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
         </div>
@@ -1220,6 +1220,62 @@
   </div>
 </div>
 
+<!-- ===== 未收集网点坐标匹配（参考库网点没有坐标时手动定位） ===== -->
+<div id="oref-overlay" class="modal-overlay">
+  <div class="modal-container" style="max-width:560px;">
+    <div class="modal-header">
+      <h2 id="oref-title">未收集网点坐标匹配</h2>
+      <button type="button" class="modal-close" id="oref-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="oref-scope" id="oref-scope"></p>
+
+      <div class="oref-list" id="oref-list"></div>
+
+      <div class="oref-edit" id="oref-edit" hidden>
+        <div class="oref-edit-head">
+          <span class="oref-edit-name" id="oref-edit-name"></span>
+          <button type="button" class="btn-small" id="oref-edit-back">← 返回列表</button>
+        </div>
+        <p class="oref-edit-meta" id="oref-edit-meta"></p>
+
+        <div class="coord-row coord-row-amap">
+          <div class="form-group">
+            <label for="oref-amap-keyword">高德搜索词（名称或地址）</label>
+            <input type="text" id="oref-amap-keyword" class="form-input"
+                   placeholder="留空则用网点名称；可填地址或地标" autocomplete="off">
+          </div>
+          <button type="button" id="oref-amap" class="btn-secondary">高德查找</button>
+        </div>
+
+        <div id="oref-amap-results" class="coord-amap-results" hidden></div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>纬度</label>
+            <input type="text" id="oref-latitude" class="form-input" placeholder="如 31.23040" autocomplete="off">
+          </div>
+          <div class="form-group">
+            <label>经度</label>
+            <input type="text" id="oref-longitude" class="form-input" placeholder="如 121.47370" autocomplete="off">
+          </div>
+        </div>
+
+        <p class="oref-status" id="oref-status"></p>
+
+        <div class="form-actions">
+          <button type="button" id="oref-skip" class="btn-cancel">跳过</button>
+          <button type="button" id="oref-save" class="btn-primary">保存坐标</button>
+        </div>
+      </div>
+
+      <div class="form-actions" id="oref-list-actions">
+        <button type="button" id="oref-done" class="btn-secondary">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ===== 高德地图 Key 设置（只存本机 localStorage，不写进项目文件） ===== -->
 <div id="amap-settings-overlay" class="modal-overlay">
   <div class="modal-container" style="max-width:560px;">
@@ -1605,7 +1661,7 @@
         <h3>机戳查询</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">通过扫描的二维码链接解析机戳信息。支持 <code>s.uprins.com</code> 与 <code>m.hzrxsm.com</code> 链接；<code>m.hzrxsm.com</code> 会直接请求其查询接口，返回接口原始 JSON、机戳字段（含流水号、宣传图名称、面额）和图片（接口原图，不叠加页面文字），不依赖页面里的 <code>FmAuth</code> 请求头。面额不足 100 分写「N分」，满 100 分写「N.NN元」。图片以 750px 宽居中显示在原始扫描内容下方，每次查询重新获取、不缓存。</p>
+        <p class="tool-desc">通过扫描的二维码链接解析机戳信息。支持 <code>s.uprins.com</code> 与 <code>m.hzrxsm.com</code> 链接；<code>m.hzrxsm.com</code> 会直接请求其查询接口，返回接口原始 JSON（页面以「概要 + 字段×数据列」表展示）、机戳字段和图片（接口原图，不叠加页面文字），不依赖页面里的 <code>FmAuth</code> 请求头。新老码都保留原有字段，并补充流水号 / 宣传图名称 / 面额；面额不足 100 分写「N分」，满 100 分写「N.NN元」。图片以 750px 宽居中显示在原始扫描内容下方，每次查询重新获取、不缓存。</p>
         <div class="tool-form-row">
           <input type="text" id="tool-uprins-input" class="form-input" placeholder="https://s.uprins.com/... 或 http://m.hzrxsm.com/?code=..." style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:14px;">
           <button id="tool-uprins-run" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
@@ -1615,16 +1671,17 @@
         <div id="tool-uprins-fields" class="tool-uprins-fields" style="display:none;"></div>
         <div id="tool-uprins-result-wrap" style="display:none;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <span style="font-size:12px;color:var(--text-4);">原始扫描内容</span>
+            <span id="tool-uprins-result-label" style="font-size:12px;color:var(--text-4);">原始扫描内容</span>
             <span>
               <button id="tool-uprins-copy-fields" class="btn-small" style="display:none;margin-right:6px;">复制解析结果</button>
               <button class="btn-small tool-copy" data-target="tool-uprins-result">复制原始内容</button>
             </span>
           </div>
+          <div id="tool-uprins-json-table-wrap" class="tool-uprins-json-table-wrap" style="display:none;"></div>
           <pre id="tool-uprins-result" class="tool-uprins-result"></pre>
         </div>
         <div id="tool-uprins-image-wrap" class="tool-uprins-image-wrap" style="display:none;">
-          <div class="tool-uprins-image-caption">机戳图片（每次查询重新获取，不缓存）</div>
+          <div class="tool-uprins-image-caption">机戳图片</div>
           <img id="tool-uprins-image" class="tool-uprins-image" alt="机戳图片" decoding="async">
         </div>
       </div>
@@ -1637,7 +1694,6 @@
   <div id="statistics-header">
     <h2>数据统计</h2>
     <div class="statistics-actions">
-      <span class="statistics-hint">汇总本机日戳、邮资机戳、邮件、退信与邮戳图片，按维度分页查看</span>
       <button type="button" id="btn-statistics-year" class="btn-small" title="打开成就页的年度总结（使用下方日历所选的年份）">年度总结</button>
       <button type="button" id="btn-statistics-export" class="btn-small" title="把当前分页里的图表导出为 PNG">导出 PNG</button>
       <button type="button" id="btn-statistics-back" class="btn-secondary">← 返回</button>
@@ -1847,7 +1903,6 @@
       <div class="stat-section-head">
         <div>
           <h3 id="stat-province-title">分省数据</h3>
-          <p class="stat-section-desc">选择省份，查看该省的地市/区县、戳号、月份和网点统计</p>
         </div>
         <div class="stat-province-tools">
           <select id="stat-province-select" class="form-select" title="选择省份"></select>
@@ -2016,7 +2071,6 @@
   <div id="office-map-header">
     <h2>网点分布</h2>
     <div class="omap-actions">
-      <span class="omap-hint">有坐标的记录是彩色真实点位（11185 或高德补全）；没有坐标的按城市中心估算（灰色）；已撤销的网点不展示，假邮局（营业但不在参考库）照常显示；点击省份可下钻</span>
       <button type="button" id="btn-office-map-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
@@ -2027,6 +2081,16 @@
     <select id="omap-province" class="form-select">
       <option value="">全部省份</option>
     </select>
+    <select id="omap-city" class="form-select" disabled>
+      <option value="">全部城市</option>
+    </select>
+    <select id="omap-district" class="form-select" disabled>
+      <option value="">全部区县</option>
+    </select>
+    <label class="crawler-check omap-ref-toggle" id="omap-ref-wrap"
+           title="选到区县后可用：把参考库里该区县还没收集的网点也画到地图上">
+      <input type="checkbox" id="omap-ref-toggle" disabled> 含未收集网点
+    </label>
     <select id="omap-status" class="form-select">
       <option value="">全部状态</option>
       <option value="open">营业</option>
@@ -2072,7 +2136,6 @@
           <h3>未定位记录</h3>
           <span class="omap-count" id="omap-missing-count">0</span>
         </div>
-        <p class="omap-hint omap-hint-small">点一条打开「定位」：补原始号码按号查坐标，或直接填经纬度。</p>
         <div class="omap-list" id="omap-missing-list"></div>
       </div>
     </aside>
@@ -2135,7 +2198,6 @@
       </table>
     </div>
     <div id="tool-po-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
-    <div class="return-table-hint">提示：单击「网点名称」可查看该网点的详细信息（地址 / 开办业务 / 归档情况等）。</div>
   </div>
 </div>
 
@@ -2209,7 +2271,6 @@
           </table>
         </div>
         <div id="postal-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
-        <div class="return-table-hint">提示：单击「局名」可查看该网点的详细地址、代号/电脑局名与收集情况。</div>
       </div>
     </div>
   </div>
@@ -2633,7 +2694,6 @@
           </table>
         </div>
         <div id="return-list-empty" class="mail-list-empty" style="display:none;"></div>
-        <div class="return-table-hint">提示：单击「寄达国家（地区）」单元格，可查看该件的邮路信息与备注。</div>
       </div>
     </div>
 
@@ -2981,7 +3041,6 @@
           </table>
         </div>
         <div id="wish-empty" class="mail-list-empty" style="display:none;"></div>
-        <div class="wish-table-hint">提示：单击「邮局名称」查看完整的求戳内容与备注。</div>
       </div>
     </div>
   </div>
@@ -3169,7 +3228,7 @@
         <div class="ach-filter-group" id="ach-filter-state"></div>
         <div class="ach-filter-group" id="ach-filter-cat"></div>
       </div>
-      <p class="ach-note">徽章一经解锁不会因为删除记录而收回；进度与完成度是实时的。完成度按「可收集网点」算，剔除名称带（暂停）/（撤销）的网点。</p>
+      <p class="ach-note">徽章一经解锁不会因为删除记录而收回；完成度按「可收集网点」算，剔除名称带（暂停）/（撤销）的网点。</p>
       <div class="ach-wall-wrap">
         <div class="ach-wall" id="ach-wall"></div>
         <aside class="ach-detail" id="ach-detail" hidden></aside>
@@ -3239,7 +3298,6 @@
 
       <div class="about-card">
         <h4>外观</h4>
-        <p class="about-hint">默认跟随系统；也可以固定为浅色或深色。</p>
         <div class="theme-choice" role="group" aria-label="外观模式">
           <button type="button" class="theme-choice-btn" data-theme-mode="auto">跟随系统</button>
           <button type="button" class="theme-choice-btn" data-theme-mode="light">浅色</button>
@@ -3432,6 +3490,8 @@ const Dialog = {
 <script src="js/coord-datum.js"></script>
 <script src="js/osm-layer.js"></script>
 <script src="js/amap-map.js"></script>
+<script src="js/office-refs.js"></script>
+<script src="js/office-ref-dialog.js"></script>
 <script src="js/office-map.js"></script>
 <script src="js/app.js"></script>
 <script src="js/global-search.js"></script>

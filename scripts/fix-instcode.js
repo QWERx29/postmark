@@ -340,7 +340,19 @@ function renameRecordImages(rec, oldCode, newCode) {
     }
   }
 
-  return { photos: outPhotos, photoKinds: newKinds, logs };
+  // 「已停用」标记按路径存，改名后要跟着换键
+  const stopped = (rec.photoStopped && typeof rec.photoStopped === 'object') ? rec.photoStopped : null;
+  let newStopped = null;
+  if (stopped) {
+    const reverse = new Map();
+    for (const [oldRel, newRel] of renamed) reverse.set(newRel, oldRel);
+    newStopped = {};
+    outPhotos.forEach((p) => {
+      if (stopped[p] || stopped[reverse.get(p)]) newStopped[p] = true;
+    });
+  }
+
+  return { photos: outPhotos, photoKinds: newKinds, photoStopped: newStopped, logs };
 }
 
 // ==================== 主流程 ====================
@@ -436,6 +448,8 @@ function renameRecordImages(rec, oldCode, newCode) {
         fixed.photos = r.photos;
         if (r.photoKinds && Object.keys(r.photoKinds).length > 0) fixed.photoKinds = r.photoKinds;
         else delete fixed.photoKinds;
+        if (r.photoStopped && Object.keys(r.photoStopped).length > 0) fixed.photoStopped = r.photoStopped;
+        else delete fixed.photoStopped;
         if (r.logs.some((l) => l.action === 'renamed' || l.action === 'already-renamed')) {
           imageLog = { recordId: rec.id, postOffice: rec.postOffice, oldCode, newCode: entry.newCode, logs: r.logs };
           imageLogs.push(imageLog);

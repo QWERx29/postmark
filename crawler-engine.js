@@ -1115,6 +1115,9 @@ function startCrawl(opts = {}) {
  *   - 撤销     —— 名称带「（撤销）」标记的那一条（不进 base）
  *   - 疑似撤下 —— output 里已经不存在的旧记录
  * 营业状态变化（暂停/装修中/临时停业/假期营业…）只覆盖原有内容，不进归档。
+ *
+ * 归档时名称统一经 archiveName() 去掉状态括注（「（撤销）」「（暂停）」等），
+ * 状态由「归档原因」列承载，归档名称与当前库同名网点写法一致。
  */
 const BASE_OLD_FILE = 'base_old.csv';
 
@@ -1140,9 +1143,23 @@ function baseOldPath() {
 }
 
 /**
+ * 归档名称：去掉名称里的营业状态括注（「（撤销）」「（暂停）」等）。
+ *
+ * 归档原因已经单独成列，名称再带状态括注会与当前库里的同名网点
+ * 对不上（「XX（撤销）」vs「XX」），检索时也不好认。撤销 / 暂停 /
+ * 装修中 / 临时停业 / 假期营业 都按 Intelligent.extractStatus 的规则剥掉；
+ * 剥完为空时保留原名，避免写出空行。
+ */
+function archiveName(name) {
+  const raw = String(name == null ? '' : name);
+  const clean = Intelligent.extractStatus(raw).clean;
+  return clean || raw;
+}
+
+/**
  * 记录身份键：来源 + 属地 + 名称。
- * 用来判断一条归档记录是否「重新出现在当前库里」（名称含状态括注，
- * 所以「XX（暂停）」与「XX」是两条不同的记录）。
+ * 归档侧的调用方先经 archiveName() 去掉状态括注再比，
+ * 所以「XX（撤销）」与「XX」算同一条记录。
  */
 function recordKey(source, r) {
   return [source, r.province, r.city, r.district, r.name]
@@ -1162,10 +1179,9 @@ function hasRevokedMark(r) {
 /**
  * base_old 查表键：来源 + 属地 + 名称（去掉「（撤销）」「（暂停）」等状态括注）。
  *
- * 归档里存的名称可能带状态标记，而 output 里同一条记录可能只有其中一种形态
- * （例如归档是「XX（撤销）」、output 是「XX」；或反过来），所以先剥掉状态括注再比。
- * 只用于「是否已在历史库」判断，不替代 recordKey（后者仍是精确身份键，
- * 决定归档记录是否因重新出现而移出）。
+ * 归档名称已由 archiveName() 去状态括注，但 output 里同一条记录仍可能带
+ * （例如「XX（撤销）」），所以两边都先剥掉状态括注再比。
+ * 只用于「是否已在历史库」判断，不替代 recordKey。
  */
 function archivedLookupKey(source, r) {
   // extractStatus 只认「（撤销）」；这里再兼容「（已撤销）」「（ 撤销 ）」等写法
@@ -1208,7 +1224,7 @@ function archiveFields(source, r) {
 function archiveRow(source, r, reason, at) {
   return [
     source,
-    r.province || '', r.city || '', r.district || '', r.name || '',
+    r.province || '', r.city || '', r.district || '', archiveName(r.name),
   ].concat(archiveFields(source, r), [reason || '', at || '']);
 }
 
@@ -1250,7 +1266,7 @@ function readBaseOld(filepath) {
       province: cell(row, idx.province),
       city: cell(row, idx.city),
       district: cell(row, idx.district),
-      name: cell(row, idx.name),
+      name: archiveName(cell(row, idx.name)),
       postcode: cell(row, idx.postcode),
       address: cell(row, idx.address),
       services: cell(row, idx.services),
@@ -1614,10 +1630,15 @@ function computeBaseUpdate(job) {
   const prefixes = [];
   const currentKeys = new Set();      // 应用后仍存在的记录（判断归档是否还有效）
   const fresh = new Map();            // 本次新归档：身份键 → 条目（先到先得）
+  // 归档 / 当前库的身份键都按去状态括注后的名称算，
+  // 否则「XX（撤销）」与「XX」会被当成两条记录，归档会重复、也无法移出。
+  const keyOf = (source, r) =>
+    recordKey(source, Object.assign({}, r, { name: archiveName(r && r.name) }));
   const addArchive = (source, r, reason) => {
-    const key = recordKey(source, r);
+    const entry = Object.assign({}, r, { name: archiveName(r && r.name) });
+    const key = keyOf(source, entry);
     if (!key || fresh.has(key)) return;
-    fresh.set(key, Object.assign({ source, reason, archivedAt: at }, r));
+    fresh.set(key, Object.assign({ source, reason, archivedAt: at }, entry));
   };
 
   let currentTotal = 0;
@@ -1634,7 +1655,7 @@ function computeBaseUpdate(job) {
     // 只有 base 的前缀（output 里没有）：保持不动，其记录仍算当前库
     if (!outFile) {
       const recs = baseFile ? read(path.join(baseDir, baseFile)) : [];
-      for (const r of recs) currentKeys.add(recordKey(sourceType, r));
+      for (const r of recs) currentKeys.add(keyOf(sourceType, r));
       prefixes.push({
         prefix, sourceType, outFile: null, baseFile, fields,
         current: recs, revoked: [], outputCount: 0,
@@ -1646,7 +1667,7 @@ function computeBaseUpdate(job) {
     const recs2 = baseFile ? read(path.join(baseDir, baseFile)) : [];
     const revoked = recs1.filter(isRevoked);
     const current = recs1.filter((r) => !isRevoked(r));
-    for (const r of current) currentKeys.add(recordKey(sourceType, r));
+    for (const r of current) currentKeys.add(keyOf(sourceType, r));
 
     currentTotal += current.length;
     revokedTotal += revoked.length;
@@ -1684,7 +1705,7 @@ function computeBaseUpdate(job) {
   // ── 与已有归档合并 ──
   const archiveMap = new Map();
   for (const e of readBaseOld(baseOldPath())) {
-    const key = recordKey(e.source, e);
+    const key = keyOf(e.source, e);
     if (key && !archiveMap.has(key)) archiveMap.set(key, e);
   }
   let archiveAdded = 0;

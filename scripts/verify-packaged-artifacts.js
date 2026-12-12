@@ -193,6 +193,7 @@ async function main() {
     readApp('uprins.js').includes('parseMachineStampToken') &&
     readApp('uprins.js').includes('detectImageMime') &&
     readApp('uprins.js').includes('parseHzrxsmLink') &&
+    readApp('uprins.js').includes('pickHzrxsmPromo') &&
     readApp('uprins.js').includes('formatCents') &&
     readApp('uprins.js').includes('GetBackImage'),
     '疑似陈旧构建：请重新 npm run build');
@@ -200,6 +201,11 @@ async function main() {
     packedHtml.includes('tool-uprins-image-wrap') &&
     packedHtml.includes('tool-uprins-image') &&
     packedCss.includes('.tool-uprins-image'),
+    '疑似陈旧构建：请重新 npm run build');
+  check('打包的机戳查询页面含 JSON 表格展示',
+    packedHtml.includes('tool-uprins-json-table-wrap') &&
+    packedCss.includes('.tool-uprins-json-table') &&
+    readApp('js/tools.js').includes('renderJsonTable'),
     '疑似陈旧构建：请重新 npm run build');
 
   // 机构号查询：server require 的查询模块 + 前端封装 + 表单提示缺一不可

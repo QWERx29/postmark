@@ -245,6 +245,11 @@
           photoKindId: kind === 'record' && typeof PhotoKind !== 'undefined'
             ? PhotoKind.idOf(rec.photoKinds, relPath)
             : '',
+          // 「已停用」是备注性质的标记，与戳种类并存，所以单独取
+          photoStopped: kind === 'record' && typeof RecordStore !== 'undefined'
+            && typeof RecordStore.isPhotoStopped === 'function'
+            ? RecordStore.isPhotoStopped(rec, relPath)
+            : false,
         });
       });
     }
@@ -494,19 +499,23 @@
     const kindBadge = photoKind
       ? `<span class="photo-kind-badge">${esc(photoKind.short || photoKind.label)}</span>`
       : '';
-    // 已撤销 / 假邮局没有单独的状态位，在图片左上角加标签区分
-    const closedBadge = !meter && (r.status || 'open') === 'closed'
-      ? '<span class="gallery-closed-badge">已撤销</span>'
+    // 已撤销 / 假邮局是网点状态，「已停用」是戳的备注，三者可以同时出现
+    const statusBadge = !meter
+      ? ((r.status || 'open') === 'closed'
+        ? '<span class="gallery-closed-badge">已撤销</span>'
+        : ((r.status || 'open') === 'fake' ? '<span class="gallery-fake-badge">假邮局</span>' : ''))
       : '';
-    const fakeBadge = !meter && (r.status || 'open') === 'fake'
-      ? '<span class="gallery-fake-badge">假邮局</span>'
+    const stoppedBadge = it.photoStopped
+      ? '<span class="gallery-stopped-badge">已停用</span>'
       : '';
+    const tags = statusBadge + stoppedBadge;
     const kindClass = photoKind ? ' has-photo-kind' : '';
     const kindStyle = photoKind ? ` style="${escAttr(PhotoKind.styleVars(photoKind))}"` : '';
     const tip = [
       office || '(无名称)',
       date || (meter ? '未记录打印日期' : '未记录盖销日期'),
       photoKind ? `戳种类：${photoKind.label}` : '',
+      it.photoStopped ? '已停用（备注）' : '',
       (r.status || 'open') === 'fake' ? '假邮局（营业，不在参考库）' : '',
       locOf(r),
     ].filter(Boolean).join('\n');
@@ -516,8 +525,7 @@
         <span class="gallery-tile-media">
           <img src="${escAttr(photoUrl(it.relPath))}" alt="${escAttr(office || '邮戳图片')}" loading="lazy">
           <span class="gallery-tile-fallback">图片缺失</span>
-          ${closedBadge}
-          ${fakeBadge}
+          ${tags ? `<span class="gallery-tile-tags">${tags}</span>` : ''}
           ${countBadge}
         </span>
         <span class="gallery-tile-cap">
@@ -710,6 +718,8 @@
       rows.push(row('戳号 / 材质', stampText(r, '、')));
       const photoKind = photoKindOf(it);
       rows.push(row('戳种类', photoKind ? photoKind.label : '', '未标记'));
+      // 「已停用」是备注性质的标记，与戳种类并存，没标记时整行不出现
+      if (it.photoStopped) rows.push(row('邮戳状态', '已停用'));
       if (r.hasScenicPostmark) {
         rows.push(row('风景（文化）日戳',
           Array.isArray(r.scenicNames) ? r.scenicNames.join('、') : '', '（已标记，未填名称）'));
