@@ -381,6 +381,7 @@
   const CROSS_DEFAULTS = {
     useBase: false,
     provinces: [],
+    addressMatch: true,
   };
 
   /** 数值项的取值范围（与输入框的 min / max 一致），越界时夹到边界 */
@@ -429,6 +430,7 @@
       cross: {
         useBase: cross.useBase === true,
         provinces: normalizeNameList(cross.provinces) || [],
+        addressMatch: cross.addressMatch !== false,
       },
     };
   }
@@ -506,6 +508,7 @@
       `input[name="cross-dir"][value="${s.useBase ? 'base' : 'output'}"]`
     );
     if (dir) dir.checked = true;
+    if ($('cross-addr-match')) $('cross-addr-match').checked = s.addressMatch;
     applyProvinceSelection('cross-province', resolveProvinceNames(s.provinces, 'none'));
     updateProvinceCount();
   }
@@ -531,6 +534,7 @@
     return {
       useBase: dir ? dir.value === 'base' : false,
       provinces: getChecked('cross-province'),
+      addressMatch: Boolean($('cross-addr-match') && $('cross-addr-match').checked),
     };
   }
 
@@ -572,6 +576,7 @@
   function renderCrossSummary() {
     const s = ensureSettings().cross;
     setSummary($('cross-summary-dir'), s.useBase ? 'base（参考库）' : 'output（本次抓取结果）');
+    setSummary($('cross-summary-addr'), s.addressMatch ? '仅单边开启' : '已关闭');
 
     const names = resolveProvinceNames(s.provinces, 'none');
     setSummary($('cross-summary-prov'), names.length === 0
@@ -684,6 +689,7 @@
       `input[name="cross-dir"][value="${CROSS_DEFAULTS.useBase ? 'base' : 'output'}"]`
     );
     if (dir) dir.checked = true;
+    if ($('cross-addr-match')) $('cross-addr-match').checked = CROSS_DEFAULTS.addressMatch;
     applyProvinceSelection('cross-province', CROSS_DEFAULTS.provinces);
     updateProvinceCount();
     setSettingsHint($('cross-settings-hint'), '已恢复默认值，点「保存」生效。', true);
@@ -1088,6 +1094,8 @@
       const dir = document.querySelector('input[name="cross-dir"]:checked').value;
       const provinces = getChecked('cross-province');
       const useBase = dir === 'base';
+      // 地址补配开关只在设置弹窗里改，按已保存的设置走
+      const addressMatch = ensureSettings().cross.addressMatch;
 
       startBtn.disabled = true;
       cancelBtn.disabled = false;
@@ -1098,6 +1106,7 @@
           kind: 'cross',
           useBase,
           provinces,
+          addressMatch,
         },
         jobLabel: '横向对比',
         logEl,
@@ -1130,10 +1139,10 @@
   function renderCrossSummaryTable(container, result) {
     container.textContent = '';
     const table = document.createElement('table');
-    table.className = 'crawler-table';
+    table.className = 'crawler-table rm-table';
 
     const head = document.createElement('tr');
-    ['省份', '邮政', '邮管', '匹配', '匹配率', '邮政独有', '邮管独有'].forEach((t, i) => {
+    ['省份', '邮政', '邮管', '确定', '地址', '匹配率', '待确认', '邮政独有', '邮管独有'].forEach((t, i) => {
       const th = document.createElement('th');
       th.textContent = t;
       if (i > 0) th.style.textAlign = 'right';
@@ -1146,7 +1155,9 @@
       const cells = [
         s.province,
         s.postCount, s.spbCount, s.matchCount,
+        s.address || 0,
         s.matchRate.toFixed(1) + '%',
+        s.pendingCount || 0,
         s.postOnly, s.spbOnly,
       ];
       cells.forEach((v, i) => {
@@ -1163,8 +1174,8 @@
       tr.className = 'crawler-table-total';
       const g = result.grand;
       const rate = g.postTotal ? ((g.match / g.postTotal) * 100).toFixed(1) + '%' : 'N/A';
-      ['合计', g.postTotal, g.spbTotal, g.match, rate,
-       g.postTotal - g.match, g.spbTotal - g.match].forEach((v, i) => {
+      ['合计', g.postTotal, g.spbTotal, g.match, g.address || 0, rate, g.pending || 0,
+       g.postOnly || 0, g.spbOnly || 0].forEach((v, i) => {
         const td = document.createElement('td');
         td.textContent = v;
         if (i > 0) td.style.textAlign = 'right';
@@ -1173,7 +1184,11 @@
       table.appendChild(tr);
     }
 
-    container.appendChild(table);
+    // 与其它明细表同一套外观：圆角容器 + 表头吸顶 + 斑马纹
+    const wrap = document.createElement('div');
+    wrap.className = 'rm-table-wrap';
+    wrap.appendChild(table);
+    container.appendChild(wrap);
   }
 
   // ============================================================
@@ -1181,7 +1196,8 @@
   // ============================================================
   // 两份报告（智能比较 = output vs base 的 csv-compare 结果；
   // 横向对比 = 同省 POST vs SPB 的多阶匹配）都用同一套弹窗渲染：
-  // 顶部汇总卡片 + 可逐段折叠的明细表格，样式参考 webui.py。
+  // 顶部汇总数据带 + 可逐段折叠的明细表格。外观见 css/style.css 的
+  // 「报告弹窗」一节（语义色 .rm-tone-* 由下面的 makeCards / makeSection 挂上）。
 
   /** 当前打开的报告弹窗（同时只允许一个） */
   let reportModal = null;
@@ -1308,8 +1324,9 @@
    * @param {string} labelText 下拉框左侧的说明文字
    * @param {Array<{value:string, label:string}>} options 首项由本函数补「— 请选择 —」占位
    * @param {(value:string)=>HTMLElement} onPick 选中后生成详情；只在非空选项时调用
+   * @param {(value:string)=>void} [onChange] 每次切换都调用（含清空回占位），用来同步顶部计数
    */
-  function makeSelector(labelText, options, onPick) {
+  function makeSelector(labelText, options, onPick, onChange) {
     const wrap = document.createElement('div');
     wrap.className = 'rm-selector-wrap';
 
@@ -1343,6 +1360,7 @@
 
     sel.addEventListener('change', () => {
       detail.textContent = '';       // 换省份时先清空上一次的详情
+      if (onChange) onChange(sel.value);
       if (!sel.value) return;
       const box = onPick(sel.value);
       if (box) detail.appendChild(box);
@@ -1353,7 +1371,13 @@
   }
 
   /** 表格：所有单元格一律 textContent 赋值，抓取来的网点名不会当 HTML 解析 */
-  function makeTable(columns, rows, footNote) {
+  /**
+   * @param {string[]} columns 表头
+   * @param {Array} rows 单元格可为字符串、{text,cls}、{parts} 或节点
+   * @param {string} [footNote] 表下说明
+   * @param {(row:Array)=>string} [rowClass] 按行给 <tr> 加类名（整行差异高亮）
+   */
+  function makeTable(columns, rows, footNote, rowClass) {
     const wrap = document.createElement('div');
     wrap.className = 'rm-table-wrap';
 
@@ -1373,9 +1397,30 @@
     const tbody = document.createElement('tbody');
     for (const r of rows) {
       const tr = document.createElement('tr');
+      const rc = rowClass ? rowClass(r) : '';
+      if (rc) tr.className = rc;
       for (const cell of r) {
         const td = document.createElement('td');
-        td.textContent = cell;
+        if (cell && typeof cell === 'object' && Array.isArray(cell.parts)) {
+          // 分段单元格：差异字符各自包一层 span 上色
+          for (const seg of cell.parts) {
+            if (seg.cls) {
+              const sp = document.createElement('span');
+              sp.className = seg.cls;
+              sp.textContent = seg.t;
+              td.appendChild(sp);
+            } else {
+              td.appendChild(document.createTextNode(seg.t));
+            }
+          }
+        } else if (cell && typeof cell === 'object' && cell.text !== undefined) {
+          td.textContent = cell.text;
+          if (cell.cls) td.className = cell.cls;
+        } else if (cell && typeof cell === 'object') {
+          td.appendChild(cell);
+        } else {
+          td.textContent = cell;
+        }
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -1426,6 +1471,7 @@
     }
 
     const wrap = document.createElement('div');
+    wrap.className = 'rm-pre-wrap';
 
     const pre = document.createElement('pre');
     pre.className = 'crawler-log rm-pre';
@@ -1444,6 +1490,21 @@
     return wrap;
   }
 
+  /**
+   * 概览卡片的配色 → 语义色。CSS 里 .rm-tone-* 为浅色/深色主题各配一套，
+   * 所以卡片不再写死内联颜色；表里没有的颜色才退回内联（保持兼容）。
+   */
+  const CARD_TONES = {
+    '#28a745': 'ok', '#198754': 'ok',
+    '#0d6efd': 'info',
+    '#17a2b8': 'teal',
+    '#0dcaf0': 'cyan',
+    '#6f42c1': 'purple',
+    '#fa8c16': 'warn',
+    '#d93026': 'danger',
+    '#6c757d': 'muted',
+  };
+
   /** 顶部数字卡片行 */
   function makeCards(items) {
     const wrap = document.createElement('div');
@@ -1454,10 +1515,12 @@
       const v = document.createElement('div');
       v.className = 'rm-card-value';
       v.textContent = it.value;
-      if (it.color) v.style.color = it.color;
       const l = document.createElement('div');
       l.className = 'rm-card-label';
       l.textContent = it.label;
+      const tone = CARD_TONES[String(it.color || '').toLowerCase()];
+      if (tone) card.classList.add('rm-tone-' + tone);
+      else if (it.color) v.style.color = it.color;
       card.appendChild(v);
       card.appendChild(l);
       wrap.appendChild(card);
@@ -1543,6 +1606,11 @@
   function makeSection(spec) {
     const wrap = document.createElement('div');
     wrap.className = 'rm-section';
+    // 把徽标配色同步到分段上：CSS 用它画左侧色条、展开时的浅色底
+    if (spec.badgeClass) {
+      const m = /^rm-badge-(\w+)/.exec(String(spec.badgeClass));
+      if (m) wrap.classList.add('rm-tone-' + m[1]);
+    }
 
     const header = document.createElement('div');
     header.className = 'rm-sec-header';
@@ -1590,75 +1658,289 @@
     return wrap;
   }
 
-  // ---- 横向对比：各匹配桶的展示定义 ----
-  /** 每个桶的列定义与取值方式，顺序即展示顺序 */
+  // ---- 差异呈现：横向对比与智能比较共用 ----
+  /**
+   * 字符级差异：返回 [a 侧分段, b 侧分段]，只给对方没有的字符上色。
+   * 分段是 { t, cls }，cls 为空表示公共字符。
+   * 超过阈值的长文本（如详情链接）不做逐字比对，整段标色即可。
+   */
+  function textDiffParts(aText, bText) {
+    const sa = String(aText == null ? '' : aText);
+    const sb = String(bText == null ? '' : bText);
+    const A = Array.from(sa);
+    const B = Array.from(sb);
+    const n = A.length;
+    const m = B.length;
+    if (n * m > 200000) {
+      return [
+        sa ? [{ t: sa, cls: 'rm-diff-a' }] : [],
+        sb ? [{ t: sb, cls: 'rm-diff-b' }] : [],
+      ];
+    }
+    const dp = [];
+    for (let i = 0; i <= n; i++) dp.push(new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i][j] = A[i] === B[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const keepA = new Array(n).fill(false);
+    const keepB = new Array(m).fill(false);
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (A[i] === B[j]) { keepA[i] = true; keepB[j] = true; i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+      else j++;
+    }
+    const toParts = (chars, keep, cls) =>
+      chars.map((ch, k) => ({ t: ch, cls: keep[k] ? '' : cls }));
+    return [toParts(A, keepA, 'rm-diff-a'), toParts(B, keepB, 'rm-diff-b')];
+  }
+
+  /** 一对成对文本（名称/邮编/状态/链接等）的单元格：差异字符各自上色 */
+  function diffCells(aText, bText) {
+    const [a, b] = textDiffParts(aText, bText);
+    return [{ parts: a }, { parts: b }];
+  }
+
+  /** 区县这类整格差异：不同时整格上色 */
+  function diffCell(text, isDiff) {
+    return isDiff ? { text: text || '', cls: 'rm-diff-district' } : (text || '');
+  }
+
+  /**
+   * 每个桶的列定义与取值方式，顺序即展示顺序。
+   * 差异靠颜色表达：名称里对方没有的字符标红/蓝，区县不同整格标紫，
+   * 仅单边的缺失侧留空并标底色；地址不展示，也不再用「方式/差异/备注」这类文字列。
+   */
   const CROSS_BUCKETS = [
     {
       key: 'exact', badge: '精确匹配', cls: 'rm-badge-ok',
-      desc: '双方原始名称完全一致',
       cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
-      row: (r) => [r.postName, r.spbName, r.district, r.postcode],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
     },
     {
       key: 'normalized', badge: '归一化匹配', cls: 'rm-badge-norm',
-      desc: '剥离前缀后缀后名称一致',
       cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
-      row: (r) => [r.postName, r.spbName, r.district, r.postcode],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
     },
     {
-      key: 'suspected', badge: '疑似匹配', cls: 'rm-badge-suspect',
-      desc: '存在公共中文字串，需人工确认',
-      cols: ['公共字串', 'POST 名称', 'SPB 名称', '区县', '邮编'],
-      row: (r) => [r.common, r.postName, r.spbName, r.district, r.postcode],
+      key: 'sameName', badge: '同名异区', cls: 'rm-badge-norm',
+      cols: ['POST 名称', 'SPB 名称', 'POST 区县', 'SPB 区县', '邮编'],
+      row: (r) => {
+        const m = /【([^↔】]*)↔([^】]*)】/.exec(r.note || '');
+        const pd = m ? m[1] : (r.district || '');
+        const sd = m ? m[2] : (r.district || '');
+        const diff = !!pd && !!sd && pd !== sd;
+        return diffCells(r.postName, r.spbName)
+          .concat([diffCell(pd, diff), diffCell(sd, diff), r.postcode]);
+      },
+    },
+    {
+      key: 'extended', badge: '扩展匹配', cls: 'rm-badge-norm',
+      cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
+    },
+    {
+      key: 'address', badge: '地址匹配', cls: 'rm-badge-ok',
+      cols: ['POST 名称', 'SPB 名称', '区县'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district]),
+    },
+    {
+      key: 'near', badge: '近似匹配', cls: 'rm-badge-suspect',
+      cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
+    },
+    {
+      key: 'suspected', badge: '疑似匹配（强）', cls: 'rm-badge-suspect',
+      cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
+    },
+    {
+      key: 'weakSuspected', badge: '疑似匹配（弱）', cls: 'rm-badge-suspect',
+      cols: ['POST 名称', 'SPB 名称', '区县', '邮编'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district, r.postcode]),
+    },
+    {
+      key: 'addressNear', badge: '地址相近', cls: 'rm-badge-suspect',
+      cols: ['POST 名称', 'SPB 名称', '区县'],
+      row: (r) => diffCells(r.postName, r.spbName).concat([r.district]),
     },
     {
       key: 'crossDistrict', badge: '跨区县匹配', cls: 'rm-badge-cross',
-      desc: '区县不同，不计入匹配，仅供参考',
-      cols: ['方法', 'POST 名称', 'SPB 名称', 'POST 区县', 'SPB 区县', '邮编'],
-      row: (r) => [r.method, r.postName, r.spbName, r.postDistrict, r.spbDistrict, r.postcode],
+      cols: ['POST 名称', 'SPB 名称', 'POST 区县', 'SPB 区县', '邮编'],
+      row: (r) => {
+        const dd = !!r.postDistrict && !!r.spbDistrict && r.postDistrict !== r.spbDistrict;
+        return diffCells(r.postName, r.spbName)
+          .concat([diffCell(r.postDistrict, dd), diffCell(r.spbDistrict, dd), r.postcode]);
+      },
     },
   ];
 
-  /** 单个省份的逐桶明细 */
+  /**
+   * 侧栏里的一行：色点 + 名称 + 右侧计数。
+   * 横向对比（省份/桶）与智能比较（省份）共用同一套按钮外观。
+   * @param {string} label 主文字
+   * @param {string} [countText] 右侧计数，空则不占位
+   * @param {string} [cls] 复用徽标类，只为取它的 --tone 变量
+   * @param {() => void} onClick
+   */
+  function makeNavItem(label, countText, cls, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rm-bucket-item';
+    if (cls) btn.classList.add(cls);
+    const dot = document.createElement('span');
+    dot.className = 'rm-bucket-dot';
+    const name = document.createElement('span');
+    name.className = 'rm-bucket-name';
+    name.textContent = label;
+    btn.appendChild(dot);
+    btn.appendChild(name);
+    if (countText) {
+      const cnt = document.createElement('span');
+      cnt.className = 'rm-bucket-count';
+      cnt.textContent = countText;
+      btn.appendChild(cnt);
+    }
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  /**
+   * 左侧桶列表 + 右侧明细。
+   * 桶内容仍用 makeSection 承载（惰性构建 + 缓存），但这里只显示当前桶、隐藏它自己的标题行。
+   * @param {Array<{key:string,label:string,countText:string,cls?:string,section:HTMLElement}>} items
+   */
+  function makeBucketBrowser(items) {
+    const wrap = document.createElement('div');
+    wrap.className = 'rm-bucket-layout';
+
+    if (!items.length) {
+      const none = document.createElement('p');
+      none.className = 'rm-footnote';
+      none.textContent = '该省没有可展示的匹配明细。';
+      wrap.appendChild(none);
+      return wrap;
+    }
+
+    const nav = document.createElement('div');
+    nav.className = 'rm-bucket-nav';
+    const pane = document.createElement('div');
+    pane.className = 'rm-bucket-pane';
+
+    const head = document.createElement('div');
+    head.className = 'rm-bucket-head';
+    const title = document.createElement('strong');
+    title.className = 'rm-bucket-title';
+    const total = document.createElement('span');
+    total.className = 'rm-bucket-total';
+    head.appendChild(title);
+    head.appendChild(total);
+
+    const body = document.createElement('div');
+    body.className = 'rm-bucket-body';
+    for (const item of items) body.appendChild(item.section);
+    pane.appendChild(head);
+    pane.appendChild(body);
+    wrap.appendChild(nav);
+    wrap.appendChild(pane);
+
+    const buttons = [];
+    let active = null;
+
+    function select(item) {
+      if (item === active) return;
+      active = item;
+      for (const b of buttons) b.btn.classList.toggle('is-active', b.item === item);
+      for (const it of items) it.section.classList.toggle('is-bucket-active', it === item);
+      title.textContent = item.label;
+      total.textContent = item.countText;
+      // setOpen(true) 会触发 makeSection 的惰性构建；重复调用不会重建
+      if (item.section._ctl) item.section._ctl.setOpen(true);
+    }
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rm-bucket-item';
+      // 复用徽标类只为拿它的 --tone 变量，.rm-badge 的胶囊样式不会跟过来
+      if (item.cls) btn.classList.add(item.cls);
+      const dot = document.createElement('span');
+      dot.className = 'rm-bucket-dot';
+      const name = document.createElement('span');
+      name.className = 'rm-bucket-name';
+      name.textContent = item.label;
+      const cnt = document.createElement('span');
+      cnt.className = 'rm-bucket-count';
+      cnt.textContent = item.countText;
+      btn.appendChild(dot);
+      btn.appendChild(name);
+      btn.appendChild(cnt);
+      btn.addEventListener('click', () => select(item));
+      nav.appendChild(btn);
+      buttons.push({ btn, item });
+    }
+
+    select(items[0]);
+    return wrap;
+  }
+
+  /** 单个省份的逐桶明细：左侧桶列表，右侧当前桶的表格 */
   function buildProvinceDetail(d) {
-    const frag = document.createDocumentFragment();
     const counts = d.counts || {};
     const buckets = d.buckets || {};
+    const items = [];
 
     for (const def of CROSS_BUCKETS) {
-      const rows = buckets[def.key] || [];
+      // 精确匹配数量太大、逐条看意义不大：只在上方标题里给总数
+      if (def.key === 'exact') continue;
       const total = counts[def.key] || 0;
       if (!total) continue;
-      frag.appendChild(makeSection({
-        badge: def.badge,
-        badgeClass: def.cls,
-        title: `${rows.length} 条`,
-        desc: def.desc,
-        open: def.key === 'normalized' || def.key === 'suspected',  // 需人工看的默认展开
-        build: () => makeTable(
-          def.cols,
-          rows.map(def.row),
-          total > rows.length ? `还有 ${total - rows.length} 条未在此列出，完整内容见下方「完整报告文本」。` : ''
-        ),
-      }));
+      const rows = buckets[def.key] || [];
+      items.push({
+        key: def.key,
+        label: def.badge,
+        countText: `${total} 条`,
+        cls: def.cls,
+        section: makeSection({
+          badge: def.badge,
+          badgeClass: def.cls,
+          title: `${rows.length} 条`,
+          open: false,
+          build: () => makeTable(
+            def.cols,
+            rows.map(def.row),
+            total > rows.length ? `还有 ${total - rows.length} 条未在此列出，完整内容见「完整报告」。` : ''
+          ),
+        }),
+      });
     }
 
     // 仅 POST / 仅 SPB：按区县对齐成左右对照
     const nPostOnly = counts.postOnly || 0;
     const nSpbOnly = counts.spbOnly || 0;
     if (nPostOnly || nSpbOnly) {
-      frag.appendChild(makeSection({
-        badge: '仅单边',
-        badgeClass: 'rm-badge-warn',
-        title: `${nPostOnly} / ${nSpbOnly} 条`,
-        desc: '按区县对齐，左右对照',
-        open: true,
-        build: () => buildUnmatched(buckets.postOnly || [], buckets.spbOnly || [],
-                                   nPostOnly, nSpbOnly),
-      }));
+      items.push({
+        key: 'postOnly',
+        label: '仅单边',
+        countText: `${nPostOnly} / ${nSpbOnly} 条`,
+        cls: 'rm-badge-warn',
+        section: makeSection({
+          badge: '仅单边',
+          badgeClass: 'rm-badge-warn',
+          title: `${nPostOnly} / ${nSpbOnly} 条`,
+          open: false,
+          build: () => buildUnmatched(buckets.postOnly || [], buckets.spbOnly || [],
+                                     nPostOnly, nSpbOnly),
+        }),
+      });
     }
 
-    return frag;
+    return makeBucketBrowser(items);
   }
 
   /** 把 postOnly 与 spbOnly 按区县分组后左右并排，便于一眼看出哪边缺 */
@@ -1683,83 +1965,142 @@
       for (let i = 0; i < Math.max(pl.length, sl.length); i++) {
         rows.push([
           dist,
-          pl[i] ? pl[i].name : '',
-          pl[i] ? pl[i].postcode : '',
-          sl[i] ? sl[i].name : '',
+          pl[i] ? pl[i].name : { text: '', cls: 'rm-diff-missing' },
+          pl[i] ? pl[i].postcode : { text: '', cls: 'rm-diff-missing' },
+          sl[i] ? sl[i].name : { text: '', cls: 'rm-diff-missing' },
         ]);
       }
     }
 
     const truncated = totalPost > postOnly.length || totalSpb > spbOnly.length;
     return makeTable(
-      ['区县', '仅 POST 名称', '邮编', '仅 SPB 名称'],
+      ['区县', 'POST 名称', '邮编', 'SPB 名称'],
       rows,
-      truncated ? '该省单边记录过多，此处仅列出前若干条，完整内容见下方「完整报告文本」。' : ''
+      truncated ? '该省单边记录过多，此处仅列出前若干条，完整内容见「完整报告」。' : ''
     );
   }
 
   /** 横向对比下拉框里「汇总表」选项的取值 —— 省份缩写不会长这样，不会撞 */
   const SUMMARY_KEY = '__summary__';
+  /** 左侧省份栏里的「完整报告」入口 */
+  const REPORT_KEY = '__report__';
 
   /** 横向对比报告弹窗 */
   function buildCrossSpec(result) {
     const body = document.createElement('div');
+    body.className = 'rm-cross-body';
     const g = result.grand || {};
-    const rate = g.postTotal ? ((g.match / g.postTotal) * 100).toFixed(1) + '%' : 'N/A';
-
-    body.appendChild(makeCards([
-      { label: 'POST 记录', value: g.postTotal || 0, color: '#0d6efd' },
-      { label: 'SPB 记录', value: g.spbTotal || 0, color: '#198754' },
-      { label: '匹配总计', value: g.match || 0, color: '#28a745' },
-      { label: '匹配率', value: rate, color: '#28a745' },
-      { label: '仅 POST', value: (g.postTotal || 0) - (g.match || 0), color: '#fa8c16' },
-      { label: '仅 SPB', value: (g.spbTotal || 0) - (g.match || 0), color: '#0dcaf0' },
-    ]));
-
-    // ── 选省看详情（不选时只剩上面的概览卡片）──
-    const details = result.details || [];
     const byAbbr = new Map((result.summary || []).map((s) => [s.abbr, s]));
+    const details = result.details || [];
     const nProv = Math.max((result.summary || []).length, details.length);
-    if (nProv) {
-      const options = [];
-      // 多省时给一个「汇总表」入口 —— 它就是原先那张一次性铺开的表
-      if (nProv > 1) options.push({ value: SUMMARY_KEY, label: '汇总表' });
-      for (const d of details) {
-        const s = byAbbr.get(d.abbr) || {};
-        options.push({
-          value: d.abbr,
-          label: `${d.province}（${s.matchCount || 0}/${s.postCount || 0}）`,
-        });
-      }
-      body.appendChild(makeSelector('选择省份：', options, (value) => {
-        const box = document.createElement('div');
-        if (value === SUMMARY_KEY) {
-          box.appendChild(makeHeading('多省汇总'));
-          // renderCrossSummaryTable 会先清空容器，所以给它一个独立的子节点
-          const table = document.createElement('div');
-          renderCrossSummaryTable(table, result);
-          box.appendChild(table);
-          return box;
-        }
-        const d = details.find((x) => String(x.abbr) === value);
-        if (!d) return box;
-        const s = byAbbr.get(d.abbr) || {};
-        box.appendChild(makeHeading(
-          `${d.province} · POST ${s.postCount || 0} 条 / SPB ${s.spbCount || 0} 条`));
-        box.appendChild(buildProvinceDetail(d));
-        return box;
-      }));
+
+    // 顶部数据带：默认全国合计；选中省份后换成该省的计数，「汇总表」仍看全国
+    const cardsHost = document.createElement('div');
+    body.appendChild(cardsHost);
+    function renderCards(abbr) {
+      const s = abbr && abbr !== SUMMARY_KEY ? byAbbr.get(abbr) : null;
+      const c = s ? {
+        postTotal: s.postCount || 0,
+        spbTotal: s.spbCount || 0,
+        match: s.matchCount || 0,
+        address: s.address || 0,
+        pending: s.pendingCount || 0,
+        postOnly: s.postOnly || 0,
+        spbOnly: s.spbOnly || 0,
+      } : g;
+      const rate = c.postTotal ? ((c.match / c.postTotal) * 100).toFixed(1) + '%' : 'N/A';
+      cardsHost.textContent = '';
+      cardsHost.appendChild(makeCards([
+        { label: 'POST 记录', value: c.postTotal || 0, color: '#0d6efd' },
+        { label: 'SPB 记录', value: c.spbTotal || 0, color: '#198754' },
+        { label: '确定匹配', value: c.match || 0, color: '#28a745' },
+        { label: '地址匹配', value: c.address || 0, color: '#17a2b8' },
+        { label: '匹配率', value: rate, color: '#28a745' },
+        { label: '待确认', value: c.pending || 0, color: '#fa8c16' },
+        { label: '仅 POST', value: c.postOnly || 0, color: '#fa8c16' },
+        { label: '仅 SPB', value: c.spbOnly || 0, color: '#0dcaf0' },
+      ]));
+    }
+    renderCards('');
+
+    // 左栏选省、中栏选桶、右栏看明细；整块高度固定，三栏各自滚动
+    const workspace = document.createElement('div');
+    workspace.className = 'rm-cross-workspace';
+    const provNav = document.createElement('div');
+    provNav.className = 'rm-province-nav';
+    const main = document.createElement('div');
+    main.className = 'rm-cross-main';
+    workspace.appendChild(provNav);
+    workspace.appendChild(main);
+    body.appendChild(workspace);
+
+    let activeBtn = null;
+    function markActive(btn) {
+      if (activeBtn) activeBtn.classList.remove('is-active');
+      activeBtn = btn;
+      if (btn) btn.classList.add('is-active');
     }
 
-    // ── 完整报告 ──
-    body.appendChild(makeSection({
-      badge: '报告',
-      badgeClass: 'rm-badge-prov',
-      title: '完整报告文本',
-      desc: '未经裁剪的原始报告，可复制留档',
-      open: false,
-      build: () => makePre(result.reportText || '（报告为空）', { path: result.reportPath }),
-    }));
+    function show(value, btn) {
+      markActive(btn);
+      main.textContent = '';
+
+      if (value === REPORT_KEY) {
+        renderCards('');
+        main.appendChild(makeHeading('完整报告文本'));
+        main.appendChild(makePre(result.reportText || '（报告为空）', { path: result.reportPath }));
+        return;
+      }
+
+      if (value === SUMMARY_KEY) {
+        renderCards('');
+        const exact = g.exact || 0;
+        main.appendChild(makeHeading('多省汇总' + (exact ? ` · 精确匹配 ${exact} 条` : '')));
+        // renderCrossSummaryTable 会先清空容器，所以给它一个独立的子节点
+        const host = document.createElement('div');
+        host.className = 'rm-summary-host';
+        renderCrossSummaryTable(host, result);
+        main.appendChild(host);
+        return;
+      }
+
+      const d = details.find((x) => String(x.abbr) === value);
+      if (!d) return;
+      renderCards(value);
+      const s = byAbbr.get(d.abbr) || {};
+      const exact = (d.counts && d.counts.exact) || 0;
+      main.appendChild(makeHeading(
+        `${d.province} · POST ${s.postCount || 0} 条 / SPB ${s.spbCount || 0} 条` +
+        (exact ? ` · 精确匹配 ${exact} 条` : '')));
+      main.appendChild(buildProvinceDetail(d));
+    }
+
+    const entries = [];
+    function addNav(value, label, countText, cls) {
+      const btn = makeNavItem(label, countText, cls, () => show(value, btn));
+      provNav.appendChild(btn);
+      entries.push({ value, btn });
+      return btn;
+    }
+
+    // 多省时先给「汇总表」，再逐个省份
+    if (nProv > 1) addNav(SUMMARY_KEY, '汇总表', '', 'rm-badge-prov');
+    for (const d of details) {
+      const s = byAbbr.get(d.abbr) || {};
+      const btn = addNav(d.abbr, d.province, '', 'rm-badge-prov');
+      // 侧栏只留省名，匹配数/记录数收进悬停提示
+      btn.title = `${d.province} · 匹配 ${s.matchCount || 0} / 记录 ${s.postCount || 0}`;
+    }
+
+    const divider = document.createElement('div');
+    divider.className = 'rm-nav-divider';
+    provNav.appendChild(divider);
+    addNav(REPORT_KEY, '完整报告', '', 'rm-badge-prov');
+
+    // 默认落在第一个省份；没有省份时退回汇总表 / 完整报告
+    const firstProv = entries.find((e) => e.value !== SUMMARY_KEY && e.value !== REPORT_KEY);
+    const first = firstProv || entries[0];
+    if (first) show(first.value, first.btn);
 
     return {
       title: '横向对比报告',
@@ -1782,15 +2123,13 @@
 
   // ---- 智能判别（对应 crawler.py 的 intelligent_compare）----
 
-  const INTELLIGENT_LEVEL_CN = { exact: '精确', suspected: '疑似', postcode: '邮编' };
-
   /**
-   * 每类字段变化在弹窗里怎么展示。表头与取值方式照抄 crawler.py
-   * `_generate_intelligent_report` 的对应段落，所以弹窗里的表格与落盘的
-   * intelligent_report_*.txt 是同一份内容。
+   * 每类字段变化在弹窗里怎么展示。差异只用颜色表达：
+   * 旧值独有的字符标红、新值独有的标蓝、区划这类整格不同标紫，
+   * 不再保留「匹配方式 / 类型 / 公共字串」这类文字说明列。
    *
-   * cats 是「命中就归入本视图」的类别集合；区划变化(市)/(区县) 合并成一个视图，
-   * 与原报告一致（一条记录即使两种都变也只出一行，区县优先）。
+   * cats 是「命中就归入本视图」的类别集合；match 可再收窄。
+   * 区划变化拆成区县、地市两个视图，同时变时只进区县视图（与原报告一致）。
    *
    * 例外：详情链接变化。原报告只在类别统计里计数、没有明细段，但汇总卡片会显示
    * 「详情链接变化 N」，不给明细用户就没法知道是哪几条，所以这里补了张表。
@@ -1799,52 +2138,67 @@
     {
       cats: ['名称变化'],
       title: '名称变化',
-      columns: ['区县', '旧名称', '新名称', '邮编', '匹配方式'],
-      row: (c) => [
-        c.rec1.district, c.details.name_old, c.details.name_new,
-        c.rec1.postcode, INTELLIGENT_LEVEL_CN[c.matchLevel] || c.matchLevel,
-      ],
+      columns: ['区县', '旧名称', '新名称', '邮编'],
+      row: (c) => [c.rec1.district]
+        .concat(diffCells(c.details.name_old, c.details.name_new), [c.rec1.postcode]),
     },
     {
       cats: ['邮编变化'],
       title: '邮编变化',
       columns: ['区县', '网点名称', '旧邮编', '新邮编'],
-      row: (c) => [c.rec1.district, c.rec1.name, c.details.postcode_old, c.details.postcode_new],
+      row: (c) => [c.rec1.district, c.rec1.name]
+        .concat(diffCells(c.details.postcode_old, c.details.postcode_new)),
     },
     {
       cats: ['地址变化'],
       title: '地址变化',
       columns: ['区县', '网点名称', '旧地址', '新地址'],
-      row: (c) => [c.rec1.district, c.rec1.name, c.details.address_old, c.details.address_new],
+      row: (c) => [c.rec1.district, c.rec1.name]
+        .concat(diffCells(c.details.address_old, c.details.address_new)),
     },
     {
-      cats: ['区划变化(市)', '区划变化(区县)'],
-      title: '区划变化',
-      columns: ['网点名称', '旧区划', '新区划', '类型'],
-      row: (c) => (c.categories.indexOf('区划变化(区县)') >= 0
-        ? [c.rec1.name, c.details.district_old, c.details.district_new, '区县变化']
-        : [c.rec1.name, c.details.city_old, c.details.city_new, '地市变化']),
+      cats: ['区划变化(区县)'],
+      title: '区县变化',
+      columns: ['网点名称', '旧区县', '新区县'],
+      row: (c) => [
+        c.rec1.name,
+        diffCell(c.details.district_old, true),
+        diffCell(c.details.district_new, true),
+      ],
+    },
+    {
+      cats: ['区划变化(市)'],
+      title: '地市变化',
+      // 同时有区县变化的记录已经进上面的视图，这里不重复出一行
+      match: (c) => (c.categories || []).indexOf('区划变化(区县)') < 0,
+      noNote: true,
+      columns: ['网点名称', '旧地市', '新地市'],
+      row: (c) => [
+        c.rec1.name,
+        diffCell(c.details.city_old, true),
+        diffCell(c.details.city_new, true),
+      ],
     },
     {
       cats: ['营业状态变化'],
       title: '营业状态变化',
       columns: ['区县', '网点名称', '旧状态', '新状态', '邮编'],
-      row: (c) => [
-        c.rec1.district, c.rec1.name,
-        c.details.status_old, c.details.status_new, c.rec1.postcode,
-      ],
+      row: (c) => [c.rec1.district, c.rec1.name]
+        .concat(diffCells(c.details.status_old, c.details.status_new), [c.rec1.postcode]),
     },
     {
       cats: ['开办业务变化'],
       title: '开办业务变化',
       columns: ['区县', '网点名称', '旧业务', '新业务'],
-      row: (c) => [c.rec1.district, c.rec1.name, c.details.services_old, c.details.services_new],
+      row: (c) => [c.rec1.district, c.rec1.name]
+        .concat(diffCells(c.details.services_old, c.details.services_new)),
     },
     {
       cats: ['详情链接变化'],
       title: '详情链接变化',
       columns: ['区县', '网点名称', '旧链接', '新链接'],
-      row: (c) => [c.rec1.district, c.rec1.name, c.details.link_old, c.details.link_new],
+      row: (c) => [c.rec1.district, c.rec1.name]
+        .concat(diffCells(c.details.link_old, c.details.link_new)),
     },
   ];
 
@@ -1859,8 +2213,11 @@
     { key: '详情链接变化', color: '#6c757d' },
   ];
 
-  /** 弹窗顶部的汇总卡片：把所有源文件对的各类变化加起来 */
-  function buildIntelligentCards(list) {
+  /**
+   * 汇总卡片的条目：把所有源文件对的各类变化加起来。
+   * 一项差异都没有时补「完全一致」的兜底卡片。
+   */
+  function intelligentCardItems(list) {
     const countCat = (cat) => list.reduce(
       (n, p) => n + (((p.summary || {}).byCategory || {})[cat] || 0), 0);
     const countSum = (key) => list.reduce((n, p) => n + ((p.summary || {})[key] || 0), 0);
@@ -1886,8 +2243,10 @@
     if (comprehensive) items.push({ label: '⚠综合变化', value: comprehensive, color: '#d93026' });
     if (ignoredNew) items.push({ label: '已归档撤销(不计新增)', value: ignoredNew, color: '#6c757d' });
 
-    if (!items.length) items.push({ label: '两份数据完全一致', value: '✓', color: '#28a745' });
-    return makeCards(items);
+    if (!items.length) {
+      items.push({ label: '两份数据完全一致', value: '✓', color: '#28a745' });
+    }
+    return items;
   }
 
   /**
@@ -1905,31 +2264,37 @@
 
     for (const view of INTELLIGENT_VIEWS) {
       const hit = changes.filter(
-        (c) => (c.categories || []).some((cat) => view.cats.indexOf(cat) >= 0));
+        (c) => (c.categories || []).some((cat) => view.cats.indexOf(cat) >= 0) &&
+               (!view.match || view.match(c)));
       if (!hit.length) continue;
 
       const total = view.cats.reduce(
         (n, cat) => n + (((p.summary || {}).byCategory || {})[cat] || 0), 0);
       nodes.push(makeHeading(view.title));
-      nodes.push(makeTable(view.columns, hit.map(view.row), note(hit.length, total)));
+      // noNote：本视图额外做了排除（如地市变化去掉已进区县视图的记录），
+      // 行数少于类别总数不是裁剪，不该提示「只列前 N 条」
+      nodes.push(makeTable(view.columns, hit.map(view.row),
+        view.noNote ? '' : note(hit.length, total)));
     }
 
     // 疑似新增 / 疑似撤下。
     // unmatched 里的元素是 [行号, 记录] 二元组（与 crawler.py 的元组一致），取 [1]。
-    const unmatchedTable = (title, list, total) => {
+    const unmatchedTable = (title, list, total, rowCls) => {
       if (!list.length) return;
       nodes.push(makeHeading(title));
       nodes.push(makeTable(
         ['区县', '网点名称', '邮编'],
         list.map((u) => {
           const r = u[1] || {};
-          return [r.district || r.city || '未知', r.name, r.postcode || r.detail_link || ''];
+          return [r.district || r.city || '未知', r.name, r.postcode || ''];
         }),
-        note(list.length, total)
+        note(list.length, total),
+        // 整行底色区分「这边多出来」与「这边少了」
+        () => rowCls
       ));
     };
-    unmatchedTable('疑似新增网点', p.unmatched1 || [], (p.summary || {}).new || 0);
-    unmatchedTable('疑似撤下网点', p.unmatched2 || [], (p.summary || {}).removed || 0);
+    unmatchedTable('疑似新增网点', p.unmatched1 || [], (p.summary || {}).new || 0, 'rm-row-added');
+    unmatchedTable('疑似撤下网点', p.unmatched2 || [], (p.summary || {}).removed || 0, 'rm-row-removed');
 
     // 带「撤销」字样、已在 base_old 历史库里的记录不计入新增，但要把数量说清楚，
     // 否则用户会疑惑「output 里明明有这条，为什么新增里没有」。
@@ -1953,32 +2318,35 @@
           badge: `#${i + 1}`,
           badgeClass: 'rm-badge-prov',
           title: `行 ${b.startLine + 2}–${b.endLine + 2}`,
-          desc: `${b.district || '（区县未知）'} · ${b.judgment}`,
+          desc: b.district || '',
           open: false,
           build: () => {
             const inner = [];
             if ((b.fuzzyMatchesInBlock || []).length) {
               inner.push(makeHeading('疑似对应'));
-              inner.push(makeTable(['旧名称', '新名称', '公共字串', '旧邮编', '新邮编'],
-                b.fuzzyMatchesInBlock.map((f) => [
-                  f[1] ? f[1].name : '', f[0] ? f[0].name : '',
-                  f[2] || '', (f[1] && f[1].postcode) || '', (f[0] && f[0].postcode) || '',
-                ])));
+              inner.push(makeTable(['旧名称', '新名称', '旧邮编', '新邮编'],
+                b.fuzzyMatchesInBlock.map((f) => {
+                  const oldRec = f[1] || {};
+                  const newRec = f[0] || {};
+                  return diffCells(oldRec.name, newRec.name).concat([
+                    oldRec.postcode || '', newRec.postcode || '',
+                  ]);
+                })));
             }
-            const onlyTable = (title, list) => {
+            const onlyTable = (title, list, rowCls) => {
               if (!list.length) return;
               inner.push(makeHeading(title));
               inner.push(makeTable(['网点名称', '邮编'],
-                list.map((u) => [(u[1] || {}).name, (u[1] || {}).postcode || ''])));
+                list.map((u) => [(u[1] || {}).name, (u[1] || {}).postcode || '']),
+                '', () => rowCls));
             };
-            onlyTable('区块内新版独有', b.onlyIn1 || []);
-            onlyTable('区块内旧版独有', b.onlyIn2 || []);
+            onlyTable('区块内新版独有', b.onlyIn1 || [], 'rm-row-added');
+            onlyTable('区块内旧版独有', b.onlyIn2 || [], 'rm-row-removed');
             if ((b.changesInBlock || []).length) {
               inner.push(makeHeading('区块内已匹配变化'));
-              inner.push(makeTable(['旧名称', '新名称', '变化类型'],
-                b.changesInBlock.map((c) => [
-                  (c.rec2 || {}).name, (c.rec1 || {}).name, (c.categories || []).join('、'),
-                ])));
+              inner.push(makeTable(['旧名称', '新名称'],
+                b.changesInBlock.map((c) => diffCells(
+                  (c.rec2 || {}).name, (c.rec1 || {}).name))));
             }
             if (!inner.length) {
               const p2 = document.createElement('p');
@@ -1997,7 +2365,9 @@
     if (!nodes.length) {
       const p2 = document.createElement('p');
       p2.className = 'rm-footnote';
-      p2.textContent = '✓ 两份数据完全一致，无任何差异。';
+      p2.textContent = changes.length
+        ? '本文件有差异，但没有可展示的明细。'
+        : '✓ 两份数据完全一致，无任何差异。';
       nodes.push(p2);
     }
 
@@ -2027,7 +2397,7 @@
     return out.sort((a, b) => a.localeCompare(b));
   }
 
-  /** 下拉框的省份选项，按省份表顺序排；每项带上「有几个文件、有没有差异」 */
+  /** 侧栏的省份条目，按省份表顺序排；每项带上「有几个文件、有没有差异」 */
   function compareProvinceOptions(result) {
     const abbrs = [];
     for (const p of result.pairs || []) {
@@ -2053,6 +2423,7 @@
         value: abbr,        // makeSelector 读的是 value，写成 abbr 会让 option.value 变成 "undefined"
         label: `${provinceName(abbr)}（${prefixes.length} 个文件` +
                (diffs ? ` · ${diffs} 处差异` : ' · 一致') + '）',
+        countText: diffs ? String(diffs) : '一致',
       };
     });
   }
@@ -2074,22 +2445,25 @@
   /**
    * 单个文件的详情：智能判别在上、csv-compare 原始对比在下。
    * 先看「变了什么」，需要逐字核对时再往下看原始 diff。
+   * @param {{noHead?: boolean}} [opts] noHead：外层已有标签页标出「邮政/邮管」时不再重复标题
    */
-  function buildCompareFileDetail(prefix, result) {
+  function buildCompareFileDetail(prefix, result, opts) {
     const box = document.createElement('div');
     const intel = (result.intelligent || []).find((p) => p.prefix === prefix) || null;
     const pair = (result.pairs || []).find((p) => p.prefix === prefix) || null;
     const planRow = ((result.plan || {}).byPrefix || []).find((p) => p.prefix === prefix) || null;
 
-    const head = document.createElement('div');
-    head.className = 'rm-heading';
-    head.textContent = prefixLabel(prefix);
-    box.appendChild(head);
+    if (!(opts && opts.noHead)) {
+      const head = document.createElement('div');
+      head.className = 'rm-heading';
+      head.textContent = prefixLabel(prefix);
+      box.appendChild(head);
+    }
 
     const files = pair ? [pair.outFile, pair.baseFile].filter(Boolean).join('  ⟷  ') : '';
     if (files) {
       const f = document.createElement('p');
-      f.className = 'rm-footnote';
+      f.className = 'rm-footnote rm-fileline';
       f.textContent = files;
       box.appendChild(f);
     }
@@ -2117,13 +2491,28 @@
     return box;
   }
 
-  /** 选中某个省后的详情：该省的「邮政」「邮管」两个文件 */
+  /**
+   * 选中某个省后的详情：该省的「邮政」「邮管」两个文件用标签页切换，
+   * 避免两份长表上下堆叠。只有一个文件时直接展开，不套一层标签页。
+   */
   function buildCompareProvinceDetail(abbr, result) {
-    const box = document.createElement('div');
-    for (const prefix of prefixesOfProvince(abbr, result)) {
-      box.appendChild(buildCompareFileDetail(prefix, result));
+    const prefixes = prefixesOfProvince(abbr, result);
+    if (!prefixes.length) {
+      const none = document.createElement('p');
+      none.className = 'rm-footnote';
+      none.textContent = '该省没有可展示的文件对。';
+      return none;
     }
-    return box;
+    if (prefixes.length === 1) return buildCompareFileDetail(prefixes[0], result);
+
+    return makeTabs(prefixes.map((prefix) => {
+      const m = /^(post|spb)/.exec(String(prefix || ''));
+      return {
+        key: prefix,
+        label: m ? SOURCE_LABEL[m[1]] : prefix,
+        build: () => buildCompareFileDetail(prefix, result, { noHead: true }),
+      };
+    }));
   }
 
   /**
@@ -2152,15 +2541,6 @@
     cards.push({ label: 'base_old 归档', value: plan.archiveTotal, color: '#6c757d' });
     cards.push({ label: '本次新归档', value: plan.archiveAdded, color: '#6c757d' });
     box.appendChild(makeCards(cards));
-
-    const note = document.createElement('p');
-    note.className = 'rm-footnote';
-    note.textContent =
-      '当前库按 output 覆盖 base/{前缀}+base.csv（带（撤销）标记的记录不进当前库）；' +
-      '名称变化前的旧名称、带（撤销）的记录、output 里已消失的旧记录转入 base/base_old.csv 归档；' +
-      '营业状态变化（暂停、装修中、临时停业、假期营业…）只覆盖原有内容，不进归档。' +
-      '归档只保留当前库里已经没有的记录，重新出现的会被移出。';
-    box.appendChild(note);
 
     // ── 归档构成 ──
     box.appendChild(makeHeading('base_old 归档构成'));
@@ -2196,56 +2576,101 @@
     return box;
   }
 
-  /** 「对比报告」标签页：语义级判别明细 + 逐省逐文件明细 + 报告全文 */
+  /**
+   * 「对比报告」标签页：左侧省份列表，右侧该省的判别明细；两份报告全文也挂在左栏底部。
+   * 与横向对比一样按需构建：点过的省份缓存下来，来回切换不重建表格。
+   */
   function buildCompareReportPanel(result) {
     const box = document.createElement('div');
     const intelList = Array.isArray(result.intelligent) ? result.intelligent : [];
 
-    box.appendChild(makeCards([
+    // 对比统计与各类变化合成一条数据带，不再拆成两组卡片
+    const cardItems = [
       { label: '对比文件对', value: result.compared, color: '#28a745' },
       { label: '新增', value: result.added, color: '#0d6efd' },
       { label: '缺失', value: result.missing, color: '#fa8c16' },
-    ]));
-
+    ];
     if (intelList.length) {
-      const intro = document.createElement('p');
-      intro.className = 'rm-footnote';
-      intro.textContent =
-        '语义级判别：把两份数据按「区县+归一化名称 → 公共中文字串 → 邮编」三级规则配成对，' +
-        '再逐字段比出变化类型，并识别疑似新增/撤下与连续变化区块。' +
-        '带「撤销」字样且已在 base_old 历史库中的记录不计入新增。与落盘的智能判别报告同源。';
-      box.appendChild(intro);
-      box.appendChild(buildIntelligentCards(intelList));
+      for (const it of intelligentCardItems(intelList)) cardItems.push(it);
     }
+    box.appendChild(makeCards(cardItems));
 
-    // ── 选省看详情 ──
+    // ── 左栏选省、右栏看明细 ──
     const options = compareProvinceOptions(result);
+    const workspace = document.createElement('div');
+    workspace.className = 'rm-cmp-workspace';
+    const nav = document.createElement('div');
+    nav.className = 'rm-province-nav';
+    const main = document.createElement('div');
+    main.className = 'rm-cmp-main';
+    workspace.appendChild(nav);
+    workspace.appendChild(main);
+    box.appendChild(workspace);
+
+    // 报告条目用不会与省份缩写冲突的键
+    const INTEL_REPORT = '\u0000intel';
+    const FULL_REPORT = '\u0000full';
+    const cache = new Map();
+    let activeBtn = null;
+
+    function buildNode(key) {
+      const node = document.createElement('div');
+      if (key === INTEL_REPORT) {
+        node.appendChild(makeHeading('智能判别报告全文'));
+        node.appendChild(makePre(result.intelligentReportText || '（报告为空）',
+                                 { path: result.intelligentReportPath }));
+      } else if (key === FULL_REPORT) {
+        node.appendChild(makeHeading('完整报告文本'));
+        node.appendChild(makePre(result.reportText || '（报告为空）',
+                                 { path: result.reportPath }));
+      } else {
+        node.appendChild(makeHeading(provinceName(key)));
+        node.appendChild(buildCompareProvinceDetail(key, result));
+      }
+      return node;
+    }
+
+    function show(key, btn) {
+      if (activeBtn) activeBtn.classList.remove('is-active');
+      activeBtn = btn;
+      if (btn) btn.classList.add('is-active');
+      main.textContent = '';
+      let node = cache.get(key);
+      if (!node) {
+        node = buildNode(key);
+        cache.set(key, node);
+      }
+      main.appendChild(node);
+      main.scrollTop = 0;
+    }
+
+    for (const o of options) {
+      const btn = makeNavItem(provinceName(o.value), o.countText, 'rm-badge-prov',
+        () => show(o.value, btn));
+      btn.title = o.label;
+      nav.appendChild(btn);
+    }
+
+    // ── 报告全文：与省份之间用分隔线隔开 ──
     if (options.length) {
-      box.appendChild(makeSelector('选择省份：', options,
-        (abbr) => buildCompareProvinceDetail(abbr, result)));
+      const divider = document.createElement('div');
+      divider.className = 'rm-nav-divider';
+      nav.appendChild(divider);
     }
-
-    // ── 报告全文 ──
     if (intelList.length) {
-      box.appendChild(makeSection({
-        badge: '报告',
-        badgeClass: 'rm-badge-prov',
-        title: '智能判别报告全文',
-        desc: '未经裁剪的原始报告，可复制留档',
-        open: false,
-        build: () => makePre(result.intelligentReportText || '（报告为空）',
-                              { path: result.intelligentReportPath }),
-      }));
+      const btn = makeNavItem('智能判别报告', '', 'rm-badge-prov',
+        () => show(INTEL_REPORT, btn));
+      nav.appendChild(btn);
+    }
+    {
+      const btn = makeNavItem('完整报告', '', 'rm-badge-prov',
+        () => show(FULL_REPORT, btn));
+      nav.appendChild(btn);
     }
 
-    box.appendChild(makeSection({
-      badge: '报告',
-      badgeClass: 'rm-badge-prov',
-      title: '完整报告文本',
-      desc: '未经裁剪的原始报告，可复制留档',
-      open: false,
-      build: () => makePre(result.reportText || '（报告为空）', { path: result.reportPath }),
-    }));
+    // 默认落在第一个省份；没有省份时看完整报告
+    const firstBtn = nav.querySelector('.rm-bucket-item');
+    if (firstBtn) firstBtn.click();
 
     return box;
   }
