@@ -3,6 +3,7 @@
  * ==========================
  * 依赖: echarts (index.html 本地加载)
  *       RecordStore / MeterStore / MailStore / ReturnStore / PostmarkData
+ *       WishStore / Profile（求戳进度卡片）
  *
  * 页面入口: 侧边栏「统计」(#btn-show-statistics)
  * 页面容器: #statistics-page
@@ -53,6 +54,14 @@ const StatisticsPage = (function () {
     { key: 'arrived',  label: '到达', color: '#42a5f5' },
     { key: 'returned', label: '返回', color: '#ab47bc' },
     { key: 'received', label: '收到', color: '#00991A' },
+  ];
+
+  /** 求戳漏斗：顺序与 WishStore.STATUSES 一致，颜色沿用邮件状态那套黄 / 蓝 / 绿 / 灰 */
+  const WISH_FUNNEL = [
+    { key: 'todo',      label: '待寄', color: '#ffa726' },
+    { key: 'sent',      label: '已寄', color: '#42a5f5' },
+    { key: 'replied',   label: '已回', color: '#00991A' },
+    { key: 'abandoned', label: '放弃', color: '#b0bec5' },
   ];
 
   // ============================================================
@@ -284,6 +293,15 @@ const StatisticsPage = (function () {
   function getMails() {
     try { return (typeof MailStore !== 'undefined') ? MailStore.getAll() : []; }
     catch (e) { return []; }
+  }
+
+  /** 已自动清理的妥收邮件累计条数（只保留计数） */
+  function getArchivedMailCount() {
+    try {
+      return (typeof MailStore !== 'undefined' && typeof MailStore.archivedCount === 'function')
+        ? MailStore.archivedCount()
+        : 0;
+    } catch (e) { return 0; }
   }
 
   function getReturns() {
@@ -528,241 +546,13 @@ const StatisticsPage = (function () {
     setText('stat-goal-note', '按盖销日期统计 · 目标只保存在本机');
   }
 
-  // ============================================================
-  // 收集网点分布（统计页地图）
-  // ------------------------------------------------------------
-  // 点位构建（真实 11185 坐标 + 没有坐标时按城市中心估算）统一在
-  // js/geo-points.js；这里只负责画图与点击查看。
-  // ============================================================
+  // 分页 → 图表 key（「导出 PNG」按当前分页逐张取）
   const PANEL_CHART_KEYS = {
-    overview: ['province', 'trend', 'geomap', 'calendar'],
+    overview: ['province', 'trend', 'calendar'],
     postmark: ['status', 'material', 'kinds', 'stamp', 'hour', 'gauge', 'meter'],
     mail: ['mail', 'return'],
     province: ['prov-district', 'prov-trend', 'prov-status', 'prov-stamp'],
   };
-
-  let geoRenderToken = 0;
-
-  async function renderGeoMap(data) {
-    const note = $('stat-geomap-note');
-    const token = ++geoRenderToken;
-    if (note) note.textContent = '加载地图数据…';
-
-    try {
-      if (typeof GeoPoints === 'undefined') {
-        setChart('geomap', emptyOption('地图点位组件未加载'));
-        if (note) note.textContent = '';
-        return;
-      }
-      // 已撤销的网点不在图上展示（其它统计维度仍按全部记录计）
-      const allRecords = data.records || [];
-      const mapRecords = allRecords.filter((r) => !r || r.status !== 'closed');
-      const closedCount = allRecords.length - mapRecords.length;
-      const points = await GeoPoints.build(mapRecords);
-      if (token !== geoRenderToken) return;
-
-      if (!points.length) {
-        setChart('geomap', emptyOption('暂无可定位的收集记录'));
-        if (note) {
-          note.textContent = '';
-          note.title = '';
-        }
-        return;
-      }
-
-      const realPoints = points.filter((p) => !p.approx);
-      const approxPoints = points.filter((p) => p.approx);
-
-      const series = [];
-      if (realPoints.length > 0) {
-        series.push({
-          name: '11185 网点',
-          type: 'scatter',
-          coordinateSystem: 'geo',
-          data: realPoints,
-          symbolSize(value) {
-            return Math.max(8, Math.min(34, 7 + Math.sqrt(Number(value[2]) || 1) * 4));
-          },
-          itemStyle: {
-            opacity: 0.88,
-            borderColor: ChartTheme.color('border'),
-            borderWidth: 1,
-          },
-          emphasis: { scale: 1.5 },
-          label: { show: false },
-          zlevel: 2,
-        });
-      }
-      if (approxPoints.length > 0) {
-        series.push({
-          name: '城市中心（估算）',
-          type: 'scatter',
-          coordinateSystem: 'geo',
-          data: approxPoints,
-          symbolSize(value) {
-            return Math.max(6, Math.min(24, 5 + Math.sqrt(Number(value[2]) || 1) * 3));
-          },
-          itemStyle: {
-            // 估算点统一灰色，和真实点位区分开
-            color: ChartTheme.isDark() ? '#7c887e' : '#b0bec5',
-            opacity: 0.72,
-            borderColor: ChartTheme.color('border'),
-            borderWidth: 1,
-          },
-          emphasis: { scale: 1.4 },
-          label: { show: false },
-          zlevel: 1,
-        });
-      }
-
-      const option = {
-        tooltip: {
-          trigger: 'item',
-          // 浮层挂在 body 上、位置固定在点位上方：不被图表容器裁掉，也不被其它元素盖住
-          appendTo: 'body',
-          confine: false,
-          enterable: false,
-          backgroundColor: ChartTheme.color('surface'),
-          borderColor: ChartTheme.color('border'),
-          borderWidth: 1,
-          padding: [7, 11],
-          textStyle: { color: ChartTheme.color('text'), fontSize: 12, lineHeight: 18 },
-          extraCssText: 'z-index: 990; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.16);',
-          position(point, params, dom, rect, size) {
-            const content = (size && size.contentSize) || [0, 0];
-            const view = (size && size.viewSize) || [0, 0];
-            let left = point[0] - content[0] / 2;
-            if (view[0]) left = Math.max(4, Math.min(left, view[0] - content[0] - 4));
-            return [left, point[1] - content[1] - 14];
-          },
-          formatter(p) {
-            if (!p.data) return '';
-            const where = p.data.province ? `${p.data.province} · ` : '';
-            const tail = p.data.approx ? '（城市中心估算）' : '';
-            return `${where}${p.data.name}\n收集 ${p.data.value[2]} 条${tail}（点击查看）`;
-          },
-        },
-        geo: {
-          map: 'china',
-          roam: true,
-          zoom: 1.15,
-          top: 8,
-          bottom: 8,
-          itemStyle: {
-            areaColor: ChartTheme.isDark() ? '#1f2622' : '#f6f8f6',
-            borderColor: ChartTheme.color('border'),
-          },
-          emphasis: {
-            itemStyle: { areaColor: ChartTheme.isDark() ? '#24402c' : '#e8f5e9' },
-            label: { show: false },
-          },
-          select: { disabled: true },
-        },
-        series,
-      };
-
-      // 只有真实点位按条数着色；估算点保持灰色，不参与 visualMap
-      if (realPoints.length > 0) {
-        option.visualMap = {
-          min: 1,
-          max: Math.max(1, ...realPoints.map((p) => p.value[2])),
-          calculable: false,
-          orient: 'vertical',
-          right: 8,
-          bottom: 12,
-          itemWidth: 8,
-          itemHeight: 60,
-          text: ['多', '少'],
-          textStyle: { fontSize: 10, color: ChartTheme.color('text4') },
-          inRange: {
-            color: ChartTheme.isDark() ? ['#2f6b3c', '#35c759'] : ['#a5d6a7', '#00991A'],
-          },
-          seriesIndex: 0,
-        };
-      }
-
-      setChart('geomap', option);
-
-      const chart = ensureChart('geomap');
-      if (chart) {
-        chart.off('click');
-        chart.on('click', (params) => {
-          if (params && params.data && Array.isArray(params.data.records)) {
-            openMapRecords(params.data);
-          }
-        });
-      }
-      if (note) {
-        const mapped = points.reduce((sum, p) => sum + (Number(p.value[2]) || 0), 0);
-        const bits = [];
-        if (realPoints.length > 0) bits.push(`${realPoints.length} 个真实点位`);
-        if (approxPoints.length > 0) bits.push(`${approxPoints.length} 个城市中心`);
-        bits.push(`${mapped} 条记录`);
-        if (closedCount > 0) bits.push(`不含已撤销 ${closedCount} 条`);
-        note.textContent = bits.join(' · ');
-        note.title = '真实点位来自 11185 网点坐标；没有坐标的记录按城市中心估算（灰色）；已撤销的网点不展示';
-      }
-    } catch (e) {
-      console.warn('[Statistics] 地图分布渲染失败:', e);
-      if (token === geoRenderToken) {
-        setChart('geomap', emptyOption('地图分布加载失败'));
-        if (note) note.textContent = '';
-      }
-    }
-  }
-
-  function openMapRecords(point) {
-    if (!point || !Array.isArray(point.records)) return;
-
-    // 只有一个网点时直接打开详情，省掉一次中间列表
-    if (point.records.length === 1 && typeof RecordDetail !== 'undefined') {
-      RecordDetail.open(point.records[0].id);
-      return;
-    }
-
-    const overlay = $('stat-map-records-overlay');
-    const title = $('stat-map-records-title');
-    const list = $('stat-map-records-list');
-    if (!overlay || !list) return;
-
-    if (title) {
-      const head = [point.province, point.name].filter(Boolean).join(' · ');
-      title.textContent = `${head}（${point.records.length} 条）`;
-    }
-
-    const records = point.records.slice().sort((a, b) => {
-      return String(b.cancelDate || '').localeCompare(String(a.cancelDate || ''));
-    });
-
-    list.innerHTML = records.map((r) => {
-      const date = dateOnly(r.cancelDate) || '未记录日期';
-      const stamps = getRecordStamps(r).join('、') || '无戳号';
-      return `<button type="button" class="stat-map-record" data-id="${escapeHtml(r.id)}">
-        <span class="stat-map-record-name">${escapeHtml(r.postOffice || '(无名称)')}</span>
-        <span class="stat-map-record-meta">${escapeHtml(date)} · ${escapeHtml(stamps)} · ${escapeHtml(r.institutionCode || '无机构号')}</span>
-      </button>`;
-    }).join('');
-
-    list.querySelectorAll('[data-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.id;
-        closeMapRecords();
-        if (typeof RecordDetail !== 'undefined') RecordDetail.open(id);
-      });
-    });
-
-    overlay.classList.add('active');
-    document.body.style.overflow = 'hidden';
-  }
-
-  function closeMapRecords() {
-    const overlay = $('stat-map-records-overlay');
-    if (!overlay) return false;
-    const wasOpen = overlay.classList.contains('active');
-    overlay.classList.remove('active');
-    document.body.style.overflow = '';
-    return wasOpen;
-  }
 
   // ============================================================
   // 图表 PNG 导出
@@ -837,9 +627,11 @@ const StatisticsPage = (function () {
     const pending = data.mailStatusCount.get('pending') || 0;
     const transit = data.mailStatusCount.get('transit') || 0;
     const delivered = data.mailStatusCount.get('delivered') || 0;
+    const archivedMails = getArchivedMailCount();
     setText('stat-kpi-mails', fmtNum(data.mails.length));
     setText('stat-kpi-mails-sub',
-      `待发 ${fmtNum(pending)} · 在途 ${fmtNum(transit)} · 妥收 ${fmtNum(delivered)}`);
+      `待发 ${fmtNum(pending)} · 在途 ${fmtNum(transit)} · 妥收 ${fmtNum(delivered)}`
+      + (archivedMails > 0 ? ` · 已清理 ${fmtNum(archivedMails)}` : ''));
 
     // 寄达 / 返回 / 收到：按「该时间已填」计件 —— 一件寄达过就算寄达，
     // 不因后来又收回而不计（环形图是「当前所处阶段」，两处口径不同，见副标题 title）
@@ -1467,7 +1259,9 @@ const StatisticsPage = (function () {
   // ============================================================
   function renderMail(data) {
     const total = data.mails.length;
-    setText('stat-mail-note', `共 ${fmtNum(total)} 件`);
+    const archivedMails = getArchivedMailCount();
+    setText('stat-mail-note', `共 ${fmtNum(total)} 件`
+      + (archivedMails > 0 ? ` · 已自动清理 ${fmtNum(archivedMails)} 件` : ''));
 
     const items = MAIL_STATUS
       .map(s => ({
@@ -2290,6 +2084,135 @@ const StatisticsPage = (function () {
   }
 
   // ============================================================
+  // 求戳进度（纯 HTML 条状漏斗，不建 ECharts 实例）
+  // ------------------------------------------------------------
+  // 数据与愿望清单页同源：直接读 WishStore.stats()，不额外跑一次
+  // Profile.build()（统计页本身没有 Profile 汇总，避免每次刷新多扫一遍参考库）。
+  // 这张卡不参与「导出 PNG」——导出只截 ECharts 容器。
+  // ============================================================
+  function emptyWishAgg() {
+    return {
+      total: 0,
+      byStatus: { todo: 0, sent: 0, replied: 0, abandoned: 0 },
+      todo: 0, sent: 0, replied: 0, abandoned: 0,
+      avgReplyDays: null, replyDaysCount: 0,
+      overdueTodo: 0, overdueSent: 0, overdueTotal: 0,
+    };
+  }
+
+  /** 愿望汇总：profile.wishesAgg → WishStore.stats() → 全 0 */
+  function wishAggOf(profile) {
+    const agg = profile && profile.wishesAgg;
+    if (agg && typeof agg === 'object') return agg;
+
+    if (typeof WishStore !== 'undefined' && typeof WishStore.stats === 'function') {
+      try {
+        const stats = WishStore.stats();
+        if (stats && typeof stats === 'object') return stats;
+      } catch (e) {
+        console.warn('[统计] 求戳汇总读取失败:', e);
+      }
+    }
+    return emptyWishAgg();
+  }
+
+  /** 某个状态的数量：优先用汇总里的平铺字段，其次 byStatus */
+  function wishCount(agg, key) {
+    const byStatus = agg.byStatus || {};
+    const raw = agg[key] != null ? agg[key] : byStatus[key];
+    const n = Number(raw);
+    return isFinite(n) && n > 0 ? Math.round(n) : 0;
+  }
+
+  /** 平均回件天数保留 1 位小数；整数不带 .0 */
+  function fmtDays(value) {
+    const n = Number(value);
+    if (!isFinite(n)) return '—';
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+
+  /** 状态中文名跟 WishStore 保持一致，取不到时用内置兜底 */
+  function wishStatusLabel(key, fallback) {
+    const labels = (typeof WishStore !== 'undefined' && WishStore.STATUS_LABEL) || null;
+    return (labels && labels[key]) || fallback;
+  }
+
+  function renderWishStats(profile) {
+    const box = $('stat-wish-funnel');
+    const note = $('stat-wish-note');
+    const kpiValue = $('stat-kpi-wishes');
+    const kpiSub = $('stat-kpi-wishes-sub');
+    // 统计页尚未打开、或页面结构变动后节点缺失时直接跳过，不抛异常
+    if (!box && !note && !kpiValue && !kpiSub) return;
+
+    const agg = wishAggOf(profile);
+    const total = wishCount(agg, 'total');
+    const replied = wishCount(agg, 'replied');
+    const replyDaysCount = Math.max(0, Math.round(Number(agg.replyDaysCount) || 0));
+    const avgReplyDays = agg.avgReplyDays == null ? null : Number(agg.avgReplyDays);
+    const overdueTodo = Math.max(0, Math.round(Number(agg.overdueTodo) || 0));
+    const overdueSent = Math.max(0, Math.round(Number(agg.overdueSent) || 0));
+    const overdueTotal = Math.max(0, Math.round(Number(agg.overdueTotal) || (overdueTodo + overdueSent)));
+
+    // ---- KPI ----
+    setText('stat-kpi-wishes', fmtNum(total));
+    setText('stat-kpi-wishes-sub', total
+      ? `已回 ${fmtNum(replied)} · ${replyDaysCount ? `平均 ${fmtDays(avgReplyDays)} 天` : '暂无回件天数'}`
+      : '还没有愿望');
+
+    // ---- 卡片标题右侧：回件率 ----
+    setText('stat-wish-note', total
+      ? `已回 ${fmtNum(replied)} / 共 ${fmtNum(total)} · 回件率 ${Math.round(replied / total * 100)}%`
+      : '还没有愿望');
+
+    if (!box) return;
+
+    if (!total) {
+      box.innerHTML = '<div style="padding:24px 0;text-align:center;color:var(--text-5);font-size:12px;">愿望清单还没有记录</div>';
+      return;
+    }
+
+    const items = WISH_FUNNEL.map(item => ({
+      key: item.key,
+      label: wishStatusLabel(item.key, item.label),
+      color: item.color,
+      count: wishCount(agg, item.key),
+    }));
+    // 条宽按「占最大值的百分比」换算，有记录但占比极小时给 2% 保底
+    const maxCount = items.reduce((max, item) => Math.max(max, item.count), 0) || 1;
+
+    const rows = items.map((item) => {
+      const pct = Math.round(item.count / total * 100);
+      const width = item.count > 0 ? Math.max(2, Math.round(item.count / maxCount * 100)) : 0;
+      return `
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-3);">
+          <span style="flex:0 0 34px;color:var(--text-4);">${escapeHtml(item.label)}</span>
+          <span style="flex:1 1 auto;height:14px;border-radius:7px;background:var(--surface-4);overflow:hidden;">
+            <i style="display:block;width:${width}%;height:100%;border-radius:7px;background:${item.color};transition:width .3s ease;"></i>
+          </span>
+          <span style="flex:0 0 76px;text-align:right;color:var(--text-4);">${fmtNum(item.count)} 条 · ${pct}%</span>
+        </div>`;
+    }).join('');
+
+    const avgText = replyDaysCount
+      ? `${fmtDays(avgReplyDays)} 天（${fmtNum(replyDaysCount)} 条有日期）`
+      : '暂无（0 条有日期）';
+
+    box.innerHTML = rows + `
+      <div style="margin-top:2px;font-size:11px;line-height:1.6;color:var(--text-5);">
+        平均回件 ${avgText} · 超期 ${fmtNum(overdueTotal)} 条（待寄 ${fmtNum(overdueTodo)} / 已寄 ${fmtNum(overdueSent)}）
+      </div>`;
+  }
+
+  /**
+   * 刷新求戳卡片：直接读 WishStore.stats() 同步渲染。
+   * 愿望清单页与统计页共用同一套汇总口径，不重复构建 Profile。
+   */
+  function refreshWishStats() {
+    renderWishStats(null);
+  }
+
+  // ============================================================
   // ECharts 实例管理
   // ============================================================
   function ensureChart(key) {
@@ -2353,7 +2276,8 @@ const StatisticsPage = (function () {
     renderReturn(data);
     renderMeter(data);
     renderProvinceDetail(data);
-    renderGeoMap(data);
+    // 求戳卡片的数据直接读 WishStore，不走上面的 collect()，单独刷新
+    refreshWishStats();
   }
 
   function selectStatTab(key) {
@@ -2433,19 +2357,6 @@ const StatisticsPage = (function () {
       yearBtn.addEventListener('click', openYearSummary);
     }
 
-    // 地图点位弹窗
-    const mapOverlay = $('stat-map-records-overlay');
-    if (mapOverlay && !mapOverlay.dataset.bound) {
-      mapOverlay.dataset.bound = '1';
-      const closeBtn = $('stat-map-records-close');
-      const okBtn = $('stat-map-records-ok');
-      if (closeBtn) closeBtn.addEventListener('click', closeMapRecords);
-      if (okBtn) okBtn.addEventListener('click', closeMapRecords);
-      mapOverlay.addEventListener('click', (e) => {
-        if (e.target === mapOverlay) closeMapRecords();
-      });
-    }
-
     const select = $('stat-calendar-year');
     if (select && !select.dataset.bound) {
       select.dataset.bound = '1';
@@ -2509,11 +2420,6 @@ const StatisticsPage = (function () {
     /** 供 app.js 判断统计页是否处于可见状态 */
     isVisible() {
       return visible;
-    },
-
-    /** 关闭地图点位记录弹窗（Esc 处理用）；返回是否真的关了一个 */
-    closeMapRecords() {
-      return closeMapRecords();
     },
   };
 })();

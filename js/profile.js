@@ -1,7 +1,7 @@
 /**
  * 收集概况 — 成就页与年度总结共用的汇总口径
  * ============================================
- * 依赖: RecordStore / MeterStore / MailStore / ReturnStore /
+ * 依赖: RecordStore / MeterStore / MailStore / ReturnStore / WishStore /
  *       PostmarkData / PODatabase / PostalStore / PhotoKind（都按可选处理）
  *
  * 为什么单独一层
@@ -775,6 +775,7 @@ const Profile = (function () {
     const meters = safeArray(() => (typeof MeterStore !== 'undefined' ? MeterStore.getAll() : []));
     const mails = safeArray(() => (typeof MailStore !== 'undefined' ? MailStore.getAll() : []));
     const returns = safeArray(() => (typeof ReturnStore !== 'undefined' ? ReturnStore.getAll() : []));
+    const wishes = safeArray(() => (typeof WishStore !== 'undefined' ? WishStore.getAll() : []));
 
     // 记录 → 网点（k1 去重）
     const offices = new Map();
@@ -885,6 +886,17 @@ const Profile = (function () {
     const metersAgg = buildMeters(meters);
     const mailsAgg = buildMails(mails);
     const returnsAgg = buildReturns(returns);
+    // 求戳清单：统计页漏斗 / 徽章 / 首页提醒共用 WishStore 的同一套口径
+    const wishesAgg = (typeof WishStore !== 'undefined' && typeof WishStore.statsOf === 'function')
+      ? WishStore.statsOf(wishes)
+      : {
+        total: wishes.length,
+        byStatus: { todo: 0, sent: 0, replied: 0, abandoned: 0 },
+        todo: 0, sent: 0, replied: 0, abandoned: 0,
+        avgReplyDays: null, replyDaysCount: 0,
+        overdueTodo: 0, overdueSent: 0, overdueTotal: 0,
+        byProvince: new Map(), replies: [],
+      };
     const goals = readGoals();
     const flags = readFlags();
 
@@ -920,6 +932,7 @@ const Profile = (function () {
       meters,
       mails,
       returns,
+      wishes,
       offices,
       officeList: Array.from(offices.values()),
       regions,
@@ -949,6 +962,7 @@ const Profile = (function () {
       metersAgg,
       mailsAgg,
       returnsAgg,
+      wishesAgg,
       spb: { covered: spbCovered, total: spbTotal },
     };
   }

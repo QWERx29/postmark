@@ -274,8 +274,9 @@ const AchievementPage = (function () {
       wall.innerHTML = `<p class="ach-empty">${loading ? '正在评估…' : '汇总失败，请点「重新评估」重试。'}</p>`;
       return;
     }
-    if (!profile.totals.records) {
-      wall.innerHTML = '<p class="ach-empty">还没有日戳记录，先录入一条再来。</p>';
+    const wishTotal = (profile.wishesAgg && Number(profile.wishesAgg.total)) || 0;
+    if (!profile.totals.records && !wishTotal) {
+      wall.innerHTML = '<p class="ach-empty">还没有日戳记录或愿望，先录入一条再来。</p>';
       renderDetail();
       return;
     }
@@ -907,6 +908,18 @@ const AchievementPage = (function () {
 
     const mailsThisYear = profile.mailsAgg.byYear.get(yearValue) || 0;
     const returnsThisYear = profile.returnsAgg.byYear.get(yearValue) || 0;
+    // 求戳：按寄出 / 收到日期各自归年（与日戳按盖销日期归年同一思路）
+    const wishList = Array.isArray(profile.wishes) ? profile.wishes : [];
+    const wishesSentThisYear = wishList.filter(w => String(w.sendDate || '').slice(0, 4) === yearValue).length;
+    const wishesRepliedThisYear = wishList.filter(w => String(w.replyDate || '').slice(0, 4) === yearValue);
+    const wishReplyDays = wishesRepliedThisYear
+      .map(w => (typeof WishStore !== 'undefined' && WishStore.replyDays ? WishStore.replyDays(w) : null))
+      .filter(d => d != null);
+    const wishAvgDays = wishReplyDays.length
+      ? Math.round(wishReplyDays.reduce((s, d) => s + d, 0) / wishReplyDays.length * 10) / 10
+      : null;
+    const wishTotal = wishList.length;
+    const wishRepliedTotal = wishList.filter(w => w.status === 'replied').length;
     const annualGoal = Number(profile.goals.annual) || 0;
     const goalText = annualGoal > 0
       ? `${slice.dated} / ${annualGoal}（${Math.min(100, Math.round(slice.dated / annualGoal * 1000) / 10)}%）`
@@ -1003,11 +1016,14 @@ const AchievementPage = (function () {
         </div>
       `),
 
-      section('邮件与退信', `
+      section('邮件、退信与求戳', `
         <ul class="ach-list">
           <li><span>本年发出邮件</span><em>${mailsThisYear} 件</em></li>
           <li><span>本年退信</span><em>${returnsThisYear} 件</em></li>
           <li><span>累计寄达国家 / 地区</span><em>${profile.returnsAgg.countries.size} 个</em></li>
+          <li><span>本年寄出求戳信</span><em>${wishesSentThisYear} 封</em></li>
+          <li><span>本年收到回件</span><em>${wishesRepliedThisYear.length} 封${wishAvgDays == null ? '' : `（平均 ${wishAvgDays} 天）`}</em></li>
+          <li><span>愿望清单累计</span><em>${wishTotal} 条 · 已回 ${wishRepliedTotal} 条</em></li>
         </ul>
       `),
     ].join('');

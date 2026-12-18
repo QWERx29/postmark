@@ -1,17 +1,18 @@
 /**
  * 数据安全 — 备份 / 恢复 / 图片管理 / 回收站
  * ===========================================
- * 依赖: RecordStore / MeterStore / MailStore / ReturnStore（四张表）
+ * 依赖: RecordStore / MeterStore / MailStore / ReturnStore / WishStore（六张表）
+ *       Achievements（成就状态，单条 localStorage 记录）
  *       Dialog（自定义对话框）
  *       服务端 /api/backup/* 与 /api/images/*（见 backup.js / img-export.js）
  *
  * 分工
  * ----
- *   四张表在 localStorage（渲染层），图片在磁盘（服务端）。
- *   - 备份：本模块把四表交给服务端，由服务端连同图片打成一个 zip；
+ *   六张表在 localStorage（渲染层），图片在磁盘（服务端）。
+ *   - 备份：本模块把六表交给服务端，由服务端连同图片打成一个 zip；
  *   - 恢复：服务端先解到暂存目录并回传清单，用户确认「合并 / 覆盖」后，
- *           服务端把图片搬进正式目录，本模块负责把四表写回 localStorage；
- *   - 自动快照：每次启动把四表写一份 JSON 到 output/backup/（保留最近 N 份）。
+ *           服务端把图片搬进正式目录，本模块负责把六表写回 localStorage；
+ *   - 自动快照：每次启动把六表写一份 JSON 到 output/backup/（保留最近 N 份）。
  *
  * 页面结构
  * --------
@@ -143,7 +144,7 @@
   }
 
   // ============================================================
-  // 四张表：读取 / 写回
+  // 六张表：读取 / 写回
   // ============================================================
   function getStore(name) {
     const map = {
@@ -151,22 +152,65 @@
       meters: () => (typeof MeterStore !== 'undefined' ? MeterStore : null),
       mails: () => (typeof MailStore !== 'undefined' ? MailStore : null),
       returns: () => (typeof ReturnStore !== 'undefined' ? ReturnStore : null),
+      wishes: () => (typeof WishStore !== 'undefined' ? WishStore : null),
     };
     try { return map[name] ? map[name]() : null; } catch (e) { return null; }
   }
 
-  /** 当前四张表 + 回收站（备份 / 快照 / 恢复对比都用它） */
+  /** 成就模块（不存在时返回 null） */
+  function getAchievements() {
+    try {
+      return typeof Achievements !== 'undefined' && Achievements ? Achievements : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * 成就状态深拷贝：备份侧只拿副本，外部改动不会污染模块内部 state。
+   * 模块不存在 / 状态异常时返回 null（备份里按空处理）。
+   */
+  function achievementsSnapshot() {
+    const mod = getAchievements();
+    if (!mod || typeof mod.getState !== 'function') return null;
+    try {
+      const raw = mod.getState();
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      return JSON.parse(JSON.stringify(raw));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 成就解锁数（unlocked 的键数）；缺字段 / 脏数据按 0 */
+  function achievementsUnlockedCount(achievements) {
+    if (!achievements || typeof achievements !== 'object' || Array.isArray(achievements)) return 0;
+    const unlocked = achievements.unlocked;
+    if (!unlocked || typeof unlocked !== 'object' || Array.isArray(unlocked)) return 0;
+    return Object.keys(unlocked).length;
+  }
+
+  /** 当前六张表 + 回收站（备份 / 快照 / 恢复对比都用它） */
   function gatherTables() {
     const records = getStore('records');
     const meters = getStore('meters');
     const mails = getStore('mails');
     const returns = getStore('returns');
+    const wishes = getStore('wishes');
+    const trashOf = (store) => (store && typeof store.getTrash === 'function' ? store.getTrash() : []);
     return {
       records: records ? records.getAll() : [],
       meters: meters ? meters.getAll() : [],
       mails: mails ? mails.getAll() : [],
       returns: returns ? returns.getAll() : [],
+      wishes: wishes ? wishes.getAll() : [],
+      achievements: achievementsSnapshot(),
       trash: records && typeof records.getTrash === 'function' ? records.getTrash() : [],
+      // 其余四张表的回收站也一起备份：否则恢复后删掉的邮件 / 愿望找不回来
+      trashMeters: trashOf(meters),
+      trashMails: trashOf(mails),
+      trashReturns: trashOf(returns),
+      trashWishes: trashOf(wishes),
     };
   }
 
@@ -177,7 +221,13 @@
       meters: Array.isArray(t.meters) ? t.meters.length : 0,
       mails: Array.isArray(t.mails) ? t.mails.length : 0,
       returns: Array.isArray(t.returns) ? t.returns.length : 0,
+      wishes: Array.isArray(t.wishes) ? t.wishes.length : 0,
+      achievements: achievementsUnlockedCount(t.achievements),
       trash: Array.isArray(t.trash) ? t.trash.length : 0,
+      trashMeters: Array.isArray(t.trashMeters) ? t.trashMeters.length : 0,
+      trashMails: Array.isArray(t.trashMails) ? t.trashMails.length : 0,
+      trashReturns: Array.isArray(t.trashReturns) ? t.trashReturns.length : 0,
+      trashWishes: Array.isArray(t.trashWishes) ? t.trashWishes.length : 0,
     };
   }
 
@@ -191,7 +241,7 @@
     }
   }
 
-  /** 通用合并：按 id 只补缺失的（用于邮件 / 邮资机 / 退信） */
+  /** 通用合并：按 id 只补缺失的（用于邮件 / 邮资机 / 退信 / 愿望清单） */
   function mergeStore(store, list) {
     const arr = Array.isArray(list) ? list : [];
     if (!store || typeof store.getAll !== 'function' || typeof store.replaceAll !== 'function') {
@@ -216,10 +266,11 @@
   }
 
   /**
-   * 把备份里的四表写回 localStorage。
+   * 把备份里的六表写回 localStorage。
    * @param {object} tables
    * @param {'merge'|'replace'} mode
-   * @returns {{records:object, meters:object, mails:object, returns:object, trash:object}}
+   * @returns {{records:object, meters:object, mails:object, returns:object, trash:object,
+   *            wishes:object, achievements:object}}
    */
   function applyTables(tables, mode) {
     const t = tables || {};
@@ -241,10 +292,60 @@
         : mergeStore(store, t[key]);
     });
 
+    const wishes = getStore('wishes');
+    if (wishes) {
+      // 旧备份包 / 旧快照没有 wishes 字段：覆盖恢复时保留现有愿望，不清空
+      if (replace && t.hasWishes !== true) {
+        report.wishes = { written: 0, skipped: true, reason: '备份包不含愿望清单' };
+      } else {
+        report.wishes = replace
+          ? { written: wishes.replaceAll(t.wishes) }
+          : mergeStore(wishes, t.wishes);
+      }
+    }
+
+    const achievements = getAchievements();
+    if (achievements) {
+      const before = achievementsUnlockedCount(achievementsSnapshot());
+      const incoming = achievementsUnlockedCount(t.achievements);
+      // 旧备份包没有 achievements 字段（或备份时成就模块不可用）：
+      // 覆盖恢复时保留现有成就状态，不重置
+      if (replace && (t.hasAchievements !== true || t.achievements == null)) {
+        report.achievements = { written: 0, skipped: true, reason: '备份包不含成就状态' };
+      } else {
+        const after = replace
+          ? achievements.replaceState(t.achievements)
+          : achievements.mergeState(t.achievements);
+        const unlocked = achievementsUnlockedCount(after);
+        const added = Math.max(0, unlocked - before);
+        // 与 mergeStore 同形状：replace 报写入数，merge 报新增 / 更新 / 跳过
+        report.achievements = replace
+          ? { written: unlocked }
+          : { added, updated: 0, skipped: Math.max(0, incoming - added) };
+      }
+    }
+
     if (records && typeof records.replaceTrash === 'function') {
       report.trash = replace
         ? { written: records.replaceTrash(t.trash) }
         : mergeTrash(t.trash);
+    }
+
+    // 其余四张表的回收站。覆盖恢复时和日戳回收站一样整体替换（服务端已把缺的字段补成空数组）。
+    [['meters', 'trashMeters'], ['mails', 'trashMails'], ['returns', 'trashReturns'], ['wishes', 'trashWishes']]
+      .forEach(([storeKey, trashKey]) => {
+        const store = getStore(storeKey);
+        if (!store || typeof store.replaceTrash !== 'function') return;
+        report[trashKey] = replace
+          ? { written: store.replaceTrash(t[trashKey]) }
+          : store.mergeTrash(t[trashKey]);
+      });
+
+    // 恢复后清掉指向已删除邮件 / 记录的悬空关联（失败不影响已写入的数据）
+    try {
+      if (wishes && typeof wishes.reconcile === 'function') wishes.reconcile();
+    } catch (e) {
+      console.warn('[Maintenance] 清理愿望关联失败:', e);
     }
 
     return report;
@@ -268,16 +369,24 @@
     const meters = getStore('meters');
     const mails = getStore('mails');
     const returns = getStore('returns');
+    const wishes = getStore('wishes');
 
     const images = state.images && Array.isArray(state.images.files) ? state.images.files : [];
     const imageBytes = images.reduce((s, f) => s + (Number(f.size) || 0), 0);
+
+    // 回收站横跨五张表：日戳记录 + 邮资机戳 / 邮件 / 国际退信 / 愿望清单
+    const trashSum = ['records', 'meters', 'mails', 'returns', 'wishes'].reduce((sum, key) => {
+      const store = getStore(key);
+      return sum + (store && typeof store.trashCount === 'function' ? store.trashCount() : 0);
+    }, 0);
 
     const cards = [
       { label: '日戳记录', value: records ? records.count() : 0 },
       { label: '邮资机戳', value: meters ? meters.count() : 0 },
       { label: '邮件', value: mails ? mails.count() : 0 },
       { label: '国际退信', value: returns ? returns.count() : 0 },
-      { label: '回收站', value: records && typeof records.trashCount === 'function' ? records.trashCount() : 0 },
+      { label: '愿望清单', value: wishes && typeof wishes.count === 'function' ? wishes.count() : 0 },
+      { label: '回收站', value: trashSum },
       { label: '图片', value: images.length, extra: fmtBytes(imageBytes) },
     ];
 
@@ -327,7 +436,7 @@
 
     if (els.snapshotList) {
       els.snapshotList.innerHTML = snapshots.length === 0
-        ? '<div class="maint-empty">还没有四表快照。启动应用会自动保存一份。</div>'
+        ? '<div class="maint-empty">还没有六表快照。启动应用会自动保存一份。</div>'
         : snapshots.map((f) => `
           <div class="maint-row">
             <label class="maint-check" title="勾选后可批量删除">
@@ -430,7 +539,7 @@
     if (state.busy) return;
     const tables = gatherTables();
     const counts = countsOf(tables);
-    if (counts.records + counts.meters + counts.mails + counts.returns === 0) {
+    if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes === 0) {
       await Dialog.alert('当前没有可备份的数据。');
       return;
     }
@@ -448,7 +557,8 @@
       }
       const ok = await Dialog.confirm(
         `备份完成：${res.name}\n\n`
-        + `四表：日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
+        + `六表：日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
+        + `愿望清单 ${res.counts.wishes} 条 · 成就状态：${achievementsText(res.counts.achievements)}\n`
         + `图片：${res.images.count} 张（${fmtBytes(res.images.bytes)}）\n`
         + `文件大小：${fmtBytes(res.size)}\n\n是否立即下载到本机？`
       );
@@ -490,7 +600,7 @@
   }
 
   /**
-   * 批量删除四表快照。
+   * 批量删除六表快照。
    * 服务端逐个删，单个失败不影响其余；这里汇总成功数与失败原因。
    */
   async function deleteSnapshots(names) {
@@ -535,12 +645,19 @@
     try { await postJson(API.backupDiscard, { token }); } catch (e) { /* 过期就算了 */ }
   }
 
+  /** 成就状态的一句话描述（有 / 无 + 解锁枚数） */
+  function achievementsText(unlocked) {
+    const n = Number(unlocked) || 0;
+    return n > 0 ? `有（解锁 ${n} 枚）` : '无';
+  }
+
   function restoreSummaryText(manifest, tables, images) {
     const counts = (manifest && manifest.counts) || countsOf(tables);
     const lines = [
       `备份包：${(manifest && manifest.app) || '本应用'}  v${(manifest && manifest.version) || '?'}`,
       `创建时间：${fmtDateTime(manifest && manifest.createdAt)}`,
-      `四表：日戳 ${counts.records || 0} / 邮资机 ${counts.meters || 0} / 邮件 ${counts.mails || 0} / 退信 ${counts.returns || 0}`,
+      `六表：日戳 ${counts.records || 0} / 邮资机 ${counts.meters || 0} / 邮件 ${counts.mails || 0} / 退信 ${counts.returns || 0}`,
+      `愿望清单：${counts.wishes || 0} 条 · 成就状态：${achievementsText(counts.achievements)}`,
       `图片：${images && images.count != null ? images.count : '?'} 张`
         + (images && images.bytes != null ? `（${fmtBytes(images.bytes)}）` : ''),
     ];
@@ -581,7 +698,7 @@
       const msg = `${restoreSummaryText(manifest, data.tables, data.images)}${warnings}\n\n`
         + '请选择恢复方式：\n'
         + '· 合并：保留现有记录，只补入备份里没有的（同 id 跳过）\n'
-        + '· 覆盖：清空现有四表后整表恢复（图片同名覆盖）';
+        + '· 覆盖：清空现有六表后整表恢复（图片同名覆盖）';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') {
@@ -591,11 +708,11 @@
 
       if (choice === 'replace') {
         const ok = await Dialog.confirm(
-          '覆盖恢复会清空当前的四张表（回收站也会被备份内容替换），\n'
+          '覆盖恢复会清空当前的六张表（含愿望清单与成就状态，回收站也会被备份内容替换），\n'
           + '并把同名图片替换成备份里的版本。\n\n确定继续？'
         );
         if (!ok) { await discardRestore(data.token); return; }
-        // 覆盖前先给当前四表留一份快照，万一恢复选错了还能找回
+        // 覆盖前先给当前六表留一份快照，万一恢复选错了还能找回
         await snapshotBeforeDestructive('before-restore');
       }
 
@@ -628,6 +745,20 @@
           ? `${label}：整表写入 ${r.written} 条`
           : `${label}：新增 ${r.added || 0}，跳过 ${r.skipped || 0}`);
       });
+      if (report.wishes) {
+        lines.push(report.wishes.skipped === true
+          ? '愿望清单：备份包不含该表，已保留现有数据'
+          : (report.wishes.written != null
+            ? `愿望清单：整表写入 ${report.wishes.written} 条`
+            : `愿望清单：新增 ${report.wishes.added || 0}，跳过 ${report.wishes.skipped || 0}`));
+      }
+      if (report.achievements) {
+        lines.push(report.achievements.skipped === true
+          ? '成就状态：备份包不含该表，已保留现有数据'
+          : (report.achievements.written != null
+            ? `成就状态：整表写入（解锁 ${report.achievements.written} 枚）`
+            : `成就状态：补入 ${report.achievements.added || 0} 枚解锁`));
+      }
       if (data.base && data.base.signature) {
         let current = '';
         try { current = localStorage.getItem(BASE_SIG_KEY) || ''; } catch (e) { /* ignore */ }
@@ -659,13 +790,14 @@
       const counts = countsOf(tables);
       const msg = `快照：${name}\n`
         + `创建时间：${fmtDateTime(data && data.createdAt)}\n`
-        + `四表：日戳 ${counts.records} / 邮资机 ${counts.meters} / 邮件 ${counts.mails} / 退信 ${counts.returns}\n\n`
-        + '快照只包含四张表，不含图片。请选择恢复方式：';
+        + `六表：日戳 ${counts.records} / 邮资机 ${counts.meters} / 邮件 ${counts.mails} / 退信 ${counts.returns}\n`
+        + `愿望清单：${counts.wishes} 条 · 成就状态：${achievementsText(counts.achievements)}\n\n`
+        + '快照只包含六张表，不含图片。请选择恢复方式：';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') return;
       if (choice === 'replace') {
-        const ok = await Dialog.confirm('覆盖恢复会清空当前的四张表，确定继续？');
+        const ok = await Dialog.confirm('覆盖恢复会清空当前的六张表（含愿望清单与成就状态），确定继续？');
         if (!ok) return;
         await snapshotBeforeDestructive('before-restore-snapshot');
       }
@@ -718,6 +850,8 @@
     // 邮资机戳也有图片，漏掉它们会把仍在使用的文件当成孤儿
     if (typeof MeterStore !== 'undefined' && typeof MeterStore.getAll === 'function') {
       MeterStore.getAll().forEach(add);
+      // 回收站里的机戳同样还引用着图片，彻底删除前不该被当成孤儿
+      if (typeof MeterStore.getTrash === 'function') MeterStore.getTrash().forEach(add);
     }
     return set;
   }
@@ -1036,57 +1170,124 @@
   // ============================================================
   // 回收站
   // ============================================================
+  /** 回收站覆盖的五张表；key 同时是 getStore 的键 */
+  const TRASH_GROUPS = [
+    { key: 'records', label: '日戳记录' },
+    { key: 'meters', label: '邮资机戳' },
+    { key: 'mails', label: '邮件' },
+    { key: 'returns', label: '国际退信' },
+    { key: 'wishes', label: '愿望清单' },
+  ];
+
+  /** 回收站里一行的标题（各表字段不同） */
+  function trashRowTitle(key, r) {
+    if (key === 'records') return r.postOffice || '(无名称)';
+    if (key === 'meters') return r.printOffice || r.meterNo || '(未命名机戳)';
+    if (key === 'mails') return r.mailNo || '(无号码邮件)';
+    if (key === 'returns') return [r.countryZh, r.mailNo].filter(Boolean).join(' · ') || '(未命名退信)';
+    if (key === 'wishes') return r.name || '(未命名愿望)';
+    return '(无名称)';
+  }
+
+  /** 回收站里一行的说明文字 */
+  function trashRowMeta(key, r) {
+    const loc = [r.province, r.city, r.district].filter(Boolean).join(' / ');
+    if (key === 'records') {
+      return [`机构号 ${r.institutionCode || '—'}`, loc, r.cancelDate ? `盖销 ${r.cancelDate}` : '']
+        .filter(Boolean).join(' · ');
+    }
+    if (key === 'meters') {
+      return [r.meterModel ? `${r.meterModel} ${r.meterNo || ''}`.trim() : '', loc,
+        r.printDate ? `打印 ${r.printDate}` : ''].filter(Boolean).join(' · ');
+    }
+    if (key === 'mails') {
+      const status = typeof MailStore !== 'undefined' && MailStore.STATUS_LABEL
+        ? (MailStore.STATUS_LABEL[r.status] || r.status)
+        : r.status;
+      return [status || '', r.toPlace || '', r.sendDate || ''].filter(Boolean).join(' · ');
+    }
+    if (key === 'returns') {
+      return [r.sendMethod || '', r.acceptOffice || '', r.sendDate ? `寄出 ${r.sendDate}` : '']
+        .filter(Boolean).join(' · ');
+    }
+    if (key === 'wishes') {
+      const status = typeof WishStore !== 'undefined' && WishStore.STATUS_LABEL
+        ? (WishStore.STATUS_LABEL[r.status] || r.status)
+        : r.status;
+      return [status || '', loc, r.postalCode || ''].filter(Boolean).join(' · ');
+    }
+    return '';
+  }
+
+  function trashRowHtml(key, r) {
+    const deleted = Date.parse(r.deletedAt || '');
+    const left = Number.isFinite(deleted)
+      ? Math.max(0, TRASH_DAYS - Math.floor((Date.now() - deleted) / 86400000))
+      : TRASH_DAYS;
+    return `
+      <div class="maint-row">
+        <span class="maint-row-main">
+          <span class="maint-row-name">${esc(trashRowTitle(key, r))}</span>
+          <span class="maint-row-meta">
+            ${esc(trashRowMeta(key, r))}
+            · 删除于 ${esc(fmtDateTime(r.deletedAt))}
+            · 剩余 ${left} 天
+          </span>
+        </span>
+        <span class="maint-row-actions">
+          <button type="button" data-trash-table="${escAttr(key)}" data-trash-restore="${escAttr(r.id)}">恢复</button>
+          <button type="button" data-trash-table="${escAttr(key)}" data-trash-purge="${escAttr(r.id)}" class="maint-danger">彻底删除</button>
+        </span>
+      </div>
+    `;
+  }
+
+  /** 五张表回收站的条数合计 */
+  function trashTotal() {
+    return TRASH_GROUPS.reduce((sum, g) => {
+      const store = getStore(g.key);
+      return sum + (store && typeof store.trashCount === 'function' ? store.trashCount() : 0);
+    }, 0);
+  }
+
   function renderTrash() {
     if (!els || !els.trashList) return;
-    const records = getStore('records');
-    const list = records && typeof records.getTrash === 'function' ? records.getTrash() : [];
+    const groups = TRASH_GROUPS.map((g) => {
+      const store = getStore(g.key);
+      const list = store && typeof store.getTrash === 'function' ? store.getTrash() : [];
+      return { ...g, list };
+    });
+    const total = groups.reduce((sum, g) => sum + g.list.length, 0);
 
     if (els.trashBadge) {
-      els.trashBadge.hidden = list.length === 0;
-      els.trashBadge.textContent = list.length;
+      els.trashBadge.hidden = total === 0;
+      els.trashBadge.textContent = total;
     }
 
-    if (list.length === 0) {
+    if (total === 0) {
       els.trashList.innerHTML = '<div class="maint-empty">回收站是空的。</div>';
       return;
     }
 
-    els.trashList.innerHTML = list.map((r) => {
-      const deleted = Date.parse(r.deletedAt || '');
-      const left = Number.isFinite(deleted)
-        ? Math.max(0, TRASH_DAYS - Math.floor((Date.now() - deleted) / 86400000))
-        : TRASH_DAYS;
-      return `
-        <div class="maint-row">
-          <span class="maint-row-main">
-            <span class="maint-row-name">${esc(r.postOffice) || '(无名称)'}</span>
-            <span class="maint-row-meta">
-              机构号 ${esc(r.institutionCode || '—')}
-              · ${esc([r.province, r.city, r.district].filter(Boolean).join(' / '))}
-              · 删除于 ${esc(fmtDateTime(r.deletedAt))}
-              · 剩余 ${left} 天
-            </span>
-          </span>
-          <span class="maint-row-actions">
-            <button type="button" data-trash-restore="${escAttr(r.id)}">恢复</button>
-            <button type="button" data-trash-purge="${escAttr(r.id)}" class="maint-danger">彻底删除</button>
-          </span>
-        </div>
-      `;
-    }).join('');
+    els.trashList.innerHTML = groups.filter((g) => g.list.length > 0).map((g) => `
+      <div class="maint-trash-group">
+        <h4 class="maint-trash-group-title">${esc(g.label)}<span class="maint-trash-group-count">${g.list.length}</span></h4>
+        ${g.list.map((r) => trashRowHtml(g.key, r)).join('')}
+      </div>
+    `).join('');
 
     els.trashList.querySelectorAll('[data-trash-restore]').forEach((btn) => {
-      btn.addEventListener('click', () => restoreTrash(btn.dataset.trashRestore));
+      btn.addEventListener('click', () => restoreTrash(btn.dataset.trashTable, btn.dataset.trashRestore));
     });
     els.trashList.querySelectorAll('[data-trash-purge]').forEach((btn) => {
-      btn.addEventListener('click', () => purgeTrash(btn.dataset.trashPurge));
+      btn.addEventListener('click', () => purgeTrash(btn.dataset.trashTable, btn.dataset.trashPurge));
     });
   }
 
-  async function restoreTrash(id) {
-    const records = getStore('records');
-    if (!records) return;
-    if (records.restore(id)) {
+  async function restoreTrash(tableKey, id) {
+    const store = getStore(tableKey);
+    if (!store || typeof store.restore !== 'function') return;
+    if (store.restore(id)) {
       renderTrash();
       renderSummary();
     } else {
@@ -1094,26 +1295,30 @@
     }
   }
 
-  async function purgeTrash(id) {
+  async function purgeTrash(tableKey, id) {
     const ok = await Dialog.confirm('彻底删除后无法恢复，确定继续？');
     if (!ok) return;
-    const records = getStore('records');
-    if (records) {
-      records.purgeTrash(id);
+    const store = getStore(tableKey);
+    if (store && typeof store.purgeTrash === 'function') {
+      store.purgeTrash(id);
       renderTrash();
       renderSummary();
     }
   }
 
   async function emptyTrash() {
-    const records = getStore('records');
-    const n = records ? records.trashCount() : 0;
+    const n = trashTotal();
     if (n === 0) { await Dialog.alert('回收站已经是空的。'); return; }
     const ok = await Dialog.confirm(`确定清空回收站？${n} 条记录将被彻底删除，无法恢复。`);
     if (!ok) return;
     const again = await Dialog.confirm('再次确认：清空回收站？');
     if (!again) return;
-    records.emptyTrash();
+    TRASH_GROUPS.forEach((g) => {
+      const store = getStore(g.key);
+      if (store && typeof store.emptyTrash === 'function') {
+        try { store.emptyTrash(); } catch (e) { console.warn(`[Maintenance] 清空 ${g.label} 回收站失败:`, e); }
+      }
+    });
     renderTrash();
     renderSummary();
   }
@@ -1129,6 +1334,7 @@
         backup: $('maint-panel-backup'),
         images: $('maint-panel-images'),
         trash: $('maint-panel-trash'),
+        health: $('maint-panel-health'),
       },
       summary: $('maint-summary'),
       backupDir: $('maint-backup-dir'),
@@ -1155,6 +1361,7 @@
       trashList: $('maint-trash-list'),
       trashBadge: $('trash-tab-badge'),
       btnTrashEmpty: $('btn-trash-empty'),
+      healthBody: $('maint-health-body'),
       attachOverlay: $('maint-attach-overlay'),
       attachFile: $('maint-attach-file'),
       attachSearch: $('f-maint-attach-search'),
@@ -1177,6 +1384,17 @@
     if (tab === 'backup') refreshBackupPanel().catch((e) => console.warn('[Maintenance] 刷新备份面板失败:', e));
     else if (tab === 'images') refreshImages();
     else if (tab === 'trash') renderTrash();
+    else if (tab === 'health') renderHealth();
+  }
+
+  /** 数据体检交给独立模块渲染（js/data-health.js），这里只负责挂载点 */
+  function renderHealth() {
+    if (!els || !els.healthBody) return;
+    if (typeof DataHealth !== 'undefined' && DataHealth && typeof DataHealth.render === 'function') {
+      DataHealth.render(els.healthBody);
+    } else {
+      els.healthBody.innerHTML = '<div class="maint-empty">体检模块未加载。</div>';
+    }
   }
 
   function init() {
@@ -1315,10 +1533,15 @@
   async function autoSnapshotOnStart() {
     try {
       const tables = gatherTables();
-      const total = tables.records.length + tables.meters.length + tables.mails.length + tables.returns.length;
+      const counts = countsOf(tables);
+      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes;
       if (total === 0) return null;
 
-      const sig = quickSig(JSON.stringify(tables));
+      // 成就状态里的 lastEvalAt / lastBaseSig 每次评估都会变，不参与「数据没变」判定
+      const sigTables = tables.achievements
+        ? { ...tables, achievements: { ...tables.achievements, lastEvalAt: '', lastBaseSig: '' } }
+        : tables;
+      const sig = quickSig(JSON.stringify(sigTables));
       let meta = null;
       try { meta = JSON.parse(localStorage.getItem(AUTOSNAPSHOT_META_KEY) || 'null'); } catch (e) { meta = null; }
       if (meta && meta.sig === sig && Date.now() - Number(meta.at || 0) < AUTOSNAPSHOT_INTERVAL_MS) {
@@ -1344,7 +1567,8 @@
   async function snapshotBeforeDestructive(reason) {
     try {
       const tables = gatherTables();
-      const total = tables.records.length + tables.meters.length + tables.mails.length + tables.returns.length;
+      const counts = countsOf(tables);
+      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes;
       if (total === 0) return { skipped: true };
       return await postJson(API.backupSnapshot, { tables, reason: reason || 'before-destructive' });
     } catch (e) {

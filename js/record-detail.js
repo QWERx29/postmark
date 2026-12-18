@@ -14,9 +14,13 @@
  * 所以放在同一个模块里，按 currentType 分支渲染，避免复制一套弹窗 DOM。
  *
  * 对外接口: window.RecordDetail
- *   open(idOrRecord)       日戳记录
- *   openMeter(idOrRecord)  邮资机戳记录
+ *   open(idOrRecord, options)       日戳记录
+ *   openMeter(idOrRecord, options)  邮资机戳记录
  *   close()
+ *
+ * options.nav：可选，`() => string[]`，返回当前列表（沿用筛选与排序）的记录 id 序列。
+ * 给出时详情底部出现「上一条 / 下一条」，← / → 键也在序列里翻；
+ * 不给就只是单条查看，键盘不抢方向键。
  */
 (function () {
 
@@ -37,6 +41,8 @@
   let currentPhotos = [];
   /** 'record' = 日戳记录，'meter' = 邮资机戳 */
   let currentType = 'record';
+  /** 翻页上下文：返回当前列表 id 序列的函数；null = 不在列表里打开，不提供上下条 */
+  let navProvider = null;
 
   // ============================================================
   // 小工具
@@ -194,6 +200,10 @@
     if (els && els.coordBtn) {
       els.coordBtn.style.display = isMeter ? 'none' : '';
     }
+    // 编辑历史目前只覆盖日戳记录（邮资机戳有自己的独立表）
+    if (els && els.historyBtn) {
+      els.historyBtn.style.display = isMeter ? 'none' : '';
+    }
 
     let rows;
     let sectionTitle;
@@ -242,6 +252,65 @@
     body.querySelectorAll('[data-photo-idx]').forEach((btn) => {
       btn.addEventListener('click', () => openPhoto(Number(btn.dataset.photoIdx)));
     });
+
+    updateNav();
+  }
+
+  // ============================================================
+  // 上下条翻阅（沿用打开时列表的筛选与排序）
+  // ============================================================
+  /** 取当前列表的 id 序列；上下文是调用方给的函数，每次现算，编辑 / 删除后也不会过期 */
+  function navIds() {
+    if (typeof navProvider !== 'function') return [];
+    try {
+      const list = navProvider();
+      return Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /** 刷新「上一条 / 下一条」按钮与位置；没有上下文或只有一条时整组隐藏 */
+  function updateNav() {
+    if (!els || !els.nav) return;
+    const ids = navIds();
+    const idx = ids.indexOf(currentId);
+    const show = ids.length > 1 && idx >= 0;
+    els.nav.hidden = !show;
+    if (!show) return;
+    if (els.navPos) els.navPos.textContent = `第 ${idx + 1} / ${ids.length} 条`;
+    if (els.navPrev) els.navPrev.disabled = idx <= 0;
+    if (els.navNext) els.navNext.disabled = idx >= ids.length - 1;
+  }
+
+  /**
+   * 在序列里前后翻一条。
+   * @param {number} delta -1 = 上一条，1 = 下一条
+   * @returns {boolean} 是否真的翻到了另一条（供键盘处理决定是否 preventDefault）
+   */
+  function stepRecord(delta) {
+    if (!els || !els.overlay || !els.overlay.classList.contains('active')) return false;
+    const ids = navIds();
+    if (ids.length < 2) return false;
+
+    let idx = ids.indexOf(currentId);
+    // 当前记录已不在列表里（刚被删除 / 筛掉）：从序列边界开始，至少还能翻到一条
+    if (idx < 0) idx = delta > 0 ? -1 : ids.length;
+    const next = idx + delta;
+    if (next < 0 || next >= ids.length) return false;
+
+    const store = currentType === 'meter'
+      ? (typeof MeterStore !== 'undefined' ? MeterStore : null)
+      : (typeof RecordStore !== 'undefined' ? RecordStore : null);
+    const rec = store ? store.getById(ids[next]) : null;
+    if (!rec) {
+      updateNav();
+      return false;
+    }
+
+    render(rec);
+    if (els.body) els.body.scrollTop = 0;
+    return true;
   }
 
   // ============================================================
@@ -266,6 +335,103 @@
   }
 
   // ============================================================
+  // 编辑历史
+  // ============================================================
+  function historySummary(data) {
+    if (!data) return '';
+    const parts = [];
+    if (data.institutionCode) parts.push(`机构号 ${data.institutionCode}`);
+    parts.push(fmtDate(data.cancelDate) || '未填盖销日期');
+    parts.push(stampText(data) || '无戳号');
+    if (data.postOffice) parts.push(data.postOffice);
+    return parts.join(' · ');
+  }
+
+  function renderHistory() {
+    if (!els || !els.historyList) return;
+    let list = [];
+    try {
+      list = (typeof RecordStore !== 'undefined' && RecordStore.getHistory)
+        ? RecordStore.getHistory(currentId)
+        : [];
+    } catch (e) {
+      list = [];
+    }
+
+    if (list.length === 0) {
+      els.historyList.innerHTML = '<div class="record-history-empty">这条记录还没有历史版本（从下一次编辑开始记录）。</div>';
+      if (els.historyClear) els.historyClear.disabled = true;
+      return;
+    }
+    if (els.historyClear) els.historyClear.disabled = false;
+
+    els.historyList.innerHTML = list.map((entry) => {
+      const action = entry.action === 'restore' ? '恢复前' : '编辑前';
+      return `
+        <div class="record-history-row">
+          <div class="record-history-main">
+            <span class="record-history-time">${esc(fmtTime(entry.at))} · ${esc(action)}</span>
+            <span class="record-history-summary">${esc(historySummary(entry.data))}</span>
+          </div>
+          <button type="button" class="btn-small" data-history-at="${escAttr(entry.at)}">恢复</button>
+        </div>`;
+    }).join('');
+  }
+
+  function openHistory() {
+    if (currentType === 'meter') return;
+    if (!els || !els.historyOverlay) return;
+    if (els.historyTitle) els.historyTitle.textContent = '编辑历史';
+    if (els.historyHint) {
+      els.historyHint.textContent = '保留最近 5 个版本；恢复前会先把当前状态记一份，恢复后仍可撤回。';
+    }
+    renderHistory();
+    els.historyOverlay.classList.add('active');
+  }
+
+  /** @returns {boolean} 是否真的关掉了历史弹窗（供 Esc 处理判断） */
+  function closeHistory() {
+    if (!els || !els.historyOverlay) return false;
+    const wasOpen = els.historyOverlay.classList.contains('active');
+    els.historyOverlay.classList.remove('active');
+    return wasOpen;
+  }
+
+  async function restoreHistory(at) {
+    if (!currentId || typeof RecordStore === 'undefined' || !RecordStore.restoreVersion) return;
+    const ok = await Dialog.confirm(
+      `恢复到 ${fmtTime(at)} 的版本？\n\n`
+      + '当前状态会先记入历史，恢复后仍可再撤回。'
+    );
+    if (!ok) return;
+    let updated = null;
+    try {
+      updated = RecordStore.restoreVersion(currentId, at);
+    } catch (e) {
+      await Dialog.alert('恢复失败：' + (e && e.message ? e.message : e));
+      return;
+    }
+    if (!updated) {
+      await Dialog.alert('该历史版本已不存在，可能已被清理。');
+      renderHistory();
+      return;
+    }
+    render(updated);
+    renderHistory();
+    if (typeof window.showToast === 'function') {
+      window.showToast('已恢复到历史版本', 'success');
+    }
+  }
+
+  async function clearHistory() {
+    if (!currentId || typeof RecordStore === 'undefined' || !RecordStore.clearHistory) return;
+    if (!(await Dialog.confirm('清空这条记录的编辑历史？此操作不可恢复。'))) return;
+    RecordStore.clearHistory(currentId);
+    renderHistory();
+    if (typeof window.showToast === 'function') window.showToast('已清空编辑历史', 'success');
+  }
+
+  // ============================================================
   // 开关
   // ============================================================
   function cacheEls() {
@@ -275,12 +441,25 @@
       okBtn: $('record-detail-ok'),
       editBtn: $('record-detail-edit'),
       coordBtn: $('record-detail-coord'),
+      historyBtn: $('record-detail-history'),
+      historyOverlay: $('record-history-overlay'),
+      historyList: $('record-history-list'),
+      historyTitle: $('record-history-title'),
+      historyHint: $('record-history-hint'),
+      historyClose: $('record-history-close'),
+      historyOk: $('record-history-ok'),
+      historyClear: $('record-history-clear'),
       photoOverlay: $('record-photo-overlay'),
       photoClose: $('record-photo-close'),
+      body: $('record-detail-body'),
+      nav: $('record-detail-nav'),
+      navPrev: $('record-detail-prev'),
+      navNext: $('record-detail-next'),
+      navPos: $('record-detail-pos'),
     };
   }
 
-  function openAs(idOrRecord, type) {
+  function openAs(idOrRecord, type, options) {
     if (!inited) init();
     const isMeter = type === 'meter';
     const store = isMeter
@@ -296,7 +475,9 @@
       return false;
     }
     if (!els || !els.overlay) return false;
+    closeHistory();
     currentType = isMeter ? 'meter' : 'record';
+    navProvider = options && typeof options.nav === 'function' ? options.nav : null;
     render(rec);
     els.overlay.classList.add('active');
     document.body.style.overflow = 'hidden';
@@ -304,23 +485,25 @@
   }
 
   /** 打开日戳记录详情 */
-  function open(idOrRecord) {
-    return openAs(idOrRecord, 'record');
+  function open(idOrRecord, options) {
+    return openAs(idOrRecord, 'record', options);
   }
 
   /** 打开邮资机戳详情 */
-  function openMeter(idOrRecord) {
-    return openAs(idOrRecord, 'meter');
+  function openMeter(idOrRecord, options) {
+    return openAs(idOrRecord, 'meter', options);
   }
 
   function close() {
     if (!els || !els.overlay) return false;
     const wasOpen = els.overlay.classList.contains('active');
     closePhoto();
+    closeHistory();
     els.overlay.classList.remove('active');
     document.body.style.overflow = '';
     currentId = '';
     currentType = 'record';
+    navProvider = null;
     return wasOpen;
   }
 
@@ -341,6 +524,37 @@
     if (els.photoOverlay) {
       els.photoOverlay.addEventListener('click', (e) => {
         if (e.target === els.photoOverlay) closePhoto();
+      });
+    }
+
+    // 上下条：按钮 + ← / → 键（大图 / 历史弹窗打开时让给它们）
+    if (els.navPrev) els.navPrev.addEventListener('click', () => stepRecord(-1));
+    if (els.navNext) els.navNext.addEventListener('click', () => stepRecord(1));
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!els || !els.overlay || !els.overlay.classList.contains('active')) return;
+      // 历史 / 定位 / 确认框叠在详情之上时，方向键不能把底下的记录换掉
+      if (document.querySelector('.modal-overlay.active')) return;
+      if (els.photoOverlay && els.photoOverlay.classList.contains('active')) return;
+      if (stepRecord(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
+    });
+
+    // 编辑历史：按钮打开，列表里逐条「恢复」
+    if (els.historyBtn) els.historyBtn.addEventListener('click', openHistory);
+    if (els.historyClose) els.historyClose.addEventListener('click', closeHistory);
+    if (els.historyOk) els.historyOk.addEventListener('click', closeHistory);
+    if (els.historyClear) els.historyClear.addEventListener('click', clearHistory);
+    if (els.historyOverlay) {
+      els.historyOverlay.addEventListener('click', (e) => {
+        if (e.target === els.historyOverlay) closeHistory();
+      });
+    }
+    if (els.historyList) {
+      els.historyList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-history-at]');
+        if (!btn) return;
+        restoreHistory(btn.dataset.historyAt);
       });
     }
 
@@ -385,6 +599,7 @@
     open,
     openMeter,
     close,
+    closeHistory,
   };
 
   if (document.readyState === 'loading') {

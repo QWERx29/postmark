@@ -1,11 +1,18 @@
 /**
  * 愿望清单 — 页面、列表与录入界面
  * ================================
- * 依赖: WishStore（数据）、Dialog（index.html 内联）、CalendarPopup、Markdown
+ * 依赖: WishStore（数据）、Dialog（index.html 内联）、CalendarPopup、Markdown、
+ *       MailStore / RecordStore（关联对象查询）、ExportUtils（地址标签）、EntryForm（建日戳）
  *
  * 记录打算去信求戳的邮局：名称、地址、邮编、求戳内容、状态、
  * 寄出 / 收到日期与备注。列表可按状态筛选、按要素排序、关键字搜索；
  * 行内可直接标记「已寄 / 已回」，日期为空时自动补当天。
+ *
+ * 求戳闭环（与 mailstore / store 通过 id 关联，不复制内容）：
+ *   - 行内「寄信」→ app.js 切到「待发」并预填邮件表单，保存后回写 mailId；
+ *   - 行内「建日戳」→ 预填录入表单，保存后回写 recordId 并标记已回；
+ *   - 勾选后批量改状态 / 删除；待寄 >30 天、已寄 >60 天计入超期；
+ *   - 可按当前筛选或勾选项导出 CSV / Excel 地址标签。
  *
  * 对外接口（app.js 使用）: window.WishList
  */
@@ -28,6 +35,11 @@
   let searchTerm = '';
   let statusFilter = '';
   let detailId = '';
+
+  /** 只看超期（待寄 > 30 天 / 已寄 > 60 天） */
+  let overdueOnly = false;
+  /** 批量操作勾选的愿望 id（跨筛选保留，删除 / 批量改状态后清空） */
+  let selected = new Set();
 
   /** 排序要素与方向（默认：录入时间新的在前） */
   let sortKey = 'createdAt';
@@ -55,6 +67,11 @@
       sortSel: $('f-wish-sort'),
       sortDirBtn: $('btn-wish-sort-dir'),
       addBtn: $('btn-wish-add'),
+      exportBtn: $('btn-wish-export'),
+      overdueBtn: $('btn-wish-overdue'),
+      checkAll: $('wish-check-all'),
+      batchBar: $('wish-batch-bar'),
+      batchCount: $('wish-batch-count'),
       tbody: $('wish-tbody'),
       empty: $('wish-empty'),
       overlay: $('wish-form-overlay'),
@@ -91,6 +108,10 @@
       detailReply: $('wish-detail-reply'),
       detailContent: $('wish-detail-content'),
       detailNotes: $('wish-detail-notes'),
+      detailMail: $('wish-detail-mail'),
+      detailRecord: $('wish-detail-record'),
+      detailMailBtn: $('wish-detail-mail-btn'),
+      detailRecordBtn: $('wish-detail-record-btn'),
       detailMeta: $('wish-detail-meta'),
     };
     els.dateInputs = Array.from(document.querySelectorAll('#wish-form .wish-date-input'));
@@ -480,10 +501,11 @@
   // 列表
   // ============================================================
 
-  /** 按搜索词 + 状态过滤 */
+  /** 按搜索词 + 状态 + 超期过滤 */
   function currentList() {
     let list = WishStore.getSorted(sortKey, sortDir);
     if (statusFilter) list = list.filter(r => r.status === statusFilter);
+    if (overdueOnly) list = list.filter(r => WishStore.overdueInfo(r));
 
     const term = searchTerm.trim().toLowerCase();
     if (!term) return list;
@@ -495,20 +517,66 @@
     ].some(v => String(v || '').toLowerCase().includes(term)));
   }
 
+  /** 关联状态小标签（邮件 / 日戳；关联对象已删时给灰字提示） */
+  function linkChips(r) {
+    const parts = [];
+    if (r.mailId) {
+      const mail = WishStore.getLinkedMail(r);
+      parts.push(mail
+        ? `<span class="wish-link-chip is-mail" title="关联邮件：${escAttr(mail.mailNo || '无号码')} · ${escAttr(MailStore.STATUS_LABEL[mail.status] || mail.status)}">✉ ${esc(MailStore.STATUS_LABEL[mail.status] || mail.status)}</span>`
+        : '<span class="wish-link-chip is-stale" title="关联的邮件记录已删除">✉ 已删</span>');
+    }
+    if (r.recordId) {
+      const rec = WishStore.getLinkedRecord(r);
+      parts.push(rec
+        ? `<span class="wish-link-chip is-record" title="关联日戳记录：${escAttr(rec.cancelDate || '未填盖销日期')}">◉ ${esc(rec.cancelDate || '日戳')}</span>`
+        : '<span class="wish-link-chip is-stale" title="关联的日戳记录已删除">◉ 已删</span>');
+    }
+    return parts.length ? `<div class="wish-link-chips">${parts.join('')}</div>` : '';
+  }
+
+  /** 批量选择条：已选条数 / 全选状态 */
+  function updateBatchBar() {
+    if (!els) return;
+    const n = selected.size;
+    if (els.batchBar) els.batchBar.hidden = n === 0;
+    if (els.batchCount) els.batchCount.textContent = `已选 ${n} 条`;
+  }
+
   function render() {
     if (!els) cacheEls();
     if (!els.page) return;
 
+    // 选中项可能已被别处删除：先剔掉不存在的 id
+    const allIds = new Set(WishStore.getAll().map(r => r.id));
+    Array.from(selected).forEach((id) => { if (!allIds.has(id)) selected.delete(id); });
+
     const list = currentList();
     const total = WishStore.count();
     const counts = WishStore.countByStatus();
+    const stats = WishStore.stats();
+    const overdue = stats.overdueTotal;
 
-    if (searchTerm.trim() || statusFilter) {
+    if (searchTerm.trim() || statusFilter || overdueOnly) {
       els.count.textContent = `筛选出 ${list.length} / 共 ${total} 条`;
     } else {
       let text = `共 ${total} 条 · 待寄 ${counts.todo} · 已寄 ${counts.sent} · 已回 ${counts.replied}`;
       if (counts.abandoned > 0) text += ` · 放弃 ${counts.abandoned}`;
       els.count.textContent = text;
+    }
+    if (overdue > 0) els.count.textContent += ` · 超期 ${overdue} 条`;
+
+    if (els.overdueBtn) {
+      els.overdueBtn.textContent = `超期 ${overdue}`;
+      els.overdueBtn.classList.toggle('is-active', overdueOnly);
+      els.overdueBtn.disabled = overdue === 0 && !overdueOnly;
+      els.overdueBtn.title = `只看超期：待寄 > ${WishStore.OVERDUE_DAYS.todo} 天 / 已寄 > ${WishStore.OVERDUE_DAYS.sent} 天`;
+    }
+
+    if (els.checkAll) {
+      els.checkAll.checked = list.length > 0 && list.every(r => selected.has(r.id));
+      els.checkAll.indeterminate = list.some(r => selected.has(r.id)) && !els.checkAll.checked;
+      els.checkAll.disabled = list.length === 0;
     }
 
     if (list.length === 0) {
@@ -516,32 +584,36 @@
       els.empty.style.display = '';
       els.empty.textContent = total === 0
         ? '暂无愿望清单记录，点「+ 新增」记录要去信求戳的邮局。'
-        : '没有匹配的记录';
+        : (overdueOnly ? '当前没有超期的愿望' : '没有匹配的记录');
+      updateBatchBar();
       return;
     }
     els.empty.style.display = 'none';
 
     els.tbody.innerHTML = list.map(r => `
-      <tr>
+      <tr${selected.has(r.id) ? ' class="is-selected"' : ''}>
+        <td class="wish-check-col"><input type="checkbox" class="wish-row-check" data-id="${escAttr(r.id)}"${selected.has(r.id) ? ' checked' : ''} title="勾选后可批量改状态 / 删除 / 导出"></td>
         <td class="wish-name-cell">
           <button type="button" class="wish-name-btn" data-detail="${escAttr(r.id)}"
                   title="单击查看完整求戳内容与备注">
             <span class="wish-name-text">${esc(r.name) || '-'}</span>
           </button>
+          ${linkChips(r)}
         </td>
         <td class="wish-address-cell" title="${escAttr(r.address)}">${esc(r.address) || '-'}</td>
         <td class="wish-postal">${esc(r.postalCode) || '-'}</td>
         <td class="wish-content-cell" title="${escAttr(r.content)}">${esc(r.content) || '-'}</td>
-        <td>${statusBadge(r.status)}</td>
+        <td>${statusBadge(r.status)}${WishStore.overdueInfo(r) ? `<span class="wish-overdue-badge" title="超过 ${WishStore.overdueInfo(r).limit} 天">超期 ${WishStore.overdueInfo(r).days} 天</span>` : ''}</td>
         <td class="wish-date">${esc(fmtDate(r.sendDate))}</td>
         <td class="wish-date">${esc(fmtDate(r.replyDate))}</td>
         <td class="mail-actions">${rowActions(r)}</td>
       </tr>`).join('');
 
     bindRowEvents();
+    updateBatchBar();
   }
 
-  /** 行内操作：编辑 / 状态流转 / 删除 */
+  /** 行内操作：编辑 / 状态流转 / 邮件 / 日戳 / 删除 */
   function rowActions(r) {
     const btns = [`<button type="button" class="btn-edit" data-act="edit" data-id="${escAttr(r.id)}">编辑</button>`];
     if (r.status === 'todo') {
@@ -549,6 +621,14 @@
     } else if (r.status === 'sent') {
       btns.push(`<button type="button" class="btn-move" data-act="replied" data-id="${escAttr(r.id)}" title="标记为已收到回件">标记已回</button>`);
     }
+    const mail = WishStore.getLinkedMail(r);
+    btns.push(mail
+      ? `<button type="button" class="btn-link" data-act="mail-open" data-id="${escAttr(r.id)}" title="打开关联邮件">邮件</button>`
+      : `<button type="button" class="btn-link" data-act="mail-create" data-id="${escAttr(r.id)}" title="按这条愿望生成待发邮件">寄信</button>`);
+    const rec = WishStore.getLinkedRecord(r);
+    btns.push(rec
+      ? `<button type="button" class="btn-link" data-act="record-open" data-id="${escAttr(r.id)}" title="查看关联日戳记录">日戳</button>`
+      : `<button type="button" class="btn-link" data-act="record-create" data-id="${escAttr(r.id)}" title="按这条愿望录入日戳（保存后标记已回）">建日戳</button>`);
     btns.push(`<button type="button" class="btn-del" data-act="del" data-id="${escAttr(r.id)}">删除</button>`);
     return btns.join('');
   }
@@ -560,6 +640,45 @@
     els.tbody.querySelectorAll('.wish-name-btn').forEach(btn => {
       btn.addEventListener('click', () => openDetail(btn.dataset.detail));
     });
+    els.tbody.querySelectorAll('.wish-row-check').forEach(box => {
+      box.addEventListener('change', () => {
+        const id = box.dataset.id;
+        if (box.checked) selected.add(id);
+        else selected.delete(id);
+        const tr = box.closest('tr');
+        if (tr) tr.classList.toggle('is-selected', box.checked);
+        if (els.checkAll) {
+          const boxes = Array.from(els.tbody.querySelectorAll('.wish-row-check'));
+          els.checkAll.checked = boxes.length > 0 && boxes.every(b => b.checked);
+          els.checkAll.indeterminate = boxes.some(b => b.checked) && !els.checkAll.checked;
+        }
+        updateBatchBar();
+      });
+    });
+  }
+
+  /** 按愿望生成待发邮件：交给 app.js 切到「待发」并预填 */
+  function composeMail(wish) {
+    if (!wish) return;
+    window.dispatchEvent(new CustomEvent('postmark-compose-mail', { detail: { wishId: wish.id } }));
+  }
+
+  /** 按愿望录入日戳：预填网点信息，保存后由 form.js 关联并标记已回 */
+  function createRecord(wish) {
+    if (!wish) return;
+    if (typeof EntryForm === 'undefined' || typeof EntryForm.openPrefill !== 'function') {
+      Dialog.alert('录入表单未加载，请刷新页面后重试。');
+      return;
+    }
+    closeDetail();
+    EntryForm.openPrefill({
+      province: wish.province,
+      city: wish.city,
+      district: wish.district,
+      name: wish.name,
+      postalCode: wish.postalCode,
+      wishId: wish.id,
+    });
   }
 
   async function handleAction(act, id) {
@@ -570,10 +689,26 @@
     if (act === 'sent') { markStatus(rec, 'sent'); return; }
     if (act === 'replied') { markStatus(rec, 'replied'); return; }
 
+    if (act === 'mail-create') { composeMail(rec); return; }
+    if (act === 'record-create') { createRecord(rec); return; }
+    if (act === 'mail-open') {
+      const mail = WishStore.getLinkedMail(rec);
+      if (!mail) { render(); return; }
+      window.dispatchEvent(new CustomEvent('postmark-open-mail', { detail: { id: mail.id } }));
+      return;
+    }
+    if (act === 'record-open') {
+      const linked = WishStore.getLinkedRecord(rec);
+      if (!linked) { render(); return; }
+      if (typeof RecordDetail !== 'undefined' && RecordDetail.open) RecordDetail.open(linked.id);
+      return;
+    }
+
     if (act === 'del') {
       const who = rec.name || '该记录';
-      if (!(await Dialog.confirm(`确定删除「${who}」？此操作不可恢复！`))) return;
+      if (!(await Dialog.confirm(`确定删除「${who}」？\n\n会先移入回收站，30 天内可在「数据安全 → 回收站」恢复。`))) return;
       WishStore.remove(id);
+      selected.delete(id);
     }
   }
 
@@ -587,6 +722,96 @@
     if (typeof window.showToast === 'function') {
       const label = WishStore.STATUS_LABEL[status] || status;
       window.showToast(`已标记「${rec.name || '该邮局'}」为${label}`, 'success');
+    }
+  }
+
+  // ============================================================
+  // 批量状态 / 导出地址标签
+  // ============================================================
+  async function applyBatchStatus(status) {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+
+    if (status === 'delete') {
+      if (!(await Dialog.confirm(`确定删除已选的 ${ids.length} 条愿望？\n\n会先移入回收站，30 天内可在「数据安全 → 回收站」恢复。`))) return;
+      ids.forEach(id => WishStore.remove(id));
+      selected.clear();
+      render();
+      if (typeof window.showToast === 'function') window.showToast(`已删除 ${ids.length} 条愿望`, 'success');
+      return;
+    }
+    if (!WishStore.STATUSES.includes(status)) return;
+
+    const label = WishStore.STATUS_LABEL[status] || status;
+    const n = WishStore.updateMany(ids, (r) => {
+      const patch = { status };
+      if (status === 'sent' && !r.sendDate) patch.sendDate = todayStr();
+      if (status === 'replied' && !r.replyDate) patch.replyDate = todayStr();
+      return patch;
+    });
+    selected.clear();
+    render();
+    if (typeof window.showToast === 'function') {
+      window.showToast(`已把 ${n} 条愿望标记为「${label}」`, 'success');
+    }
+  }
+
+  /** 导出地址标签：有勾选就导出勾选项，否则导出当前筛选结果 */
+  async function exportWishes() {
+    if (typeof ExportUtils === 'undefined') {
+      Dialog.alert('导出组件未加载，请刷新页面');
+      return;
+    }
+    const all = WishStore.getAll();
+    const list = selected.size > 0
+      ? all.filter(r => selected.has(r.id))
+      : currentList();
+    if (list.length === 0) {
+      await Dialog.alert('当前没有可导出的愿望');
+      return;
+    }
+
+    const scope = selected.size > 0 ? `已勾选 ${list.length} 条` : `当前筛选 ${list.length} 条`;
+    const choice = await Dialog.choice(
+      `把${scope}愿望导出为地址标签（邮编 / 收件邮局 / 地址 / 求戳内容）：`,
+      [
+        { value: 'xlsx', label: 'Excel (.xlsx)', primary: true },
+        { value: 'csv', label: 'CSV (.csv)' },
+        { value: 'cancel', label: '取消' },
+      ]
+    );
+    if (!choice || choice === 'cancel') return;
+
+    const headers = ['邮政编码', '收件邮局', '地址', '求戳内容', '状态', '寄出日期', '收到日期', '关联邮件', '关联日戳', '备注'];
+    const rows = list.map((r) => {
+      const mail = WishStore.getLinkedMail(r);
+      const linkedRecord = WishStore.getLinkedRecord(r);
+      return [
+        r.postalCode || '',
+        r.name || '',
+        r.address || '',
+        r.content || '',
+        WishStore.STATUS_LABEL[r.status] || r.status || '',
+        r.sendDate || '',
+        r.replyDate || '',
+        mail ? `${mail.mailNo || '无号码'}（${MailStore.STATUS_LABEL[mail.status] || mail.status}）` : '',
+        linkedRecord ? `${linkedRecord.cancelDate || '未填日期'} · ${linkedRecord.postOffice || ''}` : '',
+        r.notes || '',
+      ];
+    });
+
+    const name = `求戳地址标签-${ExportUtils.fileDate()}`;
+    try {
+      if (choice === 'csv') {
+        ExportUtils.downloadCsv(`${name}.csv`, headers, rows);
+      } else {
+        ExportUtils.downloadXlsx(`${name}.xlsx`, '求戳地址标签', headers, rows);
+      }
+      if (typeof window.showToast === 'function') {
+        window.showToast(`已导出 ${list.length} 条愿望`, 'success');
+      }
+    } catch (e) {
+      Dialog.alert('导出失败：' + (e && e.message ? e.message : e));
     }
   }
 
@@ -607,6 +832,17 @@
     els.detailSend.textContent = fmtDate(rec.sendDate);
     els.detailReply.textContent = fmtDate(rec.replyDate);
     els.detailMeta.textContent = `录入于 ${fmtDateTime(rec.createdAt)} · 最近更新 ${fmtDateTime(rec.updatedAt)}`;
+
+    const mail = WishStore.getLinkedMail(rec);
+    const linkedRecord = WishStore.getLinkedRecord(rec);
+    els.detailMail.textContent = mail
+      ? `${mail.mailNo || '无号码'} · ${MailStore.STATUS_LABEL[mail.status] || mail.status}${mail.sendDate ? ` · ${mail.sendDate}` : ''}`
+      : (rec.mailId ? '关联的邮件记录已删除' : '— 还没有生成待发邮件');
+    els.detailRecord.textContent = linkedRecord
+      ? `盖销 ${linkedRecord.cancelDate || '未填'} · ${linkedRecord.postOffice || '未填名称'}`
+      : (rec.recordId ? '关联的日戳记录已删除' : '— 还没有录入回件日戳');
+    els.detailMailBtn.textContent = mail ? '查看邮件' : '生成待发邮件';
+    els.detailRecordBtn.textContent = linkedRecord ? '查看日戳' : '录入日戳';
 
     const content = String(rec.content || '').trim();
     els.detailContent.textContent = content || '（未填写求戳内容）';
@@ -864,6 +1100,33 @@
       render();
     });
 
+    if (els.overdueBtn) {
+      els.overdueBtn.addEventListener('click', () => {
+        overdueOnly = !overdueOnly;
+        render();
+      });
+    }
+    if (els.exportBtn) els.exportBtn.addEventListener('click', exportWishes);
+    if (els.checkAll) {
+      els.checkAll.addEventListener('change', () => {
+        if (els.checkAll.checked) currentList().forEach(r => selected.add(r.id));
+        else selected.clear();
+        render();
+      });
+    }
+    if (els.batchBar) {
+      els.batchBar.querySelectorAll('[data-wish-batch]').forEach((btn) => {
+        btn.addEventListener('click', () => applyBatchStatus(btn.dataset.wishBatch));
+      });
+    }
+    const batchClear = $('wish-batch-clear');
+    if (batchClear) {
+      batchClear.addEventListener('click', () => {
+        selected.clear();
+        render();
+      });
+    }
+
     els.addBtn.addEventListener('click', () => openForm(null));
 
     // 省 / 市 / 县变化：刷新下级下拉，并按当前名称 / 邮编重查候选
@@ -936,6 +1199,28 @@
     // 详情弹窗
     $('wish-detail-close').addEventListener('click', closeDetail);
     $('wish-detail-ok').addEventListener('click', closeDetail);
+    if (els.detailMailBtn) {
+      els.detailMailBtn.addEventListener('click', () => {
+        const rec = WishStore.getById(detailId);
+        if (!rec) { closeDetail(); render(); return; }
+        const mail = WishStore.getLinkedMail(rec);
+        if (mail) window.dispatchEvent(new CustomEvent('postmark-open-mail', { detail: { id: mail.id } }));
+        else composeMail(rec);
+      });
+    }
+    if (els.detailRecordBtn) {
+      els.detailRecordBtn.addEventListener('click', () => {
+        const rec = WishStore.getById(detailId);
+        if (!rec) { closeDetail(); render(); return; }
+        const linked = WishStore.getLinkedRecord(rec);
+        if (linked) {
+          closeDetail();
+          if (typeof RecordDetail !== 'undefined' && RecordDetail.open) RecordDetail.open(linked.id);
+        } else {
+          createRecord(rec);
+        }
+      });
+    }
     $('wish-detail-edit').addEventListener('click', () => {
       const rec = WishStore.getById(detailId);
       if (!rec) { closeDetail(); render(); return; }
@@ -974,6 +1259,8 @@
     if (!els) cacheEls();
     if (!els.page) return;
     closeDetail();
+    // 恢复备份 / 手工改过 localStorage 后，先清掉指向已删邮件或记录的悬空关联
+    try { WishStore.reconcile(); } catch (e) { console.warn('[WishList] 关联清理失败:', e); }
     els.search.value = searchTerm;
     els.statusFilter.value = statusFilter;
     render();

@@ -33,6 +33,11 @@
   let formOpen = false;
   let searchTerm = '';
 
+  /** 列表的行政区筛选（与录入表单里的省 / 市 / 县互不影响） */
+  let filterProvince = '';
+  let filterCity = '';
+  let filterDistrict = '';
+
   /** 当前页码（1 起）；搜索 / 排序变化时回到第 1 页 */
   let pageNo = 1;
 
@@ -57,6 +62,9 @@
       page: $('meter-page'),
       count: $('meter-count'),
       search: $('f-meter-search'),
+      fProvinceFilter: $('f-meter-province'),
+      fCityFilter: $('f-meter-city'),
+      fDistrictFilter: $('f-meter-district'),
       sortSel: $('f-meter-sort'),
       sortDirBtn: $('btn-meter-sort-dir'),
       addBtn: $('btn-meter-add'),
@@ -453,11 +461,73 @@
     ].map(v => String(v || '')).join(' ').toLowerCase();
   }
 
+  // ---- 列表的省 / 市 / 县筛选（与录入表单的三级联动分开，互不干扰） ----
+  /** 按当前选中的省重建城市下拉；未选省时清空并禁用 */
+  function populateFilterCities() {
+    const sel = els.fCityFilter;
+    if (!sel) return;
+    const provName = els.fProvinceFilter ? els.fProvinceFilter.value : '';
+    const cities = provName ? PostmarkData.getProvinceCityNames(provName) : [];
+    sel.innerHTML = '<option value="">全部城市</option>';
+    cities.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c;
+      opt.textContent = c;
+      sel.appendChild(opt);
+    });
+    sel.disabled = !provName;
+    // 换省后原来的市可能不在新列表里，此时退回「全部城市」
+    if (filterCity && cities.includes(filterCity)) sel.value = filterCity;
+    else filterCity = '';
+  }
+
+  /** 按当前选中的市重建区县下拉；未选市时清空并禁用 */
+  function populateFilterDistricts() {
+    const sel = els.fDistrictFilter;
+    if (!sel) return;
+    const cityName = els.fCityFilter ? els.fCityFilter.value : '';
+    const dists = cityName ? PostmarkData.getDistricts(cityName) : [];
+    sel.innerHTML = '<option value="">全部区县</option>';
+    dists.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d;
+      opt.textContent = d;
+      sel.appendChild(opt);
+    });
+    sel.disabled = !cityName;
+    if (filterDistrict && dists.includes(filterDistrict)) sel.value = filterDistrict;
+    else filterDistrict = '';
+  }
+
+  /** 进入本页时把省下拉填满，再按已有筛选逐级还原市 / 县 */
+  function populateFilterProvinces() {
+    const sel = els.fProvinceFilter;
+    if (!sel) return;
+    sel.innerHTML = '<option value="">全部省份</option>';
+    PostmarkData.getAllProvinces().forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.name;
+      opt.textContent = p.name;
+      sel.appendChild(opt);
+    });
+    sel.value = filterProvince || '';
+    populateFilterCities();
+    populateFilterDistricts();
+  }
+
+  /** 是否有任何筛选条件（关键字或行政区） */
+  function hasActiveFilter(term) {
+    return !!(term || filterProvince || filterCity || filterDistrict);
+  }
+
   function currentList() {
     const term = searchTerm.trim().toLowerCase();
-    const list = MeterStore.getSorted(sortKey, sortDir);
-    if (!term) return list;
-    return list.filter(r => haystack(r).includes(term));
+    let list = MeterStore.getSorted(sortKey, sortDir);
+    if (filterProvince) list = list.filter(r => r.province === filterProvince);
+    if (filterCity) list = list.filter(r => r.city === filterCity);
+    if (filterDistrict) list = list.filter(r => r.district === filterDistrict);
+    if (term) list = list.filter(r => haystack(r).includes(term));
+    return list;
   }
 
   /** 打印网点单元格：主行网点名称 + 浅色行政区辅行（直辖市同名部分不重复显示） */
@@ -478,9 +548,11 @@
     const seeded = (MeterStore.lastSeed && MeterStore.lastSeed.added > 0)
       ? `（已从日戳记录移植 ${MeterStore.lastSeed.added} 条）`
       : '';
-    els.count.textContent = term
+    // 总数由分页条统一显示，这里只补它没有的信息：筛选结果数、移植提示。
+    // 两者都没有时留空，`.records-pager-meta > span:empty` 会把它收起。
+    els.count.textContent = hasActiveFilter(term)
       ? `筛选出 ${list.length} / 共 ${total} 条`
-      : `共 ${total} 条${seeded}`;
+      : seeded;
 
     if (list.length === 0) {
       els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-5);padding:20px;">${
@@ -524,7 +596,7 @@
         const rec = MeterStore.getById(btn.dataset.id);
         if (!rec) return;
         const label = rec.meterNo || rec.meterModel || rec.printOffice || '该邮资机戳';
-        if (await Dialog.confirm(`确定删除「${label}」？此操作不可恢复！`)) {
+        if (await Dialog.confirm(`确定删除「${label}」？\n\n会先移入回收站，30 天内可在「数据安全 → 回收站」恢复。`)) {
           MeterStore.remove(btn.dataset.id);
         }
       });
@@ -837,12 +909,41 @@
     renderSortUI();
     populateProvinces();
     updateCities();
+    populateFilterProvinces();
 
     els.search.addEventListener('input', () => {
       searchTerm = els.search.value;
       pageNo = 1;
       render();
     });
+    // 列表的省 → 市 → 县筛选
+    if (els.fProvinceFilter) {
+      els.fProvinceFilter.addEventListener('change', () => {
+        filterProvince = els.fProvinceFilter.value;
+        filterCity = '';
+        filterDistrict = '';
+        populateFilterCities();
+        populateFilterDistricts();
+        pageNo = 1;
+        render();
+      });
+    }
+    if (els.fCityFilter) {
+      els.fCityFilter.addEventListener('change', () => {
+        filterCity = els.fCityFilter.value;
+        filterDistrict = '';
+        populateFilterDistricts();
+        pageNo = 1;
+        render();
+      });
+    }
+    if (els.fDistrictFilter) {
+      els.fDistrictFilter.addEventListener('change', () => {
+        filterDistrict = els.fDistrictFilter.value;
+        pageNo = 1;
+        render();
+      });
+    }
     els.sortSel.addEventListener('change', () => {
       sortKey = els.sortSel.value;
       saveSortPref();
@@ -938,6 +1039,11 @@
     if (!els) cacheEls();
     searchTerm = '';
     els.search.value = '';
+    // 与搜索框一样，每次进页都从「全部」开始
+    filterProvince = '';
+    filterCity = '';
+    filterDistrict = '';
+    populateFilterProvinces();
     pageNo = 1;
     render();
   }

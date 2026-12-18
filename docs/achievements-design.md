@@ -133,6 +133,25 @@
 - 「半省（任一省 ≥50%）」原按审批结论留到二期，2026-12-07 已补成两枚 50% 阶梯徽章（`geo-province-half` / `geo-city-half`）：进度按 `value ÷ goal` 算，达成线是 50%，「还差 N 个」按达到 50% 所需网点数显示。
 - 港澳台分项与一省通可能同时解锁（一省通允许港澳台参与），徽章详情里注明。
 
+### 4.2 求戳（5 枚，愿望清单回件）
+
+新增第 8 个类别「求戳」（`category: 'wish'`），只读 `Profile.build()` 返回的 `wishesAgg`，不改愿望模块本身。总数 39 → 44。
+
+| 类别 | 档 | id | 名称 | 达成条件 | 进度显示 | 数据来源 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 求戳 | 铜 | `wish-first-reply` | 首封回件 | `wishesAgg.replied` ≥1 | 已回 1 封 | WishStore |
+| 求戳 | 银 | `wish-reply-10` | 十封回件 | `wishesAgg.replied` ≥10 | n/10 封 | WishStore |
+| 求戳 | 金 | `wish-reply-50` | 五十封回件 | `wishesAgg.replied` ≥50 | n/50 封 | WishStore |
+| 求戳 | 银 | `wish-reply-rate` | 回件过半 | 已寄出总数（sent + replied）≥10，且 replied / (sent + replied) ≥ 50% | 已寄 24 · 已回 15（62.5%） | WishStore |
+| 求戳 | 铜 | `wish-provinces-5` | 求戳五省 | 回件覆盖的省级行政区 ≥5 | 回件覆盖 5 个省级行政区 | WishStore |
+
+口径说明：
+
+- **只统计状态为「已回」的条目**：回件数取 `wishesAgg.replied`，省份也只数 `wishesAgg.replies`（该数组本身已按 `status === 'replied'` 过滤），待寄 / 已寄 / 放弃的条目不计。
+- **回件率分母 = 已寄 + 已回**：`wishesAgg.sent` 只含仍在等回件的条目，分母要把已经回掉的补回来，否则回件越多分母越小、率会虚高。样本不足 10 封时 `value` 返回 0、文案写「已寄 N 封（满 10 封后评估）」，不因 1 封就解锁。
+- **省份按 `wishesAgg.replies` 的 `province` 去重**，不按愿望总数或 `byProvince`（后者含全部状态）算。省份为空串的回件不计入。
+- **容错**：旧数据或愿望模块缺失时 `wishesAgg` 可能不存在，`measure` 里统一 `const w = profile && profile.wishesAgg;` 判空，缺失字段按 0 处理，返回 `value: 0` 而不是抛异常（`measureAll` 也会兜底成「评估失败」，但这里不给它这个机会）。
+
 ---
 
 ## 5. 评估引擎

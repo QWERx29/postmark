@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>方案 A · 档案馆 — 新一代集邮管理系统 UI 样张</title>
+<style>
+/* ============================================================
+   方案 A · 档案馆 — 令牌
+   ============================================================ */
+:root{
+  --bg:#F4F1E9; --surface:#FFFFFF; --surface-2:#FAF8F2; --surface-3:#F0ECE1;
+  --line:#E3DDCE; --line-strong:#CFC7B4;
+  --ink:#1E1B14; --text:#33302A; --text-2:#5A5449; --muted:#8B8474;
+  --accent:#2F5D3A; --accent-strong:#24472D; --accent-soft:#E8EFE4;
+  --gold:#A8823C; --info:#3A6B8F; --danger:#A33B32; --warn:#9A6B1E;
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  --fs-base:14px; --r-1:4px; --r-2:8px; --r-3:12px;
+  --shadow-1:0 1px 2px rgba(30,27,20,.06); --shadow-2:0 12px 32px rgba(30,27,20,.14);
+}
+
+/* ---------- 基础 ---------- */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--text); font-family:var(--sans);
+  font-size:var(--fs-base); line-height:1.5; -webkit-font-smoothing:antialiased;
+  font-variant-numeric:tabular-nums;
+}
+h1,h2,h3,h4,p{margin:0}
+button{font-family:inherit;font-size:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+::selection{background:var(--accent-soft)}
+
+/* ---------- 方案说明条 ---------- */
+.a-note{
+  background:var(--ink); color:#EDE8DC; padding:14px 28px;
+  display:grid; gap:2px; border-bottom:1px solid #000;
+}
+.a-note b{font-family:var(--serif);font-size:15px;letter-spacing:.04em;font-weight:600}
+.a-note p{font-size:12px;color:#B4AC9A;letter-spacing:.01em}
+
+/* ---------- 应用外壳 ---------- */
+.a-app{max-width:1440px;margin:0 auto;background:var(--bg);display:grid;grid-template-rows:56px auto}
+.a-body{display:grid;grid-template-columns:232px minmax(0,1fr);align-items:start}
+
+/* ---------- 顶栏 ---------- */
+.a-topbar{
+  position:sticky;top:0;z-index:30;height:56px;display:flex;align-items:center;gap:16px;
+  padding:0 20px;background:var(--surface);border-bottom:1px solid var(--line);
+}
+.a-brand{display:flex;align-items:center;gap:10px;min-width:212px}
+.a-seal{
+  width:28px;height:28px;border-radius:var(--r-1);background:var(--accent);color:#F7F4EA;
+  font-family:var(--serif);font-size:16px;display:grid;place-items:center;letter-spacing:0;
+}
+.a-brand h1{font-family:var(--serif);font-size:18px;font-weight:600;letter-spacing:.02em;color:var(--ink)}
+.a-brand span{font-size:11px;color:var(--muted);letter-spacing:.08em;margin-left:2px}
+
+.a-search{
+  display:flex;align-items:center;gap:8px;height:34px;width:340px;padding:0 10px;
+  background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-1);color:var(--muted);
+}
+.a-search:focus-within{border-color:var(--line-strong);background:var(--surface)}
+.a-search input{
+  flex:1;border:0;outline:0;background:none;font:inherit;font-size:13px;color:var(--text);
+}
+.a-search input::placeholder{color:var(--muted)}
+.a-kbd{
+  font-size:11px;color:var(--muted);border:1px solid var(--line-strong);border-radius:3px;
+  padding:1px 5px;background:var(--surface);letter-spacing:.02em;white-space:nowrap;
+}
+.a-topbar-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* ---------- 按钮 ---------- */
+.a-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;
+  padding:0 14px;border-radius:var(--r-1);font-size:13px;line-height:1;white-space:nowrap;
+  border:1px solid transparent;transition:background .15s,border-color .15s,color .15s;
+}
+.a-btn--primary{background:var(--accent);color:#F7F4EA;border-color:var(--accent)}
+.a-btn--primary:hover{background:var(--accent-strong);border-color:var(--accent-strong)}
+.a-btn--secondary{background:var(--surface);border-color:var(--line-strong);color:var(--text)}
+.a-btn--secondary:hover{background:var(--surface-2);color:var(--ink)}
+.a-btn--ghost{background:none;color:var(--text-2)}
+.a-btn--ghost:hover{background:var(--surface-3);color:var(--ink)}
+.a-btn--danger{background:var(--surface);border-color:#D9B4AF;color:var(--danger)}
+.a-btn--danger:hover{background:#FBF0EE}
+.a-btn--sm{height:28px;padding:0 10px;font-size:12px}
+.a-btn--icon{width:32px;padding:0}
+.a-btn--icon.a-btn--sm{width:28px}
+.a-btn .a-ico{width:15px;height:15px}
+.a-ico{width:16px;height:16px;flex:none}
+
+/* ---------- 侧栏 ---------- */
+.a-side{
+  position:sticky;top:56px;height:calc(100vh - 56px);overflow-y:auto;
+  background:var(--surface);border-right:1px solid var(--line);
+  padding:16px 12px 20px;display:flex;flex-direction:column;gap:2px;
+}
+.a-nav-group{margin-top:14px}
+.a-nav-group:first-child{margin-top:0}
+.a-nav-group h3{
+  font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.14em;
+  padding:0 10px 8px;
+}
+.a-nav-item{
+  position:relative;display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;
+  border-radius:var(--r-1);color:var(--text-2);font-size:13px;
+}
+.a-nav-item:hover{background:var(--surface-2);color:var(--ink)}
+.a-nav-item .a-ico{color:var(--muted)}
+.a-nav-item em{margin-left:auto;font-style:normal;font-size:11px;color:var(--muted)}
+.a-nav-item.is-active{background:var(--accent-soft);color:var(--accent-strong);font-weight:600}
+.a-nav-item.is-active .a-ico{color:var(--accent)}
+.a-nav-item.is-active::before{
+  content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;background:var(--accent);
+}
+.a-nav-item.is-active em{color:var(--accent)}
+.a-side-foot{
+  margin-top:auto;padding-top:14px;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:2px;
+}
+.a-side-meta{font-size:11px;color:var(--muted);padding:8px 10px 0;line-height:1.7}
+.a-side-meta b{color:var(--text-2);font-weight:500}
+
+/* ---------- 主区 ---------- */
+.a-main{padding:32px;min-width:0}
+.a-screen-tag{
+  display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:.18em;
+  color:var(--muted);margin-bottom:14px;
+}
+.a-screen-tag::after{content:"";flex:1;height:1px;background:var(--line)}
+.a-screen + .a-screen{margin-top:64px}
+
+.a-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px}
+.a-page-title{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--ink);letter-spacing:.02em}
+.a-page-sub{font-size:12px;color:var(--muted);margin-top:5px}
+.a-head-actions{display:flex;align-items:center;gap:8px}
+
+/* ---------- 卡片 ---------- */
+.a-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2)}
+.a-card-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 16px;border-bottom:1px solid var(--line);
+}
+.a-card-title{font-size:13px;font-weight:600;color:var(--ink);letter-spacing:.02em}
+.a-card-sub{font-size:11px;color:var(--muted)}
+.a-card-body{padding:16px}
+
+/* ---------- 提醒条 ---------- */
+.a-alert{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:16px;
+  background:#FBF5E6;border:1px solid #E7D8B6;border-radius:var(--r-2);
+  color:#7A5518;font-size:13px;
+}
+.a-alert .a-ico{color:var(--warn)}
+.a-alert b{color:var(--warn);font-weight:600;letter-spacing:.02em;margin-right:2px}
+.a-alert .a-btn{margin-left:auto}
+
+/* ---------- KPI ---------- */
+.a-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.a-kpi--6{grid-template-columns:repeat(6,minmax(0,1fr))}
+.a-kpi--6 .a-kpi-value{font-size:26px}
+.a-kpi--6 .a-kpi-card{padding:14px 14px 12px}
+.a-kpi-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);padding:16px 18px 14px}
+.a-kpi-label{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.a-kpi-value{
+  display:flex;align-items:baseline;gap:5px;margin-top:6px;
+  font-family:var(--serif);font-size:32px;line-height:1.1;color:var(--ink);
+}
+.a-kpi-unit{font-family:var(--sans);font-size:13px;color:var(--muted)}
+.a-kpi-foot{display:flex;align-items:center;gap:6px;margin-top:7px;font-size:12px;color:var(--text-2)}
+.a-kpi-delta{color:var(--accent);font-size:12px}
+.a-kpi-sep{color:var(--line-strong)}
+
+/* ---------- 总览栅格 ---------- */
+.a-overview{display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:16px;margin-top:16px;align-items:start}
+.a-col-side{display:flex;flex-direction:column;gap:16px}
+
+/* ---------- 地图 ---------- */
+.a-map-canvas{position:relative;background:var(--surface-2);border-radius:0 0 var(--r-2) var(--r-2);overflow:hidden}
+.a-map-svg{display:block;width:100%;height:auto;aspect-ratio:640/460}
+.a-land{fill:#F7F4EC;stroke:var(--line-strong);stroke-width:1.2;stroke-linejoin:round}
+.a-prov{fill:none;stroke:var(--line-strong);stroke-width:.9;stroke-dasharray:3 4;opacity:.75}
+.a-pt{fill:var(--accent);opacity:.9}
+.a-pt--hollow{fill:none;stroke:var(--line-strong);stroke-width:1.3;opacity:1}
+.a-halo{fill:var(--accent);opacity:.14}
+.a-ring{fill:none;stroke:var(--accent);stroke-width:1.4}
+.a-map-label{font-family:var(--sans);font-size:9px;fill:var(--muted);letter-spacing:.04em}
+.a-map-badge{
+  position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:6px;
+  padding:5px 10px;background:rgba(255,255,255,.94);border:1px solid var(--line);
+  border-radius:var(--r-1);font-size:12px;color:var(--text-2);box-shadow:var(--shadow-1);
+}
+.a-map-badge b{color:var(--ink);font-weight:600}
+.a-map-legend{position:absolute;left:12px;bottom:12px;display:flex;gap:14px;font-size:11px;color:var(--muted)}
+.a-map-legend span{display:flex;align-items:center;gap:5px}
+.a-lg-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.a-lg-dot--hollow{background:none;border:1.3px solid var(--line-strong)}
+
+/* ---------- 省份排名 ---------- */
+.a-rank{display:flex;flex-direction:column;gap:11px}
+.a-rank-row{display:grid;grid-template-columns:52px 1fr 34px;align-items:center;gap:10px;font-size:12px}
+.a-rank-name{color:var(--text-2)}
+.a-rank-track{height:6px;background:var(--surface-3);border-radius:3px;overflow:hidden}
+.a-rank-bar{height:100%;background:var(--accent);border-radius:3px}
+.a-rank-val{text-align:right;color:var(--ink);font-size:12px}
+
+/* ---------- 热力图 ---------- */
+.a-heat{display:grid;grid-template-columns:repeat(26,1fr);grid-auto-rows:auto;gap:3px}
+.a-heat i{display:block;aspect-ratio:1/1;border-radius:2px;background:var(--surface-3)}
+.a-heat i.l0{background:#F0ECE1}
+.a-heat i.l1{background:#DCE7D5}
+.a-heat i.l2{background:#BBD2B1}
+.a-heat i.l3{background:#8FB185}
+.a-heat i.l4{background:#4F7A57}
+.a-heat-foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px;font-size:11px;color:var(--muted)}
+.a-heat-scale{display:flex;align-items:center;gap:4px}
+.a-heat-scale i{width:9px;height:9px;border-radius:2px;display:block}
+
+/* ---------- 工具栏 ---------- */
+.a-toolbar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2) var(--r-2) 0 0;
+  border-bottom:0;
+}
+.a-toolbar--plain{border-radius:var(--r-2);border-bottom:1px solid var(--line)}
+.a-toolbar-sep{display:inline-block;flex:none;width:1px;height:20px;background:var(--line);margin:0 2px}
+.a-toolbar-sep--soft{background:#C9DCC2}
+.a-searchbox--sm{max-width:220px}
+.a-card-body--top{border-top:1px solid var(--line)}
+.a-searchbox{
+  display:flex;align-items:center;gap:7px;height:34px;min-width:240px;flex:1;max-width:320px;
+  padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--r-1);
+  background:var(--surface);color:var(--muted);
+}
+.a-searchbox input{flex:1;border:0;outline:0;background:none;font:inherit;font-size:13px;color:var(--text);min-width:0}
+.a-searchbox input::placeholder{color:var(--muted)}
+
+/* ---------- 表单控件 ---------- */
+.a-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.a-field > label{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.a-field > label b{color:var(--danger);font-weight:400;margin-left:2px}
+.a-input,.a-select{
+  height:34px;width:100%;padding:0 10px;font:inherit;font-size:13px;color:var(--text);
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-1);
+  outline:0;appearance:none;-webkit-appearance:none;
+}
+.a-input:focus,.a-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,93,58,.10)}
+.a-input::placeholder{color:var(--muted)}
+.a-textarea{
+  width:100%;min-height:76px;padding:9px 10px;font:inherit;font-size:13px;color:var(--text);
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-1);
+  outline:0;resize:vertical;appearance:none;
+}
+.a-textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,93,58,.10)}
+.a-select-wrap{position:relative;display:block;min-width:0}
+.a-select-wrap--w1{width:104px}
+.a-select-wrap--w2{width:118px}
+.a-select-wrap--w3{width:126px}
+.a-select-wrap--w4{width:100px}
+.a-select-wrap::after{
+  content:"";position:absolute;right:11px;top:50%;width:0;height:0;
+  border-left:4px solid transparent;border-right:4px solid transparent;
+  border-top:5px solid var(--muted);transform:translateY(-20%);pointer-events:none;
+}
+.a-select{padding-right:26px;cursor:pointer}
+.a-input-wrap{position:relative;display:block}
+.a-input-wrap .a-input{padding-right:32px}
+.a-input-wrap .a-ico{position:absolute;right:10px;top:9px;color:var(--muted);pointer-events:none}
+.a-hint{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--accent)}
+.a-hint .a-ico{width:12px;height:12px}
+
+/* ---------- 开关 ---------- */
+.a-switch{position:relative;display:inline-flex;align-items:center;gap:8px;cursor:pointer;height:34px;font-size:12px;color:var(--text-2)}
+.a-switch input{position:absolute;opacity:0;width:0;height:0}
+.a-switch i{
+  width:34px;height:18px;border-radius:9px;background:var(--line-strong);position:relative;
+  transition:background .15s;flex:none;
+}
+.a-switch i::after{
+  content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+  background:#fff;transition:transform .15s;box-shadow:0 1px 1px rgba(30,27,20,.18);
+}
+.a-switch input:checked + i{background:var(--accent)}
+.a-switch input:checked + i::after{transform:translateX(16px)}
+
+/* ---------- 复选 ---------- */
+.a-check{position:relative;display:inline-flex;align-items:center;cursor:pointer;vertical-align:middle}
+.a-check input{position:absolute;opacity:0;width:0;height:0}
+.a-check span{
+  width:15px;height:15px;border:1px solid var(--line-strong);border-radius:3px;
+  background:var(--surface);display:block;position:relative;transition:background .12s,border-color .12s;
+}
+.a-check:hover span{border-color:var(--accent)}
+.a-check input:checked + span{background:var(--accent);border-color:var(--accent)}
+.a-check input:checked + span::after{
+  content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;
+  border:solid #fff;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);
+}
+
+/* ---------- 分段控件 ---------- */
+.a-seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r-1);overflow:hidden;height:32px}
+.a-seg button{padding:0 12px;font-size:12px;color:var(--text-2);border-left:1px solid var(--line-strong);background:var(--surface)}
+.a-seg button:first-child{border-left:0}
+.a-seg button.is-on{background:var(--accent-soft);color:var(--accent-strong);font-weight:600}
+
+/* ---------- 表格 ---------- */
+.a-table-wrap{background:var(--surface);border:1px solid var(--line);border-top:1px solid var(--line);overflow:hidden}
+.a-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.a-table th{
+  font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.06em;text-align:left;
+  padding:9px 12px;border-bottom:1px solid var(--line-strong);background:var(--surface);
+  white-space:nowrap;
+}
+.a-table td{
+  height:42px;padding:0 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.a-table tbody tr:last-child td{border-bottom:0}
+.a-table tbody tr:hover{background:var(--surface-2)}
+.a-table tbody tr.is-selected{background:var(--accent-soft);box-shadow:inset 2px 0 0 var(--accent)}
+.a-table tbody tr.is-selected:hover{background:#E2EBDD}
+.a-table .a-cell-num{color:var(--text-2);font-size:12.5px}
+.a-table .a-cell-name{color:var(--ink);font-weight:500}
+.a-col-check{width:42px;padding-left:14px !important}
+.a-row-actions{display:flex;align-items:center;gap:6px;font-size:12px}
+.a-row-actions a{color:var(--accent)}
+.a-row-actions a:hover{text-decoration:underline}
+.a-row-actions span{color:var(--line-strong)}
+
+/* ---------- 状态标签 ---------- */
+.a-tag{
+  display:inline-flex;align-items:center;height:19px;padding:0 6px;margin-left:7px;
+  font-size:11px;line-height:1;border-radius:var(--r-1);border:1px solid;letter-spacing:.02em;
+  vertical-align:middle;font-weight:400;
+}
+.a-tag--open{color:var(--accent-strong);border-color:#B9CEB2;background:var(--accent-soft)}
+.a-tag--delivery{color:var(--info);border-color:#B6CBDA;background:#EDF3F7}
+.a-tag--closed{color:var(--muted);border-color:var(--line-strong);background:var(--surface-3)}
+.a-tag--theme{color:var(--gold);border-color:#DCCBA6;background:#F8F2E3}
+.a-tag--temp{color:var(--warn);border-color:#DFCB9E;background:#FAF3E2}
+.a-tag--fake{color:var(--danger);border-color:#DDB5B0;background:#FBF0EE}
+
+/* ---------- 批量条 / 分页 ---------- */
+.a-bulk{
+  display:flex;align-items:center;gap:10px;padding:9px 14px;
+  background:var(--accent-soft);border:1px solid #C9DCC2;border-top:0;font-size:12px;color:var(--accent-strong);
+}
+.a-bulk b{font-weight:600}
+.a-bulk .a-btn--secondary{background:rgba(255,255,255,.7)}
+.a-bulk-right{margin-left:auto;display:flex;gap:8px}
+.a-pager{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;
+  background:var(--surface);border:1px solid var(--line);border-top:0;
+  border-radius:0 0 var(--r-2) var(--r-2);font-size:12px;color:var(--muted);
+}
+.a-pages{display:flex;align-items:center;gap:4px}
+.a-page{
+  min-width:28px;height:28px;padding:0 7px;display:inline-grid;place-items:center;
+  border:1px solid var(--line-strong);border-radius:var(--r-1);background:var(--surface);
+  color:var(--text-2);font-size:12px;
+}
+.a-page:hover{background:var(--surface-2);color:var(--ink)}
+.a-page.is-on{background:var(--accent);border-color:var(--accent);color:#F7F4EA}
+.a-page.is-disabled{color:var(--line-strong);border-color:var(--line);cursor:default}
+.a-page-dots{color:var(--muted);padding:0 2px}
+
+/* ---------- 目标卡 ---------- */
+.a-goals{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.a-goal{padding:16px 18px}
+.a-goal + .a-goal{border-left:1px solid var(--line)}
+.a-goal-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.a-goal-name{font-size:12px;color:var(--muted)}
+.a-goal-num{font-family:var(--serif);font-size:20px;color:var(--ink)}
+.a-goal-num small{font-family:var(--sans);font-size:12px;color:var(--muted);margin-left:3px}
+.a-goal-bar{height:8px;background:var(--surface-3);border-radius:4px;overflow:hidden;margin:11px 0 8px}
+.a-goal-fill{height:100%;background:var(--accent);border-radius:4px}
+.a-goal-fill--soft{background:#7C9B7E}
+.a-goal-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.a-goal-pct{color:var(--accent-strong);font-weight:600}
+
+/* ---------- 标签页 ---------- */
+.a-tabs{display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--line);margin:0 0 16px}
+.a-tab{
+  position:relative;padding:0 0 11px;font-size:13px;color:var(--text-2);letter-spacing:.02em;
+}
+.a-tab:hover{color:var(--ink)}
+.a-tab.is-on{color:var(--accent-strong);font-weight:600}
+.a-tab.is-on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--accent)}
+
+/* ---------- 图表 ---------- */
+.a-chart-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px}
+.a-plot{position:relative;height:216px;padding:26px 0 0}
+.a-plot-lines{
+  position:absolute;inset:26px 0 0;
+  background-image:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 25%);
+}
+.a-bars{position:relative;display:flex;align-items:flex-end;gap:9px;height:100%;padding:0 2px}
+.a-bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0}
+.a-bar-col{position:relative;display:flex;flex-direction:column;justify-content:flex-end;width:100%}
+.a-bar-val{position:absolute;left:0;right:0;bottom:100%;margin-bottom:5px;font-size:10.5px;color:var(--muted);text-align:center}
+.a-bar-fill{
+  flex:1;background:var(--accent);border-radius:2px 2px 0 0;width:100%;
+  box-shadow:inset 0 -2px 0 rgba(0,0,0,.06);
+}
+.a-bar--last .a-bar-fill{background:#7C9B7E}
+.a-bar-labels{display:flex;gap:9px;padding:7px 2px 0}
+.a-bar-labels span{flex:1;text-align:center;font-size:11px;color:var(--muted)}
+.a-chart-foot{display:flex;align-items:center;gap:14px;margin-top:12px;font-size:11px;color:var(--muted)}
+.a-chart-foot .a-lg-dot{width:8px;height:8px;border-radius:2px}
+
+.a-hbars{display:flex;flex-direction:column;gap:10px}
+.a-hbar{display:grid;grid-template-columns:44px 1fr 30px;gap:9px;align-items:center;font-size:12px}
+.a-hbar-name{color:var(--text-2)}
+.a-hbar-track{height:14px;background:var(--surface-3);border-radius:2px;overflow:hidden}
+.a-hbar-fill{height:100%;background:var(--accent);border-radius:2px}
+.a-hbar-fill--alt{background:#7C9B7E}
+.a-hbar-val{text-align:right;color:var(--ink);font-size:12px}
+
+/* ---------- 弹窗舞台（屏 4） ---------- */
+.a-stage{
+  position:relative;margin:0 -32px;padding:36px 12px;background:var(--surface-3);
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);overflow:hidden;
+}
+.a-stage::before{content:"";position:absolute;inset:0;background:rgba(30,27,20,.28);z-index:1}
+.a-ghost{position:absolute;inset:0;padding:30px 36px;opacity:.5;pointer-events:none}
+.a-ghost-line{display:block;height:10px;border-radius:2px;background:var(--line-strong);margin-bottom:10px}
+.a-ghost-toolbar{display:flex;gap:10px;margin:16px 0}
+.a-ghost-toolbar span{height:32px;width:130px;border-radius:var(--r-1);background:var(--surface);border:1px solid var(--line-strong)}
+.a-ghost-rows{display:flex;flex-direction:column;gap:1px;margin-top:6px}
+.a-ghost-row{height:42px;background:var(--surface);border-bottom:1px solid var(--line)}
+
+.a-modal{
+  position:relative;z-index:2;width:1120px;max-width:100%;margin:0 auto;background:var(--surface);
+  border-radius:var(--r-3);box-shadow:var(--shadow-2);border:1px solid var(--line-strong);
+  overflow:hidden;
+}
+.a-modal-head{
+  display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid var(--line);
+}
+.a-modal-head h3{font-family:var(--serif);font-size:19px;font-weight:600;color:var(--ink);letter-spacing:.02em}
+.a-modal-head p{font-size:12px;color:var(--muted);margin-top:3px}
+.a-modal-close{
+  margin-left:auto;width:30px;height:30px;display:grid;place-items:center;border-radius:var(--r-1);
+  color:var(--muted);
+}
+.a-modal-close:hover{background:var(--surface-3);color:var(--ink)}
+.a-quickbar{
+  display:flex;align-items:center;gap:8px;padding:10px 22px;background:var(--surface-2);
+  border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);
+}
+.a-quickbar .a-btn--secondary{background:var(--surface)}
+.a-quickbar-meta{margin-left:auto;font-size:11.5px}
+.a-modal-body{padding:20px 22px 6px;display:flex;flex-direction:column;gap:20px}
+.a-form-sec-title{
+  display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+  letter-spacing:.08em;margin-bottom:11px;
+}
+.a-form-sec-title::before{content:"";width:3px;height:12px;background:var(--accent);border-radius:1px}
+.a-form-grid{display:grid;gap:14px 16px}
+.a-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.a-grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.a-grid-w1{grid-template-columns:2fr 1fr 1fr}
+.a-grid-w2{grid-template-columns:1fr 1fr 1.2fr}
+.a-drop{
+  border:1px dashed var(--line-strong);border-radius:var(--r-2);background:var(--surface-2);
+  padding:20px;display:flex;align-items:center;gap:14px;color:var(--muted);
+}
+.a-drop-ico{
+  width:40px;height:40px;border-radius:var(--r-1);border:1px solid var(--line);background:var(--surface);
+  display:grid;place-items:center;color:var(--accent);
+}
+.a-drop b{display:block;font-size:13px;color:var(--text);font-weight:500}
+.a-drop span{font-size:11.5px;color:var(--muted)}
+.a-modal-foot{
+  display:flex;align-items:center;gap:8px;padding:14px 22px;border-top:1px solid var(--line);
+  background:var(--surface-2);justify-content:flex-end;
+}
+.a-modal-foot .a-foot-hint{margin-right:auto;font-size:11.5px;color:var(--muted)}
+
+/* ---------- 屏 5 网点分布 ---------- */
+.a-dist{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start;margin-top:16px}
+.a-dist-map{position:relative;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-2);overflow:hidden}
+.a-dist-map .a-map-svg{height:560px;aspect-ratio:auto}
+.a-dist-legend{
+  position:absolute;left:14px;bottom:14px;display:flex;gap:14px;padding:7px 11px;
+  background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:var(--r-1);
+  font-size:11px;color:var(--text-2);box-shadow:var(--shadow-1);
+}
+.a-dist-legend span{display:flex;align-items:center;gap:5px}
+.a-dist-tools{display:flex;gap:8px;position:absolute;right:14px;top:14px}
+.a-tool-btn{
+  width:30px;height:30px;display:grid;place-items:center;background:var(--surface);
+  border:1px solid var(--line-strong);border-radius:var(--r-1);color:var(--text-2);
+}
+.a-tool-btn:hover{color:var(--ink);background:var(--surface-2)}
+.a-side-panel{display:flex;flex-direction:column;gap:16px}
+.a-pin-head{padding:16px;border-bottom:1px solid var(--line)}
+.a-pin-title{font-family:var(--serif);font-size:17px;color:var(--ink);font-weight:600;display:flex;align-items:center;gap:8px}
+.a-pin-sub{font-size:12px;color:var(--muted);margin-top:4px}
+.a-pin-list{display:flex;flex-direction:column;font-size:12px}
+.a-pin-row{display:flex;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.a-pin-row:last-child{border-bottom:0}
+.a-pin-row span:first-child{color:var(--muted)}
+.a-pin-row span:last-child{color:var(--text);text-align:right}
+.a-thumb{
+  aspect-ratio:4/3;border-radius:var(--r-1);border:1px solid var(--line);
+  background:linear-gradient(160deg,#F3EFE4 0%,#E7E2D2 60%,#DFD9C6 100%);
+  display:grid;place-items:center;position:relative;overflow:hidden;
+}
+.a-thumb::before{
+  content:"";position:absolute;inset:14px;border:1px solid rgba(47,93,58,.25);border-radius:50%;
+  transform:rotate(-8deg);
+}
+.a-thumb-in{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--muted);font-size:11px;z-index:1}
+.a-thumb-in .a-ico{width:26px;height:26px;color:var(--accent);opacity:.7}
+.a-unlocated{display:flex;flex-direction:column}
+.a-unloc-row{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:12px}
+.a-unloc-row:last-child{border-bottom:0}
+.a-unloc-name{color:var(--text);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.a-unloc-reason{color:var(--muted);font-size:11px;margin-top:2px}
+.a-unloc-btn{margin-left:auto;font-size:11.5px;color:var(--accent);border:1px solid #C9DCC2;background:var(--accent-soft);border-radius:3px;padding:3px 7px;white-space:nowrap}
+.a-tag--flush{margin-left:0}
+.a-tag--badge{height:22px}
+.a-mini-track{display:block;height:8px;background:var(--surface-3);border-radius:2px;overflow:hidden}
+.a-mini-fill{display:block;height:100%;background:var(--accent);border-radius:2px}
+.a-table--in-card th:first-child,.a-table--in-card td:first-child{padding-left:18px}
+.a-row-flex{display:flex;gap:8px;margin-top:10px}
+.a-btn--grow{flex:1}
+.a-minw0{min-width:0}
+.a-link-sm{color:var(--accent);font-size:12px}
+.a-unloc-row--more{justify-content:center;color:var(--muted)}
+.a-dot--alt{background:#7C9B7E}
+.a-dot--ring{box-shadow:0 0 0 3px rgba(47,93,58,.18)}
+.a-chart-foot--push{margin-top:16px}
+.a-chart-foot-end{margin-left:auto}
+.a-card--gap{margin-top:16px}
+.a-tabs--gap{margin-top:20px}
+
+/* ---------- 弹窗放大态（点击顶栏 / 页头按钮时） ---------- */
+body.is-modal-open .a-stage{
+  position:fixed;inset:0;z-index:100;margin:0;padding:48px 32px;overflow:auto;
+  border:0;background:var(--surface-3);
+}
+body.is-modal-open .a-stage::before{background:rgba(30,27,20,.42)}
+body.is-modal-open .a-ghost{display:none}
+body.is-modal-open{overflow:hidden}
+</style>
+</head>
+<body>
+
+<!-- ============ 方案说明条 ============ -->
+<div class="a-note">
+  <b>方案 A · 档案馆</b>
+  <p>调性：纸感、衬线标题、墨绿 + 米白，安静克制</p>
+  <p>适合：偏「藏品档案」气质，改动量最小，可直接在现有布局上迭代</p>
+  <p>代价：密度中等，暗色主题需要另做一套</p>
+</div>
+
+<div class="a-app">
+  <!-- ============ 顶栏 ============ -->
+  <header class="a-topbar">
+    <div class="a-brand">
+      <div class="a-seal">邮</div>
+      <h1>新一代集邮管理系统</h1>
+      <span>v1.3</span>
+    </div>
+    <label class="a-search">
+      <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+      <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+      <span class="a-kbd">Ctrl K</span>
+    </label>
+    <div class="a-topbar-right">
+      <button class="a-btn a-btn--ghost a-btn--icon" title="切换主题">
+        <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 9 9c0-.5 0-1-.1-1.5A7 7 0 0 1 12 3z"/></svg>
+      </button>
+      <button class="a-btn a-btn--primary" data-open-modal>
+        <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+        录入日戳
+      </button>
+    </div>
+  </header>
+
+  <div class="a-body">
+    <!-- ============ 侧栏 ============ -->
+    <aside class="a-side">
+      <div class="a-nav-group">
+        <h3>总览</h3>
+        <a class="a-nav-item is-active" href="#screen-1">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          总览
+        </a>
+        <a class="a-nav-item" href="#screen-3">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18"/><path d="M6 20v-6M11 20V8M16 20v-9M21 20v-4"/></svg>
+          数据统计
+        </a>
+      </div>
+
+      <div class="a-nav-group">
+        <h3>收藏记录</h3>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+          日戳记录
+          <em>1,284</em>
+        </a>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="8" width="20" height="8" rx="1"/><path d="M6 12h3M12 12h2M17 12h1"/></svg>
+          邮资机戳
+          <em>87</em>
+        </a>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+          邮戳图片
+          <em>962</em>
+        </a>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+          邮件往来
+          <em>214</em>
+        </a>
+      </div>
+
+      <div class="a-nav-group">
+        <h3>求戳与邮件</h3>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8z"/></svg>
+          求戳愿望
+          <em>12</em>
+        </a>
+        <a class="a-nav-item" href="#screen-2">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
+          寄出记录
+        </a>
+      </div>
+
+      <div class="a-nav-group">
+        <h3>网点参考</h3>
+        <a class="a-nav-item" href="#screen-5">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          网点分布
+          <em>2,684</em>
+        </a>
+        <a class="a-nav-item" href="#screen-5">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18"/></svg>
+          参考库
+        </a>
+        <a class="a-nav-item" href="#screen-5">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          未定位记录
+          <em>23</em>
+        </a>
+      </div>
+
+      <div class="a-nav-group">
+        <h3>分析与工具</h3>
+        <a class="a-nav-item" href="#screen-3">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M8 15l4-5 3 3 4-6"/></svg>
+          年度总结
+        </a>
+        <a class="a-nav-item" href="#screen-3">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          导入 / 导出
+        </a>
+        <a class="a-nav-item" href="#screen-3">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
+          数据校对
+        </a>
+      </div>
+
+      <div class="a-side-foot">
+        <a class="a-nav-item" href="#screen-5">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/></svg>
+          数据安全
+        </a>
+        <a class="a-nav-item" href="#screen-5">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          关于
+        </a>
+        <a class="a-nav-item" href="#screen-1">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg>
+          刷新
+        </a>
+        <div class="a-side-meta">
+          数据更新 <b>2026-12-15 09:20</b><br>
+          本地库 <b>postmark.db · 18.4 MB</b>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ============ 主内容 ============ -->
+    <main class="a-main">
+
+      <!-- ==================== 屏 1 · 总览 ==================== -->
+      <section class="a-screen" id="screen-1">
+        <div class="a-screen-tag">屏 1 · 总览</div>
+        <div class="a-page-head">
+          <div>
+            <h2 class="a-page-title">总览</h2>
+            <p class="a-page-sub">2026 年 12 月 15 日 星期二 · 本年度第 50 周</p>
+          </div>
+          <div class="a-head-actions">
+            <div class="a-select-wrap a-select-wrap--w3">
+              <select class="a-select">
+                <option>本月</option>
+                <option>本季度</option>
+                <option>本年度</option>
+              </select>
+            </div>
+            <button class="a-btn a-btn--secondary">导出概览</button>
+          </div>
+        </div>
+
+        <div class="a-alert">
+          <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/></svg>
+          <div><b>需要处理</b>待寄愿望 12 条超期 · 未定位记录 23 条</div>
+          <button class="a-btn a-btn--ghost a-btn--sm">查看</button>
+        </div>
+
+        <div class="a-kpi">
+          <div class="a-kpi-card">
+            <div class="a-kpi-label">日戳记录</div>
+            <div class="a-kpi-value">1,284<span class="a-kpi-unit">枚</span></div>
+            <div class="a-kpi-foot"><span class="a-kpi-delta">本月 +37</span><span class="a-kpi-sep">·</span>较上月 +12.4%</div>
+          </div>
+          <div class="a-kpi-card">
+            <div class="a-kpi-label">覆盖省级</div>
+            <div class="a-kpi-value">31<span class="a-kpi-unit">个</span></div>
+            <div class="a-kpi-foot">地级 296<span class="a-kpi-sep">/</span>县级 1,143</div>
+          </div>
+          <div class="a-kpi-card">
+            <div class="a-kpi-label">网点覆盖率</div>
+            <div class="a-kpi-value">42.6<span class="a-kpi-unit">%</span></div>
+            <div class="a-kpi-foot">参考库 2,684 个网点</div>
+          </div>
+          <div class="a-kpi-card">
+            <div class="a-kpi-label">邮资机戳</div>
+            <div class="a-kpi-value">87<span class="a-kpi-unit">枚</span></div>
+            <div class="a-kpi-foot">覆盖 19 省<span class="a-kpi-sep">·</span>本年 +21</div>
+          </div>
+        </div>
+
+        <div class="a-overview">
+          <div class="a-card">
+            <div class="a-card-head">
+              <div class="a-card-title">全国网点分布</div>
+              <div class="a-card-sub">省界为示意 · 点位按经纬度落图</div>
+            </div>
+            <div class="a-map-canvas">
+              <svg class="a-map-svg" viewBox="0 0 640 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="全国网点分布示意图">
+                <path class="a-land" d="M38 194 L52 160 L74 132 L96 118 L140 92 L178 74 L214 84 L250 100 L268 128 L300 126 L330 108 L360 100 L392 92 L432 70 L470 44 L492 26 L530 40 L566 62 L606 90 L590 116 L574 140 L566 160 L540 172 L512 186 L494 200 L486 214 L492 226 L470 230 L452 232 L444 246 L456 262 L470 272 L486 284 L478 296 L486 308 L474 322 L466 338 L458 356 L452 372 L428 384 L410 392 L390 398 L364 394 L340 404 L310 406 L292 400 L272 376 L258 364 L240 352 L212 342 L186 330 L166 320 L140 306 L112 290 L88 272 L64 242 L46 214 Z"/>
+                <ellipse class="a-land" cx="382" cy="416" rx="10" ry="6"/>
+                <path class="a-land" d="M480 338 L488 342 L490 356 L484 362 L478 350 Z"/>
+                <g class="a-prov">
+                  <path d="M214 84 L246 130 L250 176 L228 214 L196 232"/>
+                  <path d="M268 128 L300 168 L322 210 L318 250 L300 286"/>
+                  <path d="M392 92 L396 140 L412 178 L410 214"/>
+                  <path d="M444 246 L420 276 L404 306 L398 340"/>
+                  <path d="M300 286 L340 296 L372 316 L392 348"/>
+                  <path d="M166 320 L204 300 L240 300 L272 322"/>
+                  <path d="M470 272 L444 292 L420 300"/>
+                  <path d="M486 214 L452 232 L420 236 L392 240"/>
+                </g>
+                <g>
+                  <circle class="a-pt" cx="166" cy="138" r="3"/>
+                  <circle class="a-pt" cx="57" cy="188" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="199" cy="301" r="3"/>
+                  <circle class="a-pt" cx="299" cy="221" r="3"/>
+                  <circle class="a-pt" cx="318" cy="227" r="3"/>
+                  <circle class="a-pt" cx="341" cy="200" r="3"/>
+                  <circle class="a-pt" cx="392" cy="173" r="3"/>
+                  <circle class="a-halo" cx="436" cy="183" r="11"/>
+                  <circle class="a-ring" cx="436" cy="183" r="6.5"/>
+                  <circle class="a-pt" cx="436" cy="183" r="3.4"/>
+                  <circle class="a-pt" cx="444" cy="193" r="3"/>
+                  <circle class="a-pt" cx="532" cy="115" r="3"/>
+                  <circle class="a-pt" cx="520" cy="137" r="3"/>
+                  <circle class="a-pt" cx="502" cy="161" r="3"/>
+                  <circle class="a-pt" cx="485" cy="195" r="3"/>
+                  <circle class="a-pt" cx="442" cy="220" r="3"/>
+                  <circle class="a-pt" cx="474" cy="227" r="3"/>
+                  <circle class="a-pt" cx="410" cy="243" r="3"/>
+                  <circle class="a-pt" cx="366" cy="248" r="3"/>
+                  <circle class="a-pt" cx="400" cy="207" r="3"/>
+                  <circle class="a-pt" cx="418" cy="205" r="3"/>
+                  <circle class="a-pt" cx="445" cy="276" r="3"/>
+                  <circle class="a-pt" cx="459" cy="273" r="3"/>
+                  <circle class="a-pt" cx="484" cy="284" r="3"/>
+                  <circle class="a-pt" cx="472" cy="295" r="3"/>
+                  <circle class="a-pt" cx="432" cy="313" r="3"/>
+                  <circle class="a-pt" cx="417" cy="291" r="3"/>
+                  <circle class="a-pt" cx="405" cy="319" r="3"/>
+                  <circle class="a-pt" cx="463" cy="343" r="3"/>
+                  <circle class="a-pt" cx="452" cy="361" r="3"/>
+                  <circle class="a-pt" cx="408" cy="378" r="3"/>
+                  <circle class="a-pt" cx="415" cy="384" r="3"/>
+                  <circle class="a-pt" cx="362" cy="381" r="3"/>
+                  <circle class="a-pt" cx="346" cy="337" r="3"/>
+                  <circle class="a-pt" cx="308" cy="356" r="3"/>
+                  <circle class="a-pt" cx="321" cy="289" r="3"/>
+                  <circle class="a-pt" cx="343" cy="302" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="233" cy="181" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="235" cy="224" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="255" cy="264" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="300" cy="298" r="3"/>
+                  <circle class="a-pt" cx="284" cy="334" r="3"/>
+                  <circle class="a-pt" cx="379" cy="353" r="3"/>
+                  <circle class="a-pt" cx="389" cy="288" r="3"/>
+                  <circle class="a-pt" cx="444" cy="248" r="3"/>
+                  <circle class="a-pt" cx="484" cy="211" r="3"/>
+                  <circle class="a-pt" cx="477" cy="321" r="3"/>
+                  <circle class="a-pt" cx="422" cy="346" r="3"/>
+                  <circle class="a-pt--hollow a-pt" cx="507" cy="98" r="3"/>
+                  <circle class="a-pt" cx="374" cy="174" r="3"/>
+                </g>
+                <g>
+                  <text class="a-map-label" x="446" y="180">北京 1,284</text>
+                  <text class="a-map-label" x="330" y="212">兰州</text>
+                  <text class="a-map-label" x="496" y="108">哈尔滨</text>
+                  <text class="a-map-label" x="470" y="308">杭州</text>
+                  <text class="a-map-label" x="424" y="400">广州</text>
+                  <text class="a-map-label" x="292" y="378">昆明</text>
+                </g>
+              </svg>
+              <div class="a-map-legend">
+                <span><i class="a-lg-dot"></i>已收集</span>
+                <span><i class="a-lg-dot a-lg-dot--hollow"></i>未收集</span>
+              </div>
+              <div class="a-map-badge"><b>全国</b>· 2,684 个网点</div>
+            </div>
+          </div>
+
+          <div class="a-col-side">
+            <div class="a-card">
+              <div class="a-card-head">
+                <div class="a-card-title">省份排名</div>
+                <div class="a-card-sub">按日戳记录数</div>
+              </div>
+              <div class="a-card-body">
+                <div class="a-rank">
+                  <div class="a-rank-row"><span class="a-rank-name">江苏</span><span class="a-rank-track"><span class="a-rank-bar" style="width:100%"></span></span><span class="a-rank-val">96</span></div>
+                  <div class="a-rank-row"><span class="a-rank-name">浙江</span><span class="a-rank-track"><span class="a-rank-bar" style="width:92%"></span></span><span class="a-rank-val">88</span></div>
+                  <div class="a-rank-row"><span class="a-rank-name">广东</span><span class="a-rank-track"><span class="a-rank-bar" style="width:77%"></span></span><span class="a-rank-val">74</span></div>
+                  <div class="a-rank-row"><span class="a-rank-name">山东</span><span class="a-rank-track"><span class="a-rank-bar" style="width:64%"></span></span><span class="a-rank-val">61</span></div>
+                  <div class="a-rank-row"><span class="a-rank-name">河南</span><span class="a-rank-track"><span class="a-rank-bar" style="width:57%"></span></span><span class="a-rank-val">55</span></div>
+                  <div class="a-rank-row"><span class="a-rank-name">四川</span><span class="a-rank-track"><span class="a-rank-bar" style="width:51%"></span></span><span class="a-rank-val">49</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="a-card">
+              <div class="a-card-head">
+                <div class="a-card-title">采集日历</div>
+                <div class="a-card-sub">近 26 周</div>
+              </div>
+              <div class="a-card-body">
+                <div class="a-heat">
+                <i class="l0"></i><i class="l0"></i><i class="l1"></i><i class="l1"></i><i class="l2"></i><i class="l0"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i>
+                <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i>
+                <i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3"></i><i class="l2"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i>
+                <i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l2"></i><i class="l1"></i>
+                <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i>
+                <i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l1"></i>
+                <i class="l2"></i><i class="l3"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i><i class="l2"></i><i class="l1"></i><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l3"></i>
+              </div>
+                <div class="a-heat-foot">
+                  <span>共 486 条 · 最长连续 11 天</span>
+                  <span class="a-heat-scale">少<i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>多</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 屏 2 · 全部记录 ==================== -->
+      <section class="a-screen" id="screen-2">
+        <div class="a-screen-tag">屏 2 · 全部记录</div>
+        <div class="a-page-head">
+          <div>
+            <h2 class="a-page-title">日戳记录</h2>
+            <p class="a-page-sub">共 1,284 条 · 已收集 2,684 个网点中的 1,143 个</p>
+          </div>
+          <div class="a-head-actions">
+            <button class="a-btn a-btn--secondary">
+              <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              导出 CSV
+            </button>
+            <button class="a-btn a-btn--primary" data-open-modal>
+              <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+              录入日戳
+            </button>
+          </div>
+        </div>
+
+        <div class="a-toolbar">
+          <div class="a-select-wrap a-select-wrap--w1"><select class="a-select"><option>省份：全部</option><option>江苏省</option><option>浙江省</option></select></div>
+          <div class="a-select-wrap a-select-wrap--w1"><select class="a-select"><option>城市：全部</option><option>南京市</option><option>苏州市</option></select></div>
+          <div class="a-select-wrap a-select-wrap--w1"><select class="a-select"><option>区县：全部</option><option>鼓楼区</option><option>姑苏区</option></select></div>
+          <label class="a-searchbox">
+            <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+            <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          </label>
+          <span class="a-toolbar-sep"></span>
+          <div class="a-select-wrap a-select-wrap--w2"><select class="a-select"><option>按盖销日期</option><option>按机构号</option><option>按邮局名称</option></select></div>
+          <button class="a-btn a-btn--secondary a-btn--icon" title="降序">
+            <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4v16M4 17l3 3 3-3"/><path d="M14 7h6M14 12h4M14 17h2"/></svg>
+          </button>
+          <span class="a-toolbar-sep"></span>
+          <button class="a-btn a-btn--secondary">
+            <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+            高级筛选
+          </button>
+          <span class="a-tag a-tag--open a-tag--badge a-tag--flush">已启用 3 项</span>
+        </div>
+
+        <div class="a-table-wrap">
+          <table class="a-table">
+            <colgroup>
+              <col style="width:44px"><col style="width:112px"><col style="width:76px"><col style="width:82px">
+              <col style="width:76px"><col><col style="width:112px"><col style="width:72px"><col style="width:168px">
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></th>
+                <th>机构号</th>
+                <th>省</th>
+                <th>市</th>
+                <th>县</th>
+                <th>邮局名称</th>
+                <th>盖销日期</th>
+                <th>戳号</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="is-selected">
+                <td class="a-col-check"><label class="a-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="a-cell-num">100001234</td><td>北京市</td><td>北京市</td><td>东城区</td>
+                <td class="a-cell-name">中南海邮政支局<span class="a-tag a-tag--open">营业</span></td>
+                <td class="a-cell-num">2026-12-14</td><td>京A1</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">310000012</td><td>江苏省</td><td>南京市</td><td>鼓楼区</td>
+                <td class="a-cell-name">鼓楼邮政支局<span class="a-tag a-tag--open">营业</span></td>
+                <td class="a-cell-num">2026-12-12</td><td>苏A3</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr class="is-selected">
+                <td class="a-col-check"><label class="a-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="a-cell-num">330000045</td><td>浙江省</td><td>杭州市</td><td>西湖区</td>
+                <td class="a-cell-name">西湖邮政支局<span class="a-tag a-tag--theme">主题邮局</span></td>
+                <td class="a-cell-num">2026-12-11</td><td>浙A7</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">440000078</td><td>广东省</td><td>广州市</td><td>越秀区</td>
+                <td class="a-cell-name">越秀邮政支局<span class="a-tag a-tag--delivery">投递部</span></td>
+                <td class="a-cell-num">2026-12-10</td><td>粤A2</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">370000102</td><td>山东省</td><td>青岛市</td><td>市南区</td>
+                <td class="a-cell-name">中山路邮政支局<span class="a-tag a-tag--open">营业</span></td>
+                <td class="a-cell-num">2026-12-09</td><td>鲁B5</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">410000134</td><td>河南省</td><td>洛阳市</td><td>老城区</td>
+                <td class="a-cell-name">老城邮政支局<span class="a-tag a-tag--closed">已撤销</span></td>
+                <td class="a-cell-num">2026-12-08</td><td>豫C4</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">510000156</td><td>四川省</td><td>成都市</td><td>青羊区</td>
+                <td class="a-cell-name">青羊邮政支局<span class="a-tag a-tag--open">营业</span></td>
+                <td class="a-cell-num">2026-12-07</td><td>川A6</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">420000178</td><td>湖北省</td><td>武汉市</td><td>江岸区</td>
+                <td class="a-cell-name">江岸邮政支局<span class="a-tag a-tag--temp">临时邮局</span></td>
+                <td class="a-cell-num">2026-12-06</td><td>鄂A8</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr class="is-selected">
+                <td class="a-col-check"><label class="a-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="a-cell-num">320000190</td><td>江苏省</td><td>苏州市</td><td>姑苏区</td>
+                <td class="a-cell-name">姑苏邮政支局<span class="a-tag a-tag--theme">主题邮局</span></td>
+                <td class="a-cell-num">2026-12-05</td><td>苏E9</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">350000201</td><td>福建省</td><td>厦门市</td><td>思明区</td>
+                <td class="a-cell-name">思明邮政支局<span class="a-tag a-tag--open">营业</span></td>
+                <td class="a-cell-num">2026-12-04</td><td>闽D1</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">610000223</td><td>陕西省</td><td>西安市</td><td>碑林区</td>
+                <td class="a-cell-name">碑林邮政支局<span class="a-tag a-tag--fake">假邮局</span></td>
+                <td class="a-cell-num">2026-12-03</td><td>陕A2</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td class="a-col-check"><label class="a-check"><input type="checkbox"><span></span></label></td>
+                <td class="a-cell-num">530000245</td><td>云南省</td><td>昆明市</td><td>五华区</td>
+                <td class="a-cell-name">五华邮政支局<span class="a-tag a-tag--delivery">投递部</span></td>
+                <td class="a-cell-num">2026-12-02</td><td>云A3</td>
+                <td><div class="a-row-actions"><a href="#screen-2">编辑</a><span>·</span><a href="#screen-2">图片</a><span>·</span><a href="#screen-2">更多</a></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="a-bulk">
+          <span>已选 <b>3</b> 条</span>
+          <span class="a-toolbar-sep a-toolbar-sep--soft"></span>
+          <button class="a-btn a-btn--secondary a-btn--sm">批量编辑</button>
+          <button class="a-btn a-btn--danger a-btn--sm">批量删除</button>
+          <div class="a-bulk-right"><button class="a-btn a-btn--ghost a-btn--sm">取消选择</button></div>
+        </div>
+
+        <div class="a-pager">
+          <span>共 1,284 条 · 第 1 / 65 页 · 每页 20 条</span>
+          <div class="a-pages">
+            <span class="a-page is-disabled">上一页</span>
+            <span class="a-page is-on">1</span>
+            <span class="a-page">2</span>
+            <span class="a-page">3</span>
+            <span class="a-page">4</span>
+            <span class="a-page-dots">…</span>
+            <span class="a-page">65</span>
+            <span class="a-page">下一页</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 屏 3 · 数据统计 ==================== -->
+      <section class="a-screen" id="screen-3">
+        <div class="a-screen-tag">屏 3 · 数据统计</div>
+        <div class="a-page-head">
+          <div>
+            <h2 class="a-page-title">数据统计</h2>
+            <p class="a-page-sub">2026 年度 · 截至 12 月 15 日 · 统计口径：已归档记录</p>
+          </div>
+          <div class="a-head-actions">
+            <button class="a-btn a-btn--secondary">年度总结</button>
+            <button class="a-btn a-btn--primary">
+              <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+              导出 PNG
+            </button>
+          </div>
+        </div>
+
+        <div class="a-kpi a-kpi--6">
+          <div class="a-kpi-card"><div class="a-kpi-label">日戳记录</div><div class="a-kpi-value">1,284</div><div class="a-kpi-foot"><span class="a-kpi-delta">+37 本月</span></div></div>
+          <div class="a-kpi-card"><div class="a-kpi-label">覆盖范围</div><div class="a-kpi-value">31<small class="a-kpi-unit">省</small></div><div class="a-kpi-foot">296 市 / 1,143 县</div></div>
+          <div class="a-kpi-card"><div class="a-kpi-label">网点覆盖率</div><div class="a-kpi-value">42.6<small class="a-kpi-unit">%</small></div><div class="a-kpi-foot">2,684 个参考网点</div></div>
+          <div class="a-kpi-card"><div class="a-kpi-label">邮资机戳</div><div class="a-kpi-value">87</div><div class="a-kpi-foot">覆盖 19 省</div></div>
+          <div class="a-kpi-card"><div class="a-kpi-label">邮戳图片</div><div class="a-kpi-value">962</div><div class="a-kpi-foot">平均 0.75 张 / 条</div></div>
+          <div class="a-kpi-card"><div class="a-kpi-label">邮件往来</div><div class="a-kpi-value">214</div><div class="a-kpi-foot">退信 9 封</div></div>
+        </div>
+
+        <div class="a-card a-card--gap">
+          <div class="a-card-head"><div class="a-card-title">收集目标</div><div class="a-card-sub">年度与月度</div></div>
+          <div class="a-goals">
+            <div class="a-goal">
+              <div class="a-goal-top"><span class="a-goal-name">年度目标</span><span class="a-goal-num">1,284<small>/ 1,500</small></span></div>
+              <div class="a-goal-bar"><div class="a-goal-fill" style="width:85.6%"></div></div>
+              <div class="a-goal-meta"><span>已完成 85.6% · 还差 216 枚</span><span class="a-goal-pct">85.6%</span></div>
+            </div>
+            <div class="a-goal">
+              <div class="a-goal-top"><span class="a-goal-name">月度目标</span><span class="a-goal-num">37<small>/ 120</small></span></div>
+              <div class="a-goal-bar"><div class="a-goal-fill a-goal-fill--soft" style="width:30.8%"></div></div>
+              <div class="a-goal-meta"><span>已完成 30.8% · 剩余 16 天</span><span class="a-goal-pct">30.8%</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="a-tabs a-tabs--gap">
+          <span class="a-tab is-on">总览</span>
+          <span class="a-tab">日戳与机戳</span>
+          <span class="a-tab">邮件与退信</span>
+          <span class="a-tab">分省</span>
+        </div>
+
+        <div class="a-chart-grid">
+          <div class="a-card">
+            <div class="a-card-head">
+              <div class="a-card-title">近 12 个月新增</div>
+              <div class="a-card-sub">单位：枚</div>
+            </div>
+            <div class="a-card-body">
+              <div class="a-plot">
+                <div class="a-plot-lines"></div>
+                <div class="a-bars">
+                  <div class="a-bar"><div class="a-bar-col" style="height:53%"><span class="a-bar-val">68</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:58%"><span class="a-bar-val">74</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:75%"><span class="a-bar-val">96</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:69%"><span class="a-bar-val">88</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:80%"><span class="a-bar-val">102</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:92%"><span class="a-bar-val">118</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:75%"><span class="a-bar-val">96</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:86%"><span class="a-bar-val">110</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:100%"><span class="a-bar-val">128</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:95%"><span class="a-bar-val">121</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar"><div class="a-bar-col" style="height:75%"><span class="a-bar-val">96</span><span class="a-bar-fill"></span></div></div>
+                  <div class="a-bar a-bar--last"><div class="a-bar-col" style="height:29%"><span class="a-bar-val">37</span><span class="a-bar-fill"></span></div></div>
+                </div>
+              </div>
+              <div class="a-bar-labels">
+                <span>1月</span><span>2月</span><span>3月</span><span>4月</span><span>5月</span><span>6月</span>
+                <span>7月</span><span>8月</span><span>9月</span><span>10月</span><span>11月</span><span>12月</span>
+              </div>
+              <div class="a-chart-foot">
+                <span><i class="a-lg-dot"></i> 已归档</span>
+                <span><i class="a-lg-dot a-dot--alt"></i> 本月至今</span>
+                <span class="a-chart-foot-end">全年 1,144 枚 · 月均 95 枚</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="a-card">
+            <div class="a-card-head">
+              <div class="a-card-title">省份 Top 8</div>
+              <div class="a-card-sub">按记录数</div>
+            </div>
+            <div class="a-card-body">
+              <div class="a-hbars">
+                <div class="a-hbar"><span class="a-hbar-name">江苏</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:100%"></span></span><span class="a-hbar-val">96</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">浙江</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:92%"></span></span><span class="a-hbar-val">88</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">广东</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:77%"></span></span><span class="a-hbar-val">74</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">山东</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:64%"></span></span><span class="a-hbar-val">61</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">河南</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:57%"></span></span><span class="a-hbar-val">55</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">四川</span><span class="a-hbar-track"><span class="a-hbar-fill" style="width:51%"></span></span><span class="a-hbar-val">49</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">湖北</span><span class="a-hbar-track"><span class="a-hbar-fill a-hbar-fill--alt" style="width:45%"></span></span><span class="a-hbar-val">43</span></div>
+                <div class="a-hbar"><span class="a-hbar-name">福建</span><span class="a-hbar-track"><span class="a-hbar-fill a-hbar-fill--alt" style="width:40%"></span></span><span class="a-hbar-val">38</span></div>
+              </div>
+              <div class="a-chart-foot a-chart-foot--push">
+                <span>前 8 省合计 504 枚 · 占 39.3%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="a-card a-card--gap">
+          <div class="a-card-head">
+            <div class="a-card-title">状态分布</div>
+            <div class="a-card-sub">六类网点状态</div>
+          </div>
+          <table class="a-table a-table--in-card">
+            <colgroup><col style="width:180px"><col style="width:120px"><col style="width:90px"><col></colgroup>
+            <thead><tr><th>状态</th><th>记录数</th><th>占比</th><th>分布</th></tr></thead>
+            <tbody>
+              <tr><td><span class="a-tag a-tag--open a-tag--flush">营业</span></td><td>1,102</td><td>85.8%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:85.8%"></span></span></td></tr>
+              <tr><td><span class="a-tag a-tag--delivery a-tag--flush">投递部</span></td><td>96</td><td>7.5%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:7.5%"></span></span></td></tr>
+              <tr><td><span class="a-tag a-tag--theme a-tag--flush">主题邮局</span></td><td>41</td><td>3.2%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:3.2%"></span></span></td></tr>
+              <tr><td><span class="a-tag a-tag--closed a-tag--flush">已撤销</span></td><td>34</td><td>2.6%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:2.6%"></span></span></td></tr>
+              <tr><td><span class="a-tag a-tag--temp a-tag--flush">临时邮局</span></td><td>8</td><td>0.6%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:.6%"></span></span></td></tr>
+              <tr><td><span class="a-tag a-tag--fake a-tag--flush">假邮局</span></td><td>3</td><td>0.2%</td><td><span class="a-mini-track"><span class="a-mini-fill" style="width:.2%"></span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== 屏 4 · 录入日戳 ==================== -->
+      <section class="a-screen" id="screen-4">
+        <div class="a-screen-tag">屏 4 · 录入日戳（覆盖于屏 2 之上）</div>
+        <div class="a-page-head">
+          <div>
+            <h2 class="a-page-title">录入日戳</h2>
+            <p class="a-page-sub">弹窗宽 1120px，带遮罩；表单分 6 区，底部三个动作</p>
+          </div>
+        </div>
+
+        <div class="a-stage">
+          <div class="a-ghost" aria-hidden="true">
+            <span class="a-ghost-line" style="width:132px;height:16px"></span>
+            <span class="a-ghost-line" style="width:250px"></span>
+            <div class="a-ghost-toolbar"><span></span><span></span><span></span><span style="width:220px"></span><span style="width:96px"></span></div>
+            <div class="a-ghost-rows">
+              <div class="a-ghost-row"></div><div class="a-ghost-row"></div><div class="a-ghost-row"></div>
+              <div class="a-ghost-row"></div><div class="a-ghost-row"></div><div class="a-ghost-row"></div>
+              <div class="a-ghost-row"></div><div class="a-ghost-row"></div>
+            </div>
+          </div>
+
+          <div class="a-modal" id="a-modal-card">
+            <div class="a-modal-head">
+              <div>
+                <h3>录入日戳记录</h3>
+                <p>所属档案：日戳记录 · 全国库 · 2026 年第 50 周</p>
+              </div>
+              <button class="a-modal-close" data-close aria-label="关闭">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+
+            <div class="a-quickbar">
+              <button class="a-btn a-btn--secondary a-btn--sm">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+                复制上一条
+              </button>
+              <button class="a-btn a-btn--secondary a-btn--sm">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                最近网点
+              </button>
+              <span class="a-quickbar-meta">上次录入 2026-12-14 16:42 · 京A1</span>
+            </div>
+
+            <div class="a-modal-body">
+              <div>
+                <div class="a-form-sec-title">位置</div>
+                <div class="a-form-grid a-grid-3">
+                  <div class="a-field"><label>省 / 直辖市</label><div class="a-select-wrap"><select class="a-select"><option>北京市</option><option>江苏省</option><option>浙江省</option></select></div></div>
+                  <div class="a-field"><label>市</label><div class="a-select-wrap"><select class="a-select"><option>北京市</option><option>南京市</option></select></div></div>
+                  <div class="a-field"><label>区 / 县</label><div class="a-select-wrap"><select class="a-select"><option>东城区</option><option>西城区</option><option>朝阳区</option></select></div></div>
+                </div>
+              </div>
+
+              <div>
+                <div class="a-form-sec-title">网点</div>
+                <div class="a-form-grid a-grid-w1">
+                  <div class="a-field">
+                    <label>邮局名称<b>*</b></label>
+                    <input class="a-input" type="text" value="中南海邮政支局">
+                  </div>
+                  <div class="a-field">
+                    <label>邮政编码</label>
+                    <input class="a-input" type="text" value="100017">
+                  </div>
+                  <div class="a-field">
+                    <label>机构号</label>
+                    <input class="a-input" type="text" value="100001234">
+                    <span class="a-hint">
+                      <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l5 5L20 6"/></svg>
+                      已按名称匹配
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="a-form-sec-title">类型与日期</div>
+                <div class="a-form-grid a-grid-2">
+                  <div class="a-field">
+                    <label>邮局类型</label>
+                    <div class="a-select-wrap"><select class="a-select"><option>营业</option><option>投递部</option><option>已撤销</option><option>主题邮局</option><option>临时邮局</option><option>假邮局</option></select></div>
+                  </div>
+                  <div class="a-field">
+                    <label>盖销日期</label>
+                    <div class="a-input-wrap">
+                      <input class="a-input" type="text" value="2026-12-14">
+                      <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="a-form-sec-title">日戳要素</div>
+                <div class="a-form-grid a-grid-w2">
+                  <div class="a-field">
+                    <label>戳号</label>
+                    <input class="a-input" type="text" value="京A1">
+                  </div>
+                  <div class="a-field">
+                    <label>材质</label>
+                    <div class="a-select-wrap"><select class="a-select"><option>钢戳</option><option>胶戳</option><option>光敏戳</option><option>回墨戳</option></select></div>
+                  </div>
+                  <div class="a-field">
+                    <label>是否风景文化日戳</label>
+                    <label class="a-switch"><input type="checkbox" checked><i></i>是</label>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="a-form-sec-title">照片</div>
+                <div class="a-drop">
+                  <div class="a-drop-ico">
+                    <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 9v6M9 12h6"/></svg>
+                  </div>
+                  <div>
+                    <b>拖入图片，或点击选择</b>
+                    <span>支持 JPG / PNG，单张不超过 10 MB，可一次拖入多张</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="a-form-sec-title">备注</div>
+                <textarea class="a-textarea" placeholder="例：窗口 3 号戳，盖销清晰，附实寄封一枚。">窗口 3 号戳，盖销清晰，附实寄封一枚。</textarea>
+              </div>
+            </div>
+
+            <div class="a-modal-foot">
+              <span class="a-foot-hint">保存后自动归档到「日戳记录」，可在全部记录中编辑</span>
+              <button class="a-btn a-btn--ghost" data-close>取消</button>
+              <button class="a-btn a-btn--secondary">保存并继续录入</button>
+              <button class="a-btn a-btn--primary">保存</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 屏 5 · 网点分布 ==================== -->
+      <section class="a-screen" id="screen-5">
+        <div class="a-screen-tag">屏 5 · 网点分布</div>
+        <div class="a-page-head">
+          <div>
+            <h2 class="a-page-title">网点分布</h2>
+            <p class="a-page-sub">2,684 个参考网点 · 已收集 1,143 个 · 未定位 23 条</p>
+          </div>
+          <div class="a-head-actions">
+            <button class="a-btn a-btn--ghost">
+              <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 5l-7 7 7 7"/></svg>
+              返回
+            </button>
+          </div>
+        </div>
+
+        <div class="a-toolbar a-toolbar--plain">
+          <div class="a-select-wrap a-select-wrap--w1"><select class="a-select"><option>省份：全部</option><option>北京市</option><option>江苏省</option></select></div>
+          <div class="a-select-wrap a-select-wrap--w1"><select class="a-select"><option>城市：全部</option><option>北京市</option><option>南京市</option></select></div>
+          <div class="a-select-wrap a-select-wrap--w4"><select class="a-select"><option>区县：全部</option><option>东城区</option></select></div>
+          <span class="a-toolbar-sep"></span>
+          <div class="a-seg">
+            <button class="is-on">全部</button><button>营业</button><button>投递部</button><button>主题邮局</button><button>临时邮局</button><button>假邮局</button>
+          </div>
+          <span class="a-toolbar-sep"></span>
+          <div class="a-seg"><button class="is-on">内置</button><button>OSM</button><button>高德</button></div>
+          <label class="a-searchbox a-searchbox--sm">
+            <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+            <input type="text" placeholder="关键词：邮局 / 戳号">
+          </label>
+          <button class="a-btn a-btn--secondary">
+            <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg>
+            重置视图
+          </button>
+          <label class="a-switch"><input type="checkbox" checked><i></i>含未收集网点</label>
+        </div>
+
+        <div class="a-dist">
+          <div class="a-dist-map">
+            <svg class="a-map-svg" viewBox="0 0 640 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="网点分布地图示意">
+              <path class="a-land" d="M38 194 L52 160 L74 132 L96 118 L140 92 L178 74 L214 84 L250 100 L268 128 L300 126 L330 108 L360 100 L392 92 L432 70 L470 44 L492 26 L530 40 L566 62 L606 90 L590 116 L574 140 L566 160 L540 172 L512 186 L494 200 L486 214 L492 226 L470 230 L452 232 L444 246 L456 262 L470 272 L486 284 L478 296 L486 308 L474 322 L466 338 L458 356 L452 372 L428 384 L410 392 L390 398 L364 394 L340 404 L310 406 L292 400 L272 376 L258 364 L240 352 L212 342 L186 330 L166 320 L140 306 L112 290 L88 272 L64 242 L46 214 Z"/>
+              <ellipse class="a-land" cx="382" cy="416" rx="10" ry="6"/>
+              <path class="a-land" d="M480 338 L488 342 L490 356 L484 362 L478 350 Z"/>
+              <g class="a-prov">
+                <path d="M214 84 L246 130 L250 176 L228 214 L196 232"/>
+                <path d="M268 128 L300 168 L322 210 L318 250 L300 286"/>
+                <path d="M392 92 L396 140 L412 178 L410 214"/>
+                <path d="M444 246 L420 276 L404 306 L398 340"/>
+                <path d="M300 286 L340 296 L372 316 L392 348"/>
+                <path d="M166 320 L204 300 L240 300 L272 322"/>
+                <path d="M470 272 L444 292 L420 300"/>
+                <path d="M486 214 L452 232 L420 236 L392 240"/>
+                <path d="M340 404 L352 372 L378 356 L404 340"/>
+              </g>
+              <g>
+                <circle class="a-pt" cx="166" cy="138" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="120" cy="160" r="3"/>
+                <circle class="a-pt" cx="57" cy="188" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="199" cy="301" r="3"/>
+                <circle class="a-pt" cx="299" cy="221" r="3.2"/>
+                <circle class="a-pt" cx="318" cy="227" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="341" cy="200" r="3"/>
+                <circle class="a-pt" cx="392" cy="173" r="3.2"/>
+                <circle class="a-pt" cx="374" cy="174" r="3"/>
+                <circle class="a-halo" cx="436" cy="183" r="16"/>
+                <circle class="a-ring" cx="436" cy="183" r="9"/>
+                <circle class="a-pt" cx="436" cy="183" r="4.2"/>
+                <circle class="a-pt" cx="444" cy="193" r="3.2"/>
+                <circle class="a-pt" cx="532" cy="115" r="3.2"/>
+                <circle class="a-pt" cx="520" cy="137" r="3"/>
+                <circle class="a-pt--hollow a-pt" cx="502" cy="161" r="3"/>
+                <circle class="a-pt" cx="485" cy="195" r="3.2"/>
+                <circle class="a-pt" cx="442" cy="220" r="3.2"/>
+                <circle class="a-pt" cx="474" cy="227" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="410" cy="243" r="3"/>
+                <circle class="a-pt" cx="366" cy="248" r="3.2"/>
+                <circle class="a-pt" cx="400" cy="207" r="3"/>
+                <circle class="a-pt" cx="418" cy="205" r="3.2"/>
+                <circle class="a-pt" cx="445" cy="276" r="3.2"/>
+                <circle class="a-pt" cx="459" cy="273" r="3.2"/>
+                <circle class="a-pt" cx="484" cy="284" r="3.2"/>
+                <circle class="a-pt" cx="472" cy="295" r="3.2"/>
+                <circle class="a-pt" cx="432" cy="313" r="3"/>
+                <circle class="a-pt" cx="417" cy="291" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="405" cy="319" r="3"/>
+                <circle class="a-pt" cx="463" cy="343" r="3"/>
+                <circle class="a-pt" cx="452" cy="361" r="3.2"/>
+                <circle class="a-pt" cx="408" cy="378" r="3.2"/>
+                <circle class="a-pt" cx="415" cy="384" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="362" cy="381" r="3"/>
+                <circle class="a-pt" cx="346" cy="337" r="3.2"/>
+                <circle class="a-pt" cx="308" cy="356" r="3.2"/>
+                <circle class="a-pt" cx="321" cy="289" r="3.2"/>
+                <circle class="a-pt" cx="343" cy="302" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="233" cy="181" r="3"/>
+                <circle class="a-pt--hollow a-pt" cx="235" cy="224" r="3"/>
+                <circle class="a-pt--hollow a-pt" cx="255" cy="264" r="3"/>
+                <circle class="a-pt" cx="300" cy="298" r="3"/>
+                <circle class="a-pt" cx="284" cy="334" r="3.2"/>
+                <circle class="a-pt" cx="379" cy="353" r="3.2"/>
+                <circle class="a-pt" cx="389" cy="288" r="3.2"/>
+                <circle class="a-pt" cx="444" cy="248" r="3.2"/>
+                <circle class="a-pt" cx="484" cy="211" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="477" cy="321" r="3"/>
+                <circle class="a-pt" cx="422" cy="346" r="3.2"/>
+                <circle class="a-pt--hollow a-pt" cx="507" cy="98" r="3"/>
+                <circle class="a-pt" cx="380" cy="413" r="3.2"/>
+              </g>
+              <g>
+                <text class="a-map-label" x="452" y="178">中南海邮政支局</text>
+                <text class="a-map-label" x="496" y="108">哈尔滨</text>
+                <text class="a-map-label" x="470" y="312">杭州</text>
+                <text class="a-map-label" x="424" y="400">广州</text>
+                <text class="a-map-label" x="292" y="378">昆明</text>
+                <text class="a-map-label" x="152" y="132">乌鲁木齐</text>
+              </g>
+            </svg>
+            <div class="a-dist-tools">
+              <button class="a-tool-btn" title="放大">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button class="a-tool-btn" title="缩小">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>
+              </button>
+              <button class="a-tool-btn" title="图层">
+                <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+              </button>
+            </div>
+            <div class="a-dist-legend">
+              <span><i class="a-lg-dot"></i>已收集 1,143</span>
+              <span><i class="a-lg-dot a-lg-dot--hollow"></i>未收集 1,541</span>
+              <span><i class="a-lg-dot a-dot--ring"></i>当前选中</span>
+            </div>
+            <div class="a-map-badge"><b>全国</b>· 2,684 个网点</div>
+          </div>
+
+          <div class="a-side-panel">
+            <div class="a-card">
+              <div class="a-pin-head">
+                <div class="a-pin-title">中南海邮政支局<span class="a-tag a-tag--open a-tag--flush">营业</span></div>
+                <div class="a-pin-sub">北京市 · 东城区 · 机构号 100001234</div>
+              </div>
+              <div class="a-pin-list">
+                <div class="a-pin-row"><span>邮政编码</span><span>100017</span></div>
+                <div class="a-pin-row"><span>最近盖销</span><span>2026-12-14</span></div>
+                <div class="a-pin-row"><span>戳号</span><span>京A1 · 钢戳</span></div>
+                <div class="a-pin-row"><span>记录数</span><span>7 条 · 图片 3 张</span></div>
+                <div class="a-pin-row"><span>经纬度</span><span>116.383 · 39.913</span></div>
+              </div>
+              <div class="a-card-body a-card-body--top">
+                <div class="a-thumb">
+                  <div class="a-thumb-in">
+                    <svg class="a-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+                    <span>2026-12-14 · 京A1</span>
+                  </div>
+                </div>
+                <div class="a-row-flex">
+                  <button class="a-btn a-btn--primary a-btn--sm a-btn--grow">录入该网点</button>
+                  <button class="a-btn a-btn--secondary a-btn--sm">查看档案</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="a-card">
+              <div class="a-card-head">
+                <div class="a-card-title">未定位记录</div>
+                <div class="a-card-sub">23 条</div>
+              </div>
+              <div class="a-unlocated">
+                <div class="a-unloc-row">
+                  <div class="a-minw0"><div class="a-unloc-name">虎坊桥邮政所</div><div class="a-unloc-reason">邮编缺失，无法匹配坐标</div></div>
+                  <button class="a-unloc-btn">定位</button>
+                </div>
+                <div class="a-unloc-row">
+                  <div class="a-minw0"><div class="a-unloc-name">西单北大街邮政支局</div><div class="a-unloc-reason">机构号未在参考库中</div></div>
+                  <button class="a-unloc-btn">定位</button>
+                </div>
+                <div class="a-unloc-row">
+                  <div class="a-minw0"><div class="a-unloc-name">南锣鼓巷主题邮局</div><div class="a-unloc-reason">名称重名，需人工确认</div></div>
+                  <button class="a-unloc-btn">定位</button>
+                </div>
+                <div class="a-unloc-row">
+                  <div class="a-minw0"><div class="a-unloc-name">地安门邮政所</div><div class="a-unloc-reason">已撤销，无坐标</div></div>
+                  <button class="a-unloc-btn">定位</button>
+                </div>
+                <div class="a-unloc-row">
+                  <div class="a-minw0"><div class="a-unloc-name">前门大街邮政支局</div><div class="a-unloc-reason">地址解析失败</div></div>
+                  <button class="a-unloc-btn">定位</button>
+                </div>
+                <div class="a-unloc-row a-unloc-row--more">
+                  <a class="a-link-sm" href="#screen-5">查看全部 23 条 →</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  // 仅用于「录入日戳」弹窗的显示 / 隐藏，其余全部静态
+  (function () {
+    var body = document.body;
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('[data-open-modal]')) body.classList.add('is-modal-open');
+      if (e.target.closest('[data-close]') || e.target.classList.contains('a-stage')) {
+        body.classList.remove('is-modal-open');
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') body.classList.remove('is-modal-open');
+    });
+  })();
+</script>
+</body>
+</html>

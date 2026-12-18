@@ -914,9 +914,10 @@
     { id: 'achievements', label: '成就', desc: '徽章墙、点亮地图与年度总结', keys: 'chengjiu achievements badges', run: () => click('btn-show-achievements') },
     { id: 'office-map', label: '网点分布', desc: '在地图上查看已收集网点', keys: 'fenbu map', run: () => click('btn-show-office-map') },
     { id: 'tools', label: '工具箱', desc: '机构号、条码、随机网点等', keys: 'gongjuxiang tools', run: () => click('btn-show-tools') },
-    { id: 'mail-pending', label: '待发邮件', desc: '还没发出的邮件', keys: 'daifa pending', run: () => clickPage('mail-pending') },
-    { id: 'mail-transit', label: '在途邮件', desc: '已发出、等待妥收', keys: 'zaitu transit', run: () => clickPage('mail-transit') },
-    { id: 'mail-delivered', label: '妥收邮件', desc: '已经收到的邮件', keys: 'tuoshou delivered', run: () => clickPage('mail-delivered') },
+    { id: 'mail', label: '收发邮件', desc: '待发 / 在途 / 妥收 同一页，标签切换', keys: 'shoufa youjian mail', run: () => showMail('mail') },
+    { id: 'mail-pending', label: '待发邮件', desc: '还没发出的邮件', keys: 'daifa pending', run: () => showMail('mail-pending') },
+    { id: 'mail-transit', label: '在途邮件', desc: '已发出、等待妥收', keys: 'zaitu transit', run: () => showMail('mail-transit') },
+    { id: 'mail-delivered', label: '妥收邮件', desc: '已经收到的邮件', keys: 'tuoshou delivered', run: () => showMail('mail-delivered') },
     { id: 'mail-return', label: '国际退信', desc: '寄往境外被退回的邮件', keys: 'guoji tuixin return', run: () => clickPage('mail-return') },
     { id: 'mail-query', label: '邮件查询', desc: '17TRACK 单号查询', keys: 'youjian chaxun track', run: () => clickPage('mail-query') },
     { id: 'crawler', label: '数据抓取', desc: '抓取 / 对比网点数据', keys: 'zhuashu crawler', run: () => click('btn-show-crawler') },
@@ -2154,6 +2155,15 @@
     }
     const btn = $('btn-show-' + key);
     if (btn) btn.click();
+  }
+
+  /** 邮件管理的几个视图不再各占侧边栏入口，统一交给 app.js 的 AppNav.showMail */
+  function showMail(key) {
+    if (typeof AppNav !== 'undefined' && AppNav && typeof AppNav.showMail === 'function') {
+      AppNav.showMail(key);
+      return;
+    }
+    clickPage(key);
   }
 
   function runCommand(cmd) {

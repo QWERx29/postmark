@@ -18,12 +18,19 @@
  *   fromPlace: string,   // 寄出地
  *   toPlace: string,     // 寄达地
  *   content: string,     // 内容
+ *   wishId: string,      // 关联的愿望清单 id（求戳信，可空）
  *   createdAt: string,   // ISO 时间戳
  *   updatedAt: string    // ISO 时间戳
  * }
  */
 
 const MAIL_STORE_KEY = 'postmark_mail_items';
+/** 回收站：软删除的邮件（保留 30 天，可恢复） */
+const MAIL_TRASH_KEY = 'postmark_trash_mails';
+/** 自动清理计数：已妥收且寄出超过保留期的邮件被删除后，只留下累计条数 */
+const MAIL_ARCHIVE_KEY = 'postmark_mail_archive';
+/** 妥收邮件的保留天数：寄出日期超过这么多天即自动删除（只保留计数） */
+const MAIL_DELIVERED_KEEP_DAYS = 60;
 
 const MailStore = {
 
@@ -84,6 +91,9 @@ const MailStore = {
     r.fromPlace = r.fromPlace || '';
     r.toPlace = r.toPlace || '';
     r.content = r.content || '';
+    // wishId 会被拼进 data-* 属性：只接受字母数字与 _-，其余一律当作没有关联
+    const wishId = String(r.wishId == null ? '' : r.wishId).trim();
+    r.wishId = /^[A-Za-z0-9_-]+$/.test(wishId) ? wishId : '';
     r.createdAt = r.createdAt || new Date().toISOString();
     r.updatedAt = r.updatedAt || r.createdAt;
     return r;
@@ -115,6 +125,15 @@ const MailStore = {
 
   getById(id) {
     return this._load().find(r => r.id === id) || null;
+  },
+
+  /** 某条愿望关联的邮件（按发出日期取最新一封；没有关联返回 null） */
+  findByWishId(wishId) {
+    const id = String(wishId == null ? '' : wishId).trim();
+    if (!id) return null;
+    const list = this._load().filter(r => r.wishId === id);
+    if (list.length === 0) return null;
+    return list.sort((a, b) => String(b.sendDate || '').localeCompare(String(a.sendDate || '')))[0];
   },
 
   /** 某状态下的条数（侧边栏角标等可用） */
@@ -165,11 +184,20 @@ const MailStore = {
     return this.update(id, { status });
   },
 
-  /** 删除记录 */
+  /** 删除记录（先移入回收站，30 天内可在「数据安全 → 回收站」恢复） */
   remove(id) {
     const list = this._load();
     const idx = list.findIndex(r => r.id === id);
     if (idx === -1) return false;
+    const rec = list[idx];
+    // 先移入回收站：删错了 30 天内还能从「数据安全 → 回收站」恢复
+    if (this._trashBin) {
+      try {
+        this._trashBin.add(rec);
+      } catch (e) {
+        console.warn('[MailStore] 记录未能写入回收站:', e);
+      }
+    }
     list.splice(idx, 1);
     this._save(list);
     this._notifyChange();
@@ -180,6 +208,67 @@ const MailStore = {
   clear() {
     localStorage.removeItem(MAIL_STORE_KEY);
     this._notifyChange();
+  },
+
+  // ==========================================================
+  // 妥收邮件自动清理（只保留计数）
+  // ==========================================================
+  /** 保留天数（寄出日期超过该天数即清理） */
+  DELIVERED_KEEP_DAYS: MAIL_DELIVERED_KEEP_DAYS,
+
+  /** 已自动清理的妥收邮件累计条数（旧数据 / 损坏时按 0 处理） */
+  archivedCount() {
+    try {
+      const n = Number(localStorage.getItem(MAIL_ARCHIVE_KEY));
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    } catch (e) {
+      return 0;
+    }
+  },
+
+  /** 本地日期距今天数（忽略时分秒）；日期无效返回 null */
+  _daysSince(dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+    if (!m) return null;
+    const start = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (Number.isNaN(start.getTime())) return null;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.floor((today - start) / 86400000);
+  },
+
+  /**
+   * 清理已妥收且寄出超过 60 天的邮件：直接从主表删除（不进回收站），
+   * 累计清理条数写入 MAIL_ARCHIVE_KEY。只处理 status=delivered 且
+   * sendDate 可解析为 YYYY-MM-DD 的记录；待发 / 在途 / 日期无效的一律保留。
+   * @returns {number} 本次清理条数（0 表示没有变化，不触发通知）
+   */
+  purgeExpiredDelivered() {
+    const list = this._load();
+    const kept = [];
+    const removedIds = [];
+    list.forEach((r) => {
+      if (r.status === 'delivered') {
+        const days = this._daysSince(r.sendDate);
+        if (days != null && days > MAIL_DELIVERED_KEEP_DAYS) { removedIds.push(r.id); return; }
+      }
+      kept.push(r);
+    });
+    if (removedIds.length === 0) return 0;
+    this._save(kept);
+    try {
+      localStorage.setItem(MAIL_ARCHIVE_KEY, String(this.archivedCount() + removedIds.length));
+    } catch (e) {
+      console.warn('[MailStore] 清理计数写入失败:', e);
+    }
+    // 清掉愿望上指向被清理邮件的 mailId，避免留下悬空关联
+    if (typeof WishStore !== 'undefined' && typeof WishStore.unlinkMail === 'function') {
+      removedIds.forEach((id) => {
+        try { WishStore.unlinkMail(id); } catch (e) { /* 愿望侧清理失败不影响清理本身 */ }
+      });
+    }
+    this._notifyChange();
+    return removedIds.length;
   },
 
   /**
@@ -209,3 +298,8 @@ const MailStore = {
     });
   },
 };
+
+// 回收站：getTrash / trashCount / restore / purgeTrash / emptyTrash / replaceTrash
+if (typeof attachTrash === 'function') {
+  attachTrash(MailStore, { key: MAIL_TRASH_KEY, name: 'MailStore' });
+}

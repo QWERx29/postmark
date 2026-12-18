@@ -41,6 +41,7 @@ const Postal = require('./postal');
 const PostalBase = require('./postal/base-updater');
 const Uprins = require('./uprins');
 const OrgCode = require('./orgcode');
+const OutputClean = require('./output-clean');
 
 // ---- 常量 ----
 const DEFAULT_HOST = '127.0.0.1';
@@ -52,7 +53,7 @@ const DEFAULT_PORT = 19876;
  * 编码好的图片只能通过它交给服务端写盘。
  */
 const POST_ROUTES = [
-  '/api/crawl/start', '/api/crawl/cancel',
+  '/api/crawl/start', '/api/crawl/cancel', '/api/crawl/output-cleanup',
   '/api/postal/crawl/start',
   '/api/postal/apply-base',
   '/api/images/save', '/api/images/delete', '/api/images/migrate-legacy',
@@ -840,6 +841,28 @@ function createRequestHandler(paths) {
           return sendJson(res, 200, CrawlerEngine.PROVINCES);
         }
 
+        // 清理 output 过期文件: body { apply:false } 只预览，{ apply:true } 才删除
+        if (urlPath === '/api/crawl/output-cleanup') {
+          const body = await readJsonBody(req);
+          if (CrawlerEngine.hasAnyRunningJob() || postalRunningJob) {
+            return sendJson(res, 409, {
+              error: '有采集或对比作业正在运行，请等待结束后再清理过期文件',
+            });
+          }
+          const dir = resolveOutputDir();
+          const prefixes = new Set([
+            ...CrawlerEngine.PROVINCES.map((p) => `post${p.abbr}`),
+            ...CrawlerEngine.PROVINCES.map((p) => `spb${p.abbr}`),
+            ...Postal.SITES.map((s) => s.prefix),
+          ]);
+          if (body.apply === true) {
+            const result = OutputClean.clean(dir, new Date(), prefixes);
+            console.log(`[Postmark] output 过期文件清理：删除 ${result.total} 个，失败 ${result.failed.length} 个`);
+            return sendJson(res, 200, { ok: true, applied: true, ...result });
+          }
+          return sendJson(res, 200, { ok: true, applied: false, ...OutputClean.scan(dir, new Date(), prefixes) });
+        }
+
         // 启动作业: body { kind: 'crawl'|'compare'|'apply-base'|'cross', ... }
         if (urlPath === '/api/crawl/start') {
           const body = await readJsonBody(req);
@@ -895,7 +918,7 @@ function createRequestHandler(paths) {
 
     // ---------- 备份 / 恢复 / 自动快照 ----------
     // 记录在 localStorage（渲染层），图片在磁盘（服务端）。整包备份必须由服务端
-    // 把两者合到一个 zip 里；恢复时图片也由服务端落盘，前端只负责写回四张表。
+    // 把两者合到一个 zip 里；恢复时图片也由服务端落盘，前端只负责写回六张表。
     if (urlPath.startsWith('/api/backup/')) {
       try {
         // 备份文件列表（output/backup 下的 .zip 与 .json）
@@ -903,12 +926,12 @@ function createRequestHandler(paths) {
           return sendJson(res, 200, Backup.listBackups());
         }
 
-        // 自动快照：只写四表 JSON，体积小、可以每次启动都跑
+        // 自动快照：只写数据表 JSON，体积小、可以每次启动都跑
         if (urlPath === '/api/backup/snapshot') {
           const body = await readJsonBody(req, 128 * 1024 * 1024);
           const tables = Backup.normalizeTables(body.tables);
           const counts = Backup.countsOf(tables);
-          if (counts.records + counts.meters + counts.mails + counts.returns === 0) {
+          if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes === 0) {
             return sendJson(res, 400, { error: '当前没有可保存的数据' });
           }
           const result = Backup.writeSnapshot(tables, {
@@ -918,7 +941,7 @@ function createRequestHandler(paths) {
           return sendJson(res, 200, { ok: true, ...result });
         }
 
-        // 完整备份包：四表 + 图片（当前目录 + 旧目录）
+        // 完整备份包：六表 + 图片（当前目录 + 旧目录）
         if (urlPath === '/api/backup/create') {
           const body = await readJsonBody(req, 128 * 1024 * 1024);
           const result = Backup.createPackage(body.tables, {

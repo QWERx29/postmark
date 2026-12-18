@@ -13,7 +13,6 @@
   // ============================================================
   const loadingEl = $('loading-overlay');
   const btnBack = $('btn-zoom-back');
-  const breadcrumb = $('breadcrumb');
   const mapTitle = $('map-title');
 
   // ============================================================
@@ -101,15 +100,20 @@
   const SIDEBAR_KEY = 'postmark_sidebar_collapsed';
   const appShell = $('app-shell');
   const btnSidebarToggle = $('btn-sidebar-toggle');
-  const navItems = Array.from(document.querySelectorAll('#sidebar .nav-item'));
+  // 组内页面按钮都带 data-page，参与高亮；分组标题没有 data-page，不参与
+  const navItems = Array.from(document.querySelectorAll('#sidebar .nav-item[data-page]'));
   const postalNavToggle = $('btn-toggle-postal');
   const postalSubnav = $('postal-subnav');
 
-  /** 港澳台网点默认折叠；父项与普通 nav-item 同款，点击展开/收起子项 */
+  /** 侧边栏可折叠二级导航（港澳台网点）默认收起；父项与普通 nav-item 同款 */
+  function setNavExpanded(toggle, subnav, expanded) {
+    if (!toggle || !subnav) return;
+    toggle.setAttribute('aria-expanded', String(!!expanded));
+    subnav.hidden = !expanded;
+  }
+
   function setPostalNavExpanded(expanded) {
-    if (!postalNavToggle || !postalSubnav) return;
-    postalNavToggle.setAttribute('aria-expanded', String(!!expanded));
-    postalSubnav.hidden = !expanded;
+    setNavExpanded(postalNavToggle, postalSubnav, expanded);
   }
 
   /** 折叠状态只落在 #app-shell 的类上，布局与动画都在 CSS 里 */
@@ -117,6 +121,8 @@
     appShell.classList.toggle('sidebar-collapsed', collapsed);
     btnSidebarToggle.setAttribute('aria-expanded', String(!collapsed));
     btnSidebarToggle.title = collapsed ? '展开侧边栏' : '折叠侧边栏';
+    // 通知分组折叠逻辑：折叠态与展开态的 aria-expanded 含义不同（flyout vs 组内列表）
+    document.dispatchEvent(new CustomEvent('postmark-sidebar-toggled'));
     if (persist) {
       try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式忽略 */ }
     }
@@ -135,10 +141,134 @@
     // 窄屏默认折叠，否则抽屉会直接盖住内容
     const collapsed = stored === null ? window.innerWidth <= 900 : stored === '1';
     setSidebarCollapsed(collapsed, false);
-    // 港澳台网点二级菜单默认收起
+    // 二级菜单默认收起（港澳台网点）
     setPostalNavExpanded(false);
     // 启动即地图总览
     setActiveNav('overview');
+  })();
+
+  /**
+   * 侧边栏分组：点标题展开 / 收起，展开状态写进 localStorage。
+   * 子项常驻可见（收起时整块 hidden），切换页面不会把组收回去——
+   * 只有用户自己点标题才会变。窄屏折叠整个侧边栏走的是另一套类。
+   *
+   * 宽屏折叠后侧边栏变成 56px 图标栏，组内页面改由 flyout 承载：
+   * 悬停 / 键盘聚焦由 CSS 管，触屏没有 hover，靠点标题加 .open 固定住。
+   * 两种情况都要处理，所以点击时先看侧边栏是否处于折叠态。
+   */
+  const NAV_GROUP_KEY = 'postmark_nav_groups';
+
+  (function initNavGroups() {
+    const toggles = Array.from(document.querySelectorAll('#sidebar .nav-group-toggle'));
+    if (!toggles.length) return;
+
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(NAV_GROUP_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+
+    /** 宽屏折叠 = 56px 图标栏；窄屏折叠是抽屉移出视口，不参与 flyout 逻辑 */
+    const isRailMode = () => appShell.classList.contains('sidebar-collapsed')
+      && window.matchMedia('(min-width: 901px)').matches;
+
+    const closeAllFlyouts = except => {
+      document.querySelectorAll('#sidebar .nav-group').forEach(group => {
+        if (group === except) return;
+        group.classList.remove('open');
+      });
+    };
+
+    const persist = () => {
+      const state = {};
+      toggles.forEach(toggle => {
+        const body = document.getElementById(toggle.getAttribute('aria-controls'));
+        if (body) state[body.id] = !body.hidden;
+      });
+      try { localStorage.setItem(NAV_GROUP_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
+    };
+
+    /**
+     * 图标栏里所有组的面板都由 CSS 的 :hover / .open 控制显隐，
+     * 不能留着 hidden 属性（[hidden] 会跟 hover 规则打架，也误导读屏）。
+     * 回到展开态时再按用户存下的状态恢复。
+     */
+    const applyBodies = () => {
+      const rail = isRailMode();
+      toggles.forEach(toggle => {
+        const body = document.getElementById(toggle.getAttribute('aria-controls'));
+        if (!body) return;
+        if (rail) {
+          body.hidden = false;
+          return;
+        }
+        const open = Object.prototype.hasOwnProperty.call(saved, body.id)
+          ? saved[body.id] !== false
+          : true;
+        body.hidden = !open;
+      });
+    };
+
+    toggles.forEach(toggle => {
+      const body = document.getElementById(toggle.getAttribute('aria-controls'));
+      if (!body) return;
+      const group = toggle.parentElement;
+      toggle.addEventListener('click', (event) => {
+        if (isRailMode()) {
+          // 图标栏里点标题 = 开合这个组的 flyout，不动展开状态
+          event.stopPropagation();
+          const open = !group.classList.contains('open');
+          closeAllFlyouts(group);
+          group.classList.toggle('open', open);
+          toggle.setAttribute('aria-expanded', String(open));
+          // 收起时移开焦点，否则 :focus-within 会继续把面板撑开，点击看起来没反应
+          if (!open) toggle.blur();
+          return;
+        }
+        const open = body.hidden;
+        body.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+        saved[body.id] = open;
+        persist();
+      });
+
+      // 选中 flyout 里的页面后收起面板；焦点留在按钮上会让 :focus-within 继续撑开
+      body.addEventListener('click', (event) => {
+        const item = event.target.closest('.nav-item');
+        if (!item || item.classList.contains('nav-parent')) return;
+        // 只有图标栏的 flyout 需要收；展开态下 aria-expanded 表示组是否展开，不能动
+        if (!isRailMode()) return;
+        group.classList.remove('open');
+        toggle.setAttribute('aria-expanded', 'false');
+        item.blur();
+      });
+    });
+
+    // 点到侧边栏以外就收起固定住的 flyout
+    document.addEventListener('pointerdown', (event) => {
+      if (!event.target.closest('#sidebar')) closeAllFlyouts(null);
+    });
+
+    // 折叠 / 展开切换后 flyout 状态要清掉，否则重新展开时 aria-expanded 会停在错误值
+    const syncAria = () => {
+      closeAllFlyouts(null);
+      applyBodies();
+      toggles.forEach(toggle => {
+        // 图标栏里 aria-expanded 表示 flyout 是否打开，刚同步时一定是关着的
+        if (isRailMode()) {
+          toggle.setAttribute('aria-expanded', 'false');
+          return;
+        }
+        const body = document.getElementById(toggle.getAttribute('aria-controls'));
+        if (body) toggle.setAttribute('aria-expanded', String(!body.hidden));
+      });
+    };
+    document.addEventListener('postmark-sidebar-toggled', syncAria);
+    // initSidebar 在本函数之前跑，启动时若侧边栏是折叠态，事件已经发过了，这里补一次
+    syncAria();
+
+    // 跨过 900px 断点时折叠态的含义会变（抽屉 ↔ 图标栏），hidden 与 aria 都要重算
+    const mq = window.matchMedia('(min-width: 901px)');
+    const onBreakpoint = () => syncAria();
+    if (mq.addEventListener) mq.addEventListener('change', onBreakpoint);
+    else if (mq.addListener) mq.addListener(onBreakpoint);
   })();
 
   // ============================================================
@@ -174,6 +304,23 @@
     }
   }
 
+  /** 侧边栏「愿望清单」红点：待寄 / 已寄超期条数 */
+  function updateWishBadge() {
+    const badge = $('wish-nav-badge');
+    if (!badge) return;
+    let n = 0;
+    try {
+      n = (typeof WishStore !== 'undefined' && typeof WishStore.stats === 'function')
+        ? WishStore.stats().overdueTotal
+        : 0;
+    } catch (e) {
+      n = 0;
+    }
+    badge.hidden = n === 0;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.title = `${n} 条求戳超期（待寄 > 30 天 / 已寄 > 60 天）`;
+  }
+
   navItems.forEach((el) => {
     el.addEventListener('click', () => {
       // 点到其它导航项时收起关于页；关于项自己由下面的监听打开
@@ -201,7 +348,11 @@
 
   if (postalNavToggle && postalSubnav) {
     postalNavToggle.addEventListener('click', () => {
-      setPostalNavExpanded(postalNavToggle.getAttribute('aria-expanded') !== 'true');
+      setNavExpanded(
+        postalNavToggle,
+        postalSubnav,
+        postalNavToggle.getAttribute('aria-expanded') !== 'true'
+      );
     });
   }
 
@@ -217,52 +368,11 @@
   });
 
   // ============================================================
-  // 面包屑 / 地图标题 / 返回按钮
+  // 地图标题 / 返回按钮
   // ============================================================
   function showMapMessage(message) {
     if (typeof showToast === 'function') showToast(message, 'info');
     else console.info('[Map]', message);
-  }
-
-  function updateBreadcrumb(state) {
-    const parts = [{ level: 'nation', label: '全国' }];
-    if (state.province) {
-      parts.push({ level: 'province', label: state.province.name, adcode: state.province.adcode });
-    }
-    if (state.city) {
-      parts.push({ level: 'city', label: state.city.name, adcode: state.city.adcode });
-    }
-
-    breadcrumb.innerHTML = parts.map((part, index) => {
-      const active = index === parts.length - 1 ? ' active' : '';
-      const attrs = [
-        `data-level="${part.level}"`,
-        part.adcode != null ? `data-adcode="${part.adcode}"` : '',
-        part.level === 'city' && state.province
-          ? `data-province-adcode="${state.province.adcode}"`
-          : '',
-      ].filter(Boolean).join(' ');
-      return `<span class="crumb${active}" ${attrs}>${part.label}</span>`;
-    }).join('<span class="sep">›</span>');
-
-    breadcrumb.querySelectorAll('.crumb[data-level]').forEach((el) => {
-      if (el.classList.contains('active')) return;
-      el.addEventListener('click', async () => {
-        const level = el.dataset.level;
-        if (level === 'nation') {
-          await MapView.backToNation();
-        } else if (level === 'province') {
-          const ok = await MapView.drillToProvince(Number(el.dataset.adcode));
-          if (!ok) showMapMessage('该省暂无地图数据');
-        } else if (level === 'city') {
-          const ok = await MapView.drillToCity(
-            Number(el.dataset.provinceAdcode),
-            Number(el.dataset.adcode)
-          );
-          if (!ok) showMapMessage('该市暂无下级区县边界');
-        }
-      });
-    });
   }
 
   function updateMapChrome(state) {
@@ -272,8 +382,6 @@
     mapTitle.textContent = name
       ? `${name} — 邮局日戳收集进度`
       : '全国邮局日戳收集进度';
-
-    updateBreadcrumb(state);
 
     if (state.level === 'nation') {
       btnBack.disabled = true;
@@ -360,7 +468,7 @@
     if (recordsPageOpen) renderRecordsTable(recordsSearch.value);
     // 新增/修改记录后，港澳台查询页的「已收集」标绿要立即跟着变
     if (postalSearchPageOpen && typeof PostalPage !== 'undefined') PostalPage.refreshSearch();
-    // 成就：四张表任一变化都排一次评估（内部 debounce 300ms）
+    // 成就：任一张表变化都排一次评估（内部 debounce 300ms）
     if (typeof Achievements !== 'undefined') Achievements.scheduleEvaluate();
   });
 
@@ -377,6 +485,13 @@
   }
   if (typeof ReturnStore !== 'undefined' && typeof ReturnStore.onChange === 'function') {
     ReturnStore.onChange(onAuxTableChanged);
+  }
+  // 愿望清单：统计页的求戳漏斗与徽章都读这张表
+  if (typeof WishStore !== 'undefined' && typeof WishStore.onChange === 'function') {
+    WishStore.onChange(() => {
+      onAuxTableChanged();
+      updateWishBadge();
+    });
   }
 
   // 港澳台抓取完成/重新载入后，首页排名表的「总计」要跟着变
@@ -436,6 +551,7 @@
   let statisticsPageOpen = false;
   let maintenancePageOpen = false;
   let officeMapPageOpen = false;
+  let tripPageOpen = false;
   let wishlistPageOpen = false;
   const toolsPage = $('tools-page');
   const poSearchPage = $('po-search-page');
@@ -448,6 +564,7 @@
   const statisticsPage = $('statistics-page');
   const maintenancePage = $('maintenance-page');
   const officeMapPage = $('office-map-page');
+  const tripPage = $('trip-page');
   const wishlistPage = $('wishlist-page');
   const mailPageTitle = $('mail-page-title');
   const mailPlaceholderTitle = $('mail-placeholder-title');
@@ -460,8 +577,8 @@
   const btnMailQueryDelivered = $('btn-mail-query-delivered');
   const recordsPage = $('records-page');
   const recordsTbody = $('records-tbody');
-  const recordsTbodyScroll = $('records-tbody-scroll');
-  const recordsCount = $('records-count');
+  // 表头表体已合成一张表，滚动容器改成外层 wrapper（表头 sticky 吸顶）
+  const recordsTbodyScroll = $('records-table-wrapper');
   const recordsSearch = $('f-records-search');
   const recordsProvince = $('f-records-province');
   const recordsCity = $('f-records-city');
@@ -482,6 +599,7 @@
   const rfHasPhotos = $('rf-has-photos');
   const rfHasMeter = $('rf-has-meter');
   const rfHasScenic = $('rf-has-scenic');
+  const rfGroup = $('rf-group');
   /** 「全部记录」每页条数（分页展示，不再累加） */
   const RECORDS_PAGE_SIZE = 20;
   let recordsPageNo = 1;
@@ -491,6 +609,10 @@
   let filterProvince = '';
   let filterCity = '';
   let filterDistrict = '';
+  /** 当前汇总视图的分组（点击汇总行时按索引取回，避免把省名塞进 HTML 属性） */
+  let recordsGroupsCache = [];
+  /** 汇总视图最多画多少行，县级分组可能上千组 */
+  const RECORDS_GROUP_MAX_ROWS = 300;
   /** 排序：created | cancel | office | inst；方向 asc | desc */
   let recordsSortKey = 'created';
   let recordsSortDir = 'desc';
@@ -502,6 +624,11 @@
     hasPhotos: false,
     hasMeter: false,
     hasScenic: false,
+    /**
+     * 列表汇总视图：'' | province | city | district。
+     * 只改变列表怎么渲染，不参与记录过滤；概览卡的「覆盖省级 / 地级 / 县级」用它下钻。
+     */
+    group: '',
   };
   const RECORDS_SORT_PREF_KEY = 'postmark_records_sort';
   /** 邮局类型 / 状态 → 中文（列表搜索与导出共用） */
@@ -513,6 +640,26 @@
     temporary: '临时邮局',
     fake: '假邮局',
   };
+  /**
+   * 「全部记录」列表里的状态小标签：营业（含未填状态）不贴，其余状态在邮局名后
+   * 贴一个与「假邮局」同形的小标签；颜色见 css/style.css 的 .rec-status-tag.is-*。
+   * 标签文字取 RECORD_STATUS_LABEL，这里只补悬停说明。
+   */
+  const RECORD_STATUS_TAG_TITLE = {
+    delivery: '投递部：只办理投递，不办理营业',
+    closed: '已撤销：该网点已经撤并',
+    themed: '主题邮局：设在景区、以主题文化为特色',
+    temporary: '临时邮局：临时设立、有使用期限的网点',
+    fake: '仍在营业，但不在网点参考库',
+  };
+
+  /** 列表用状态标签 HTML；营业或未知状态返回空串 */
+  function recordStatusTag(status) {
+    const key = status || 'open';
+    const title = RECORD_STATUS_TAG_TITLE[key];
+    if (!title) return '';
+    return `<span class="rec-status-tag is-${key}" title="${escAttr(title)}">${RECORD_STATUS_LABEL[key]}</span>`;
+  }
   const batchOverlay = $('batch-overlay');
   const batchCountLabel = $('batch-count-label');
 
@@ -542,6 +689,7 @@
   }
 
   function showRecordsPage() {
+    if (tripPageOpen) hideTripPage();
     recordsPageOpen = true;
     // 收起其它页面（侧边栏随时可点，这里必须保证同一时刻只有一个页面）
     if (statisticsPageOpen) hideStatisticsPage();
@@ -700,6 +848,8 @@
       filterProvince || filterCity || filterDistrict
       || String(recordsSearch.value || '').trim()
       || advancedFilterCount() > 0
+      // 汇总视图也算「当前视图不是默认状态」，让「清除筛选」能一键回到明细列表
+      || advancedFilter.group
     );
   }
 
@@ -717,7 +867,7 @@
       recordsFilterBadge.textContent = advCount;
       recordsFilterBadge.title = `已启用 ${advCount} 项高级筛选`;
     }
-    if (btnRecordsAdvanced) btnRecordsAdvanced.classList.toggle('is-active', advCount > 0);
+    if (btnRecordsAdvanced) btnRecordsAdvanced.classList.toggle('is-active', advCount > 0 || Boolean(advancedFilter.group));
     if (btnRecordsFilterClear) btnRecordsFilterClear.hidden = !hasAnyRecordFilter();
   }
 
@@ -785,14 +935,174 @@
     });
   }
 
+  // ---- 汇总视图（按省 / 市 / 县分组） ----
+  /**
+   * 把筛选后的记录按省 / 市 / 县聚合。
+   * 与概览卡口径一致：省 / 市 / 县各自去重后的数量，所以「按省汇总」的行数
+   * 就是「覆盖省级」那个数字（未填写省份的记录单独归一组，不下钻）。
+   *
+   * @param {Array} list  已按当前筛选条件过滤的记录
+   * @param {string} mode province | city | district
+   * @returns {Array<{label:string, province:string, city:string, district:string,
+   *                  count:number, officeCount:number}>}
+   */
+  function buildRecordGroups(list, mode) {
+    const map = new Map();
+
+    list.forEach((r) => {
+      const province = String(r.province || '');
+      const city = String(r.city || '');
+      const district = String(r.district || '');
+
+      let key;
+      let label;
+      let groupProvince = province;
+      let groupCity = '';
+      let groupDistrict = '';
+      if (mode === 'city') {
+        key = [province, city].join('|');
+        label = [province, city].filter(Boolean).join(' · ');
+        groupCity = city;
+      } else if (mode === 'district') {
+        key = [province, city, district].join('|');
+        label = [province, city, district].filter(Boolean).join(' · ');
+        groupCity = city;
+        groupDistrict = district;
+      } else {
+        key = province;
+        label = province;
+      }
+
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          label: label || '未填写',
+          province: groupProvince,
+          city: groupCity,
+          district: groupDistrict,
+          count: 0,
+          offices: new Set(),
+        };
+        map.set(key, group);
+      }
+      group.count += 1;
+      const office = String(r.postOffice || '');
+      if (office) group.offices.add(office);
+    });
+
+    return Array.from(map.values())
+      .map((g) => ({
+        label: g.label,
+        province: g.province,
+        city: g.city,
+        district: g.district,
+        count: g.count,
+        officeCount: g.offices.size,
+      }))
+      .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label, 'zh-Hans-CN'));
+  }
+
+  /**
+   * 渲染汇总视图：一行一组（名称 / 占比条 / 条数 / 网点数），点行下钻到明细。
+   * 分页条在这里改成组数汇总，翻页按钮禁用（分组不翻页）。
+   */
+  function renderRecordsGroups(filtered) {
+    const groups = buildRecordGroups(filtered, advancedFilter.group);
+    recordsGroupsCache = groups;
+
+    const selectAll = $('select-all');
+    if (selectAll) selectAll.checked = false;
+
+    if (!groups.length) {
+      const wrapper = $('records-table-wrapper');
+      if (wrapper) wrapper.style.removeProperty('--records-row-h');
+      recordsTbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--text-5);padding:20px;">暂无记录</td></tr>`;
+      if (recordsPager) recordsPager.hidden = true;
+      updateBatchBar();
+      return;
+    }
+
+    const maxCount = groups.reduce((max, g) => Math.max(max, g.count), 1);
+    const shown = groups.slice(0, RECORDS_GROUP_MAX_ROWS);
+
+    recordsTbody.innerHTML = shown.map((g, i) => {
+      const drillable = Boolean(g.province || g.city || g.district);
+      const pct = Math.max(2, Math.round(g.count / maxCount * 100));
+      return `<tr class="rec-group-row${drillable ? '' : ' is-static'}"
+          data-group-index="${i}"${drillable ? ' tabindex="0"' : ''}
+          title="${drillable ? `查看 ${escAttr(g.label)} 的 ${g.count} 条记录` : `${escAttr(g.label)}：没有可用的省 / 市 / 县，无法筛选`}">
+        <td colspan="9">
+          <div class="rec-group-cell">
+            <span class="rec-group-name">${escHtml(g.label)}</span>
+            <span class="rec-group-bar"><i style="width:${pct}%"></i></span>
+            <span class="rec-group-count">${g.count} 条</span>
+            <span class="rec-group-sub">${g.officeCount} 个网点</span>
+            <span class="rec-group-go">查看 →</span>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+
+    if (groups.length > shown.length) {
+      recordsTbody.innerHTML += `<tr class="rec-group-more"><td colspan="9">
+        还有 ${groups.length - shown.length} 组未显示，请先用省 / 市 / 县或关键字缩小范围
+      </td></tr>`;
+    }
+
+    recordsTbody.querySelectorAll('.rec-group-row').forEach((tr) => {
+      if (tr.classList.contains('is-static')) return;
+      const group = recordsGroupsCache[Number(tr.dataset.groupIndex)];
+      if (!group) return;
+      const drill = () => drillIntoRecordGroup(group);
+      tr.addEventListener('click', drill);
+      tr.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        e.preventDefault();
+        drill();
+      });
+    });
+
+    if (recordsPager) recordsPager.hidden = false;
+    if (recordsPagerInfo) {
+      recordsPagerInfo.textContent = `${groups.length} 组 · 共 ${filtered.length} 条记录 · 点击行查看明细`;
+    }
+    recordsTotalPages = 1;
+    if (btnRecordsPrev) btnRecordsPrev.disabled = true;
+    if (btnRecordsNext) btnRecordsNext.disabled = true;
+    updateBatchBar();
+    if (recordsTbodyScroll) recordsTbodyScroll.scrollTop = 0;
+  }
+
+  /** 点汇总行：收起汇总视图，把省 / 市 / 县筛选设成该组，直接看明细 */
+  function drillIntoRecordGroup(group) {
+    if (!group) return;
+    filterProvince = group.province || '';
+    filterCity = group.city || '';
+    filterDistrict = group.district || '';
+    advancedFilter.group = '';
+    if (rfGroup) rfGroup.value = '';
+    if (recordsProvince) recordsProvince.value = filterProvince;
+    populateRecordsCity();
+    populateRecordsDistrict();
+    renderRecordsTable(recordsSearch.value.trim(), { reset: true });
+  }
+
   function renderRecordsTable(filter, options) {
     const opts = options || {};
     if (opts.reset) recordsPageNo = 1;
 
     const all = RecordStore.getAll();
     const filtered = sortRecords(filterRecords(all, filter));
-    recordsCount.textContent = `共 ${all.length} 条记录`;
     renderRecordsFilterUI();
+    const tableWrapper = $('records-table-wrapper');
+    if (tableWrapper) tableWrapper.classList.toggle('is-grouped', Boolean(advancedFilter.group));
+
+    // 汇总视图：不列记录，只列分组与条数，点行看明细
+    if (advancedFilter.group) {
+      if (tableWrapper) tableWrapper.style.removeProperty('--records-row-h');
+      renderRecordsGroups(filtered);
+      return;
+    }
 
     const selectedIds = new Set(getSelectedIds());
     const COLSPAN = 9;
@@ -804,6 +1114,7 @@
     const visible = filtered.slice(start, start + RECORDS_PAGE_SIZE);
 
     if (total === 0) {
+      if (tableWrapper) tableWrapper.style.removeProperty('--records-row-h');
       recordsTbody.innerHTML = `<tr><td colspan="${COLSPAN}" style="text-align:center;color:var(--text-5);padding:20px;">暂无记录</td></tr>`;
       renderRecordsPager(1, 1, 0);
       updateBatchBar();
@@ -812,15 +1123,13 @@
     }
 
     recordsTbody.innerHTML = visible.map(r => `
-      <tr${(r.status || 'open') === 'closed' ? ' class="is-closed"' : ''}>
+      <tr class="rec-row">
         <td style="width:32px;"><input type="checkbox" class="rec-select" data-id="${r.id}"${selectedIds.has(r.id) ? ' checked' : ''}></td>
         <td style="width:110px;font-family:monospace;font-size:11px;">${escHtml(r.institutionCode || '')}</td>
         <td style="width:150px;">${escHtml(r.province)}</td>
         <td style="width:150px;">${escHtml(r.city)}</td>
         <td style="width:150px;">${escHtml(r.district || '')}</td>
-        <td>${escHtml(r.postOffice)}${(r.status || 'open') === 'fake'
-          ? '<span class="rec-status-tag is-fake" title="仍在营业，但不在网点参考库">假邮局</span>'
-          : ''}</td>
+        <td>${escHtml(r.postOffice)}${recordStatusTag(r.status)}</td>
         <td style="width:140px;">${fmtCancelDate(r.cancelDate)}</td>
         <td style="width:140px;">${escHtml(RecordStore.formatStampNumbers(r)) || '-'}</td>
         <td style="width:100px;" class="rec-actions">
@@ -839,7 +1148,10 @@
     // 详情按钮（弹窗：照片 / 机戳字段）
     recordsTbody.querySelectorAll('.btn-detail').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (typeof RecordDetail !== 'undefined') RecordDetail.open(btn.dataset.id);
+        // 带上当前筛选 / 排序的 id 序列：详情里可以 ← / → 上下条翻
+        if (typeof RecordDetail !== 'undefined') {
+          RecordDetail.open(btn.dataset.id, { nav: currentRecordIdList });
+        }
       });
     });
 
@@ -870,9 +1182,70 @@
 
     renderRecordsPager(recordsPageNo, totalPages, total);
     updateBatchBar();
+    scheduleRecordsRowFit();
 
     // 筛选 / 搜索变化或翻页时回到列表顶部
     if ((opts.reset || opts.scrollTop) && recordsTbodyScroll) recordsTbodyScroll.scrollTop = 0;
+  }
+
+  /**
+   * 当前「全部记录」筛选 + 排序后的 id 序列。
+   * 详情弹窗的「上一条 / 下一条」每次现算，改完 / 删完记录也不会用到过期序列。
+   */
+  function currentRecordIdList() {
+    return sortRecords(filterRecords(RecordStore.getAll(), recordsSearch.value.trim()))
+      .map((r) => r.id);
+  }
+
+  // ============================================================
+  // 「全部记录」行高自适应：一页 20 行正好铺满表格容器
+  // ------------------------------------------------------------
+  // 表格容器（#records-table-wrapper）撑满页面剩余高度。正常渲染后按
+  // 「容器高度 - 表头高度」均分给满页的 RECORDS_PAGE_SIZE 行，写进
+  // --records-row-h，由 css/style.css 的 #records-tbody tr.rec-row > td 应用。
+  // 分母固定用满页条数，不按当前页实际行数：翻到最后一页只剩几行时
+  // 行高与前面各页保持一致，不会被拉得特别高。
+  // 不写死像素：窗口变矮时行高跟着收，低过默认行高就不再压，退回滚动。
+  // 汇总视图 / 空态行不是 tr.rec-row，不吃这个变量。
+  // ============================================================
+  const RECORDS_ROW_MIN = 34;   // 低于默认行高就不再压，交给容器滚动
+  let recordsRowFitRaf = 0;
+
+  function fitRecordsRows() {
+    if (!recordsTbodyScroll) return;
+    const table = $('records-table');
+    if (!table) return;
+    const rows = recordsTbody.querySelectorAll('tr.rec-row');
+    if (!rows.length) {
+      recordsTbodyScroll.style.removeProperty('--records-row-h');
+      return;
+    }
+    // 页面隐藏时容器高度为 0，不参与计算
+    if (!recordsTbodyScroll.clientHeight) return;
+    const head = table.tHead ? table.tHead.getBoundingClientRect().height : 0;
+    // 留 2px 给表格外框 / 折叠边框的取整误差，避免刚好差一点冒出滚动条
+    // clientHeight 已经扣掉横向滚动条，不用再减一次
+    const avail = recordsTbodyScroll.clientHeight - head - 2;
+    // 保留两位小数向下取整：20 行加起来正好等于可用高度，不留明显空白也不溢出
+    const h = Math.floor((avail / RECORDS_PAGE_SIZE) * 100) / 100;
+    if (h < RECORDS_ROW_MIN) {
+      recordsTbodyScroll.style.removeProperty('--records-row-h');
+      return;
+    }
+    recordsTbodyScroll.style.setProperty('--records-row-h', h + 'px');
+  }
+
+  function scheduleRecordsRowFit() {
+    if (recordsRowFitRaf) return;
+    recordsRowFitRaf = requestAnimationFrame(() => {
+      recordsRowFitRaf = 0;
+      if (recordsPageOpen) fitRecordsRows();
+    });
+  }
+
+  // 容器高度会随窗口缩放 / 批量操作条撑出横向滚动条等变化，跟着重算
+  if (typeof ResizeObserver !== 'undefined' && recordsTbodyScroll) {
+    new ResizeObserver(scheduleRecordsRowFit).observe(recordsTbodyScroll);
   }
 
   /** 更新「全部记录」底部分页信息与上一页 / 下一页按钮 */
@@ -895,6 +1268,11 @@
     const d = document.createElement('div');
     d.textContent = s;
     return d.innerHTML;
+  }
+
+  /** 转义到 HTML 属性值里（escHtml 不处理引号） */
+  function escAttr(s) {
+    return escHtml(String(s == null ? '' : s)).replace(/"/g, '&quot;');
   }
 
   /** 格式化日期显示: 兼容 10 位整数 (YYYYMMDDHH) 和旧格式 (YYYY.MM.DD.HH) */
@@ -1108,6 +1486,7 @@
   }
 
   function showToolsPage() {
+    if (tripPageOpen) hideTripPage();
     toolsPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     // 先把其它页面收起来（hide* 会把主视图恢复成可见），再隐藏主视图
@@ -1184,6 +1563,7 @@
   // 网点检索页面
   // ============================================================
   function showPOSearchPage() {
+    if (tripPageOpen) hideTripPage();
     poSearchPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1220,6 +1600,7 @@
   // 数据抓取页面
   // ============================================================
   function showCrawlerPage() {
+    if (tripPageOpen) hideTripPage();
     crawlerPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1257,6 +1638,7 @@
   // 港澳台网点 · 网点查询 / 数据抓取
   // ============================================================
   function showPostalSearchPage() {
+    if (tripPageOpen) hideTripPage();
     postalSearchPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     setPostalNavExpanded(true);
@@ -1287,6 +1669,7 @@
   }
 
   function showPostalCrawlerPage() {
+    if (tripPageOpen) hideTripPage();
     postalCrawlerPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     setPostalNavExpanded(true);
@@ -1328,6 +1711,7 @@
   // 邮资机戳页面（独立数据表，与日戳记录互不影响）
   // ============================================================
   function showMeterPage() {
+    if (tripPageOpen) hideTripPage();
     meterPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1364,6 +1748,7 @@
   // 邮戳图片页面（照片画廊）
   // ============================================================
   function showGalleryPage() {
+    if (tripPageOpen) hideTripPage();
     galleryPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1405,6 +1790,7 @@
   // 统计页面（多图表数据看板）
   // ============================================================
   function showStatisticsPage() {
+    if (tripPageOpen) hideTripPage();
     statisticsPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1442,6 +1828,7 @@
   // 网点分布页面（独立地图，看网点分布 / 补坐标）
   // ============================================================
   function showOfficeMapPage() {
+    if (tripPageOpen) hideTripPage();
     officeMapPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1475,9 +1862,46 @@
   $('btn-office-map-back').addEventListener('click', hideOfficeMapPage);
 
   // ============================================================
+  // 行程规划页面
+  // ============================================================
+  function showTripPage() {
+    tripPageOpen = true;
+    if (wishlistPageOpen) hideWishlistPage();
+    if (recordsPageOpen) hideRecordsPage();
+    if (toolsPageOpen) hideToolsPage();
+    if (statisticsPageOpen) hideStatisticsPage();
+    if (poSearchPageOpen) hidePOSearchPage();
+    if (crawlerPageOpen) hideCrawlerPage();
+    if (postalSearchPageOpen) hidePostalSearchPage();
+    if (postalCrawlerPageOpen) hidePostalCrawlerPage();
+    if (mailPageOpen) hideMailPage();
+    if (meterPageOpen) hideMeterPage();
+    if (galleryPageOpen) hideGalleryPage();
+    if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
+    $('main-container').style.display = 'none';
+    $('btn-add-record-fab').style.display = 'none';
+    tripPage.style.display = 'flex';
+    if (typeof TripPlan !== 'undefined') TripPlan.refresh();
+    setActiveNav('trip');
+  }
+
+  function hideTripPage() {
+    tripPageOpen = false;
+    tripPage.style.display = 'none';
+    $('main-container').style.display = '';
+    $('btn-add-record-fab').style.display = '';
+    setActiveNav('overview');
+  }
+
+  $('btn-show-trip').addEventListener('click', showTripPage);
+  $('btn-trip-back').addEventListener('click', hideTripPage);
+
+  // ============================================================
   // 数据安全页面（备份 / 恢复 / 图片管理 / 回收站）
   // ============================================================
   function showMaintenancePage() {
+    if (tripPageOpen) hideTripPage();
     maintenancePageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
     if (recordsPageOpen) hideRecordsPage();
@@ -1527,6 +1951,7 @@
     if (maintenancePageOpen) hideMaintenancePage();
     if (officeMapPageOpen) hideOfficeMapPage();
     if (wishlistPageOpen) hideWishlistPage();
+    if (tripPageOpen) hideTripPage();
     // 收起动作会把主视图恢复回来，这里再统一亮一次总览
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
@@ -1543,6 +1968,15 @@
     },
 
     /**
+     * 全局搜索 / 其它模块跳到「邮件管理」的某个视图。
+     * @param {string} pageKey mail / mail-pending / mail-transit / mail-delivered /
+     *                         mail-query / mail-return
+     */
+    showMail(pageKey) {
+      showMailPage(pageKey);
+    },
+
+    /**
      * 全局搜索 / 外部模块跳到「全部记录」并按条件筛选。
      * 与工具栏筛选同一套口径：先写入模块级筛选变量，再走 showRecordsPage()。
      * @param {Object} [opts]
@@ -1556,12 +1990,14 @@
      * @param {boolean} [opts.hasScenic]
      * @param {string} [opts.dateFrom]  YYYY-MM-DD 或 YYYYMMDD
      * @param {string} [opts.dateTo]
+     * @param {string} [opts.group]     汇总视图：province / city / district（不分组留空）
      */
     showRecords(opts) {
       const o = opts || {};
       filterProvince = o.province || '';
       filterCity = o.city || '';
       filterDistrict = o.district || '';
+      advancedFilter.group = o.group || '';
       advancedFilter.status = o.status || '';
       advancedFilter.dateFrom = o.dateFrom || '';
       advancedFilter.dateTo = o.dateTo || '';
@@ -1579,6 +2015,54 @@
   };
 
   // ============================================================
+  // 概览卡 / 省份排名下钻
+  // ------------------------------------------------------------
+  // 卡片上的数字是聚合口径（总条数 / 覆盖省 / 市 / 县），点进去用「全部记录」的
+  // 汇总视图把这些数字展开；排名行按该省筛「全部记录」。
+  // ============================================================
+  const OVERVIEW_DRILL = {
+    records: {},
+    province: { group: 'province' },
+    city: { group: 'city' },
+    district: { group: 'district' },
+  };
+
+  function openOverviewDrill(target) {
+    const opts = OVERVIEW_DRILL[target];
+    if (!opts) return;
+    window.AppNav.showRecords(opts);
+  }
+
+  Array.from(document.querySelectorAll('#overview .ov-item[data-ov]')).forEach((item) => {
+    item.addEventListener('click', () => openOverviewDrill(item.dataset.ov));
+    item.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      e.preventDefault();
+      openOverviewDrill(item.dataset.ov);
+    });
+  });
+
+  // 排名表每次 StatsView.update 都会重建行，所以用事件委托
+  const statsBody = $('stats-body');
+  if (statsBody) {
+    const openRankRow = (tr) => {
+      if (!tr || !tr.dataset.province) return;
+      window.AppNav.showRecords({ province: tr.dataset.province });
+    };
+    statsBody.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr.rank-row');
+      if (tr) openRankRow(tr);
+    });
+    statsBody.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      const tr = e.target.closest('tr.rank-row');
+      if (!tr) return;
+      e.preventDefault();
+      openRankRow(tr);
+    });
+  }
+
+  // ============================================================
   // 主题切换：图表不读 CSS 变量，切换后按新配色重绘
   // ============================================================
   window.addEventListener('postmark-theme-changed', () => {
@@ -1591,24 +2075,19 @@
 
   // ============================================================
   // 邮件管理页面
-  //   mail-pending / mail-transit / mail-delivered → 共用一张表的三个状态视图
-  //   mail-query                                   → 17TRACK 单号查询
-  //   mail-return                                  → 国际退信（独立一张表）
+  //   mail                         → 收发邮件：待发 / 在途 / 妥收 用标签页切换
+  //   mail-pending / -transit / -delivered → 同一页并直接落到对应标签
+  //   mail-query                   → 17TRACK 单号查询
+  //   mail-return                  → 国际退信（独立一张表）
   // ============================================================
   const MAIL_ROUTES = {
-    'mail-pending':   { kind: 'list', status: 'pending' },
-    'mail-transit':   { kind: 'list', status: 'transit' },
-    'mail-delivered': { kind: 'list', status: 'delivered' },
-    'mail-query':     { kind: 'track' },
-    'mail-return':    { kind: 'return' },
+    'mail':           { kind: 'list', status: '',          label: '收发邮件' },
+    'mail-pending':   { kind: 'list', status: 'pending',   label: '待发' },
+    'mail-transit':   { kind: 'list', status: 'transit',   label: '在途' },
+    'mail-delivered': { kind: 'list', status: 'delivered', label: '妥收' },
+    'mail-query':     { kind: 'track',                     label: '查询' },
+    'mail-return':    { kind: 'return',                    label: '国际退信' },
   };
-
-  /** 页面标题里的模块名直接取侧边栏文字，避免两处各维护一份 */
-  function mailLabel(pageKey) {
-    const el = document.querySelector(`#sidebar [data-page="${pageKey}"]`);
-    if (el && el.dataset.label) return el.dataset.label;
-    return el ? el.textContent.trim() : pageKey;
-  }
 
   // ---- 17TRACK 查询联动：从邮件列表带单号过来，并允许手动回写「妥收」 ----
   let mailQueryRecordId = '';
@@ -1668,6 +2147,39 @@
     }, 400);
   });
 
+  // ---- 愿望清单 ↔ 邮件 ↔ 日戳：跨页面跳转与预填 ----
+  // 列表页只发事件，页面切换与表单打开统一在这里做，避免各页互相直接操作 DOM。
+  window.addEventListener('postmark-compose-mail', (e) => {
+    const detail = (e && e.detail) || {};
+    const wish = detail.wishId && typeof WishStore !== 'undefined' ? WishStore.getById(detail.wishId) : null;
+    if (!wish) return;
+    showMailPage('mail-pending');
+    setTimeout(() => {
+      if (typeof MailList !== 'undefined') MailList.openFromWish(wish);
+    }, 60);
+  });
+
+  window.addEventListener('postmark-open-mail', (e) => {
+    const detail = (e && e.detail) || {};
+    const rec = detail.id && typeof MailStore !== 'undefined' ? MailStore.getById(detail.id) : null;
+    if (!rec) return;
+    const route = rec.status === 'transit' ? 'mail-transit'
+      : (rec.status === 'delivered' ? 'mail-delivered' : 'mail-pending');
+    showMailPage(route);
+    setTimeout(() => {
+      if (typeof MailList !== 'undefined') MailList.openForm(rec);
+    }, 60);
+  });
+
+  window.addEventListener('postmark-open-wish', (e) => {
+    const detail = (e && e.detail) || {};
+    if (!detail.id || typeof WishStore === 'undefined' || !WishStore.getById(detail.id)) return;
+    showWishlistPage();
+    setTimeout(() => {
+      if (typeof WishList !== 'undefined') WishList.openDetail(detail.id);
+    }, 60);
+  });
+
   if (btnMailQueryDelivered) {
     btnMailQueryDelivered.addEventListener('click', async () => {
       if (!mailQueryRecordId || typeof MailStore === 'undefined') return;
@@ -1678,6 +2190,11 @@
         + '这会把邮件状态回写为「妥收」；17TRACK 的结果本身不会被保存。'
       ))) return;
       MailStore.setStatus(mailQueryRecordId, 'delivered');
+      // 与邮件列表一致：求戳信妥收后把关联愿望推进到已寄
+      const updatedMail = MailStore.getById(mailQueryRecordId);
+      if (updatedMail && typeof WishStore !== 'undefined' && WishStore.applyMailStatus) {
+        WishStore.applyMailStatus(updatedMail);
+      }
       await Dialog.alert('已标记为妥收。');
       setMailQueryContext({ id: mailQueryRecordId, mailNo: rec.mailNo });
     });
@@ -1702,7 +2219,8 @@
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
 
-    const label = mailLabel(pageKey);
+    // 列表三个状态共用一个页面，标题固定为「收发邮件」；状态由卡片里的标签页表示
+    const label = route.kind === 'list' ? '收发邮件' : route.label;
     mailPageTitle.textContent = `邮件管理 · ${label}`;
     mailPage.style.display = 'flex';
 
@@ -1714,7 +2232,12 @@
 
     if (route.kind === 'list') {
       mailListCard.style.display = '';
-      if (typeof MailList !== 'undefined') MailList.show(route.status);
+      if (typeof MailList !== 'undefined') {
+        // 从侧边栏进来（route.status 为空）时沿用上次停留的标签
+        if (route.status) MailList.show(route.status);
+        else if (typeof MailList.showLast === 'function') MailList.showLast();
+        else MailList.show('pending');
+      }
     } else if (route.kind === 'return') {
       mailReturnCard.style.display = '';
       if (typeof ReturnList !== 'undefined') ReturnList.show();
@@ -1726,7 +2249,10 @@
       mailPlaceholderCard.style.display = '';
       mailPlaceholderTitle.textContent = `${label} 功能暂未开发`;
     }
-    setActiveNav(pageKey);
+    // 高亮当前实际打开的那一页（国际退信 / 查询 各有自己的入口）；
+    // 待发 / 在途 / 妥收 三个状态没有独立入口，回落到「收发邮件」
+    const hasOwnEntry = navItems.some(el => el.dataset.page === pageKey);
+    setActiveNav(hasOwnEntry ? pageKey : 'mail');
   }
 
   function hideMailPage() {
@@ -1740,7 +2266,7 @@
 
   navItems.forEach(el => {
     const key = el.dataset.page;
-    if (key && key.startsWith('mail-')) {
+    if (key && MAIL_ROUTES[key]) {
       el.addEventListener('click', () => showMailPage(key));
     }
   });
@@ -1750,6 +2276,7 @@
   // 愿望清单页面（独立数据表：要去信求戳的邮局）
   // ============================================================
   function showWishlistPage() {
+    if (tripPageOpen) hideTripPage();
     wishlistPageOpen = true;
     if (recordsPageOpen) hideRecordsPage();
     if (toolsPageOpen) hideToolsPage();
@@ -1825,6 +2352,7 @@
     if (rfHasPhotos) rfHasPhotos.checked = advancedFilter.hasPhotos;
     if (rfHasMeter) rfHasMeter.checked = advancedFilter.hasMeter;
     if (rfHasScenic) rfHasScenic.checked = advancedFilter.hasScenic;
+    if (rfGroup) rfGroup.value = advancedFilter.group || '';
     recordsFilterOverlay.classList.add('active');
     document.body.style.overflow = 'hidden';
   }
@@ -1844,6 +2372,7 @@
     if (rfHasPhotos) rfHasPhotos.checked = false;
     if (rfHasMeter) rfHasMeter.checked = false;
     if (rfHasScenic) rfHasScenic.checked = false;
+    if (rfGroup) rfGroup.value = '';
   }
 
   function applyAdvancedFilter() {
@@ -1853,6 +2382,7 @@
     advancedFilter.hasPhotos = Boolean(rfHasPhotos && rfHasPhotos.checked);
     advancedFilter.hasMeter = Boolean(rfHasMeter && rfHasMeter.checked);
     advancedFilter.hasScenic = Boolean(rfHasScenic && rfHasScenic.checked);
+    advancedFilter.group = rfGroup ? rfGroup.value : '';
 
     // 起止颠倒时自动交换，避免用户得到空结果却不知道为什么
     if (advancedFilter.dateFrom && advancedFilter.dateTo
@@ -1871,6 +2401,7 @@
     filterProvince = '';
     filterCity = '';
     filterDistrict = '';
+    advancedFilter.group = '';
     if (recordsProvince) recordsProvince.value = '';
     if (recordsCity) { recordsCity.innerHTML = '<option value="">全部城市</option>'; recordsCity.disabled = true; }
     if (recordsDistrict) { recordsDistrict.innerHTML = '<option value="">全部区县</option>'; recordsDistrict.disabled = true; }
@@ -1951,7 +2482,7 @@
   // 批量编辑按钮
   $('btn-batch-edit').addEventListener('click', openBatchModal);
 
-  // 批量删除（移入回收站；删除前自动落一份四表快照）
+  // 批量删除（移入回收站；删除前自动落一份六表快照）
   $('btn-batch-delete').addEventListener('click', async () => {
     const ids = getSelectedIds();
     if (ids.length === 0) return;
@@ -2001,12 +2532,11 @@
       if (window.GalleryPage && window.GalleryPage.closeDetail()) return;
       // 数据安全页里的挂接 / 预览弹窗叠在页面上
       if (window.MaintenancePage && window.MaintenancePage.closeModal()) return;
-      // 记录详情弹窗 / 高级筛选弹窗
+      // 记录详情弹窗 / 高级筛选弹窗（历史弹窗叠在详情之上，先收它）
+      if (window.RecordDetail && window.RecordDetail.closeHistory && window.RecordDetail.closeHistory()) return;
       if (window.RecordDetail && window.RecordDetail.close()) return;
       if (closeDataIO()) return;
       if (closeAdvancedFilter()) return;
-      // 统计页 · 地图点位记录弹窗
-      if (window.StatisticsPage && window.StatisticsPage.closeMapRecords && window.StatisticsPage.closeMapRecords()) return;
       if (batchModalOpen) closeBatchModal();
       else if (toolsPageOpen) hideToolsPage();
       else if (poSearchPageOpen) hidePOSearchPage();
@@ -2018,10 +2548,41 @@
       else if (galleryPageOpen) hideGalleryPage();
       else if (statisticsPageOpen) hideStatisticsPage();
       else if (officeMapPageOpen) hideOfficeMapPage();
+      else if (tripPageOpen) hideTripPage();
       else if (maintenancePageOpen) hideMaintenancePage();
       else if (wishlistPageOpen) hideWishlistPage();
       else if (recordsPageOpen) hideRecordsPage();
     }
+  });
+
+  /** 光标是否落在输入类控件里（方向键要留给它们移动光标 / 调整数值） */
+  function isTextEntryTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    if (el.tagName !== 'INPUT') return false;
+    // 复选框 / 单选框 / 按钮上的方向键没有原生含义，可以放心翻页
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(
+      String(el.type || '').toLowerCase()
+    );
+  }
+
+  // 「全部记录」：← / → 翻上一页 / 下一页。
+  // 详情弹窗打开时由 record-detail.js 接管（在列表序列里翻记录），这里整体让位；
+  // 汇总视图不翻页，筛选 / 导入导出 / 批量编辑等模态层打开时也不动列表。
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!recordsPageOpen) return;
+    if (advancedFilter.group) return;
+    if (document.querySelector('.modal-overlay.active, .record-detail-overlay.active, .record-photo-overlay.active')) return;
+    if (isTextEntryTarget(e.target)) return;
+
+    const target = recordsPageNo + (e.key === 'ArrowRight' ? 1 : -1);
+    if (target < 1 || target > recordsTotalPages) return;
+    e.preventDefault();
+    recordsPageNo = target;
+    renderRecordsTable(recordsSearch.value.trim(), { scrollTop: true });
   });
 
   // ============================================================
@@ -2549,7 +3110,7 @@
   // ============================================================
   $('btn-clear-records').addEventListener('click', async () => {
     if (!(await Dialog.confirm(
-      '确定清空所有日戳记录？\n\n清空前会自动保存一份四表快照到 output/backup/，'
+      '确定清空所有日戳记录？\n\n清空前会自动保存一份六表快照到 output/backup/，'
       + '但快照只含数据、不含图片；重要数据请先用「数据安全 → 打包备份」做整包备份。'
     ))) return;
     if (!(await Dialog.confirm('再次确认：清空所有日戳记录？'))) return;
@@ -2703,6 +3264,19 @@
 
     // 初始化表单
     EntryForm.init();
+    updateWishBadge();
+
+    // 妥收邮件自动清理：寄出超过 60 天的妥收邮件直接删除，只保留累计清理条数
+    if (typeof MailStore !== 'undefined' && typeof MailStore.purgeExpiredDelivered === 'function') {
+      try {
+        const purged = MailStore.purgeExpiredDelivered();
+        if (purged > 0) {
+          console.info(`[Mail] 已自动清理 ${purged} 封妥收超过 ${MailStore.DELIVERED_KEEP_DAYS} 天的邮件`);
+        }
+      } catch (e) {
+        console.warn('[Mail] 自动清理妥收邮件失败:', e);
+      }
+    }
 
     // 「邮资机戳」独立表：首次启动把已有日戳记录里的邮资机信息移植过来，只做一次；
     // 之后（含用户再改日戳记录）都以本页数据为准，需要补拉时页面上有「从日戳记录移植」
@@ -2728,7 +3302,7 @@
     loadingEl.querySelector('.spinner').style.display = 'none';
   }
 
-  // 启动自动快照：把四表 dump 到 output/backup/（保留最近 N 份）。
+  // 启动自动快照：把六表 dump 到 output/backup/（保留最近 N 份）。
   // 不阻塞界面；失败只在控制台留一条日志，不影响应用使用。
   // 数据损坏时不自动快照：此时读到的是空表，写进去反而会掩盖真正可恢复的旧快照。
   const startupCorruption = typeof RecordStore !== 'undefined' && typeof RecordStore.getCorruption === 'function'

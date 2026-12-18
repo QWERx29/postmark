@@ -1,0 +1,2003 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>方案 B · 仪表台 — 新一代集邮管理系统 UI 样张</title>
+<style>
+/* ============================================================
+   方案 B · 仪表台
+   暗色优先 / 44px 命令条 + 56px 图标 rail / 高密度数据台
+   ============================================================ */
+
+:root{
+  --bg:#0F1413; --surface:#161C1A; --surface-2:#1C2422; --surface-3:#232C29;
+  --line:#2A332F; --line-strong:#3A4641;
+  --ink:#EDF2EF; --text:#DCE4DF; --text-2:#A7B2AC; --muted:#6E7A74;
+  --accent:#3DDC84; --accent-strong:#2FC273; --accent-soft:rgba(61,220,132,.12);
+  --info:#5AA9FF; --warn:#F2B233; --danger:#FF6B6B; --violet:#B388FF;
+  --fs-base:13px; --r-1:6px; --r-2:10px;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono","Consolas","Liberation Mono",monospace;
+  --row-h:34px;
+  --map-bg:#0A100E;
+  --shadow-2:0 30px 72px rgba(0,0,0,.62);
+  --h0:rgba(61,220,132,.06); --h1:rgba(61,220,132,.18);
+  --h2:rgba(61,220,132,.34); --h3:rgba(61,220,132,.56); --h4:rgba(61,220,132,.86);
+}
+
+/* ---------- 基础 ---------- */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:#080B0A; color:var(--text); font-family:var(--sans);
+  font-size:var(--fs-base); line-height:1.5; font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4,p{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+::selection{background:rgba(61,220,132,.26)}
+[hidden]{display:none !important}
+.b-ico{width:16px;height:16px;flex:none}
+
+/* ---------- 方案说明条 ---------- */
+.b-note{
+  max-width:1440px; margin:20px auto 0; padding:12px 16px;
+  background:var(--surface); border:1px solid var(--line);
+  border-left:3px solid var(--accent); border-radius:8px;
+}
+.b-note b{display:block;font-size:13.5px;color:var(--ink);letter-spacing:.02em;margin-bottom:3px}
+.b-note p{font-size:11.5px;color:var(--text-2);line-height:1.7}
+.b-note p span{color:var(--muted);margin-right:6px}
+
+/* ---------- 屏容器 ---------- */
+.b-sheet{max-width:1440px;margin:0 auto;padding:22px 0 76px}
+.b-screen-tag{
+  display:flex;align-items:center;gap:10px;margin:0 0 10px;
+  font-size:11px;letter-spacing:.16em;color:var(--muted);
+}
+.b-screen-tag::after{content:"";flex:1;height:1px;background:var(--line)}
+.b-screen + .b-screen{margin-top:64px}
+
+/* ---------- 应用外壳 ---------- */
+.b-app{
+  display:grid;grid-template-columns:56px minmax(0,1fr);
+  background:var(--bg); border:1px solid var(--line); border-radius:12px;
+  overflow:hidden;
+}
+
+/* ---------- 命令条 44px ---------- */
+.b-cmd{
+  height:44px; display:flex; align-items:center; gap:10px; padding:0 12px;
+  background:var(--surface); border-bottom:1px solid var(--line); min-width:0;
+}
+.b-crumbs{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}
+.b-crumb{color:var(--text-2);white-space:nowrap}
+.b-crumb.b-on{color:var(--ink);font-weight:600}
+.b-crumb-sep{color:var(--muted);font-size:11px}
+.b-cmd-chip{
+  height:18px;display:inline-flex;align-items:center;padding:0 6px;border-radius:4px;
+  background:var(--accent-soft);color:var(--accent);font-size:10.5px;letter-spacing:.04em;
+}
+.b-search{
+  display:flex;align-items:center;gap:7px;width:420px;height:30px;padding:0 7px 0 9px;
+  background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-1);
+  color:var(--muted);margin-left:6px;
+}
+.b-search:focus-within{border-color:rgba(61,220,132,.42);background:#19201E}
+.b-search input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:12px;color:var(--text)}
+.b-search input::placeholder{color:var(--muted)}
+.b-kbd{display:inline-flex;align-items:center;gap:2px;flex:none}
+.b-kbd kbd{
+  font-family:var(--mono);font-size:10px;line-height:14px;padding:0 4px;
+  border:1px solid var(--line-strong);border-radius:3px;color:var(--text-2);
+  background:var(--surface);letter-spacing:.02em;
+}
+.b-cmd-right{margin-left:auto;display:flex;align-items:center;gap:7px}
+.b-sync{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+.b-sync i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(61,220,132,.12)}
+.b-iconbtn{
+  width:28px;height:28px;display:grid;place-items:center;border-radius:var(--r-1);
+  color:var(--text-2);border:1px solid transparent;
+}
+.b-iconbtn:hover{background:var(--surface-2);color:var(--ink);border-color:var(--line)}
+.b-vr{width:1px;height:18px;background:var(--line);flex:none}
+
+/* ---------- 图标 rail 56px ---------- */
+.b-rail{
+  background:var(--surface); border-right:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center; padding-bottom:8px;
+}
+.b-rail-logo{
+  width:56px;height:44px;display:grid;place-items:center;
+  border-bottom:1px solid var(--line);margin-bottom:8px;flex:none;
+}
+.b-logo-mark{
+  width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+  background:var(--accent-soft);color:var(--accent);border:1px solid rgba(61,220,132,.28);
+}
+.b-rail-nav{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
+.b-rail-item{
+  position:relative;width:44px;height:46px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:3px;border-radius:8px;
+  color:var(--text-2);font-size:9px;letter-spacing:.02em;line-height:1;
+}
+.b-rail-item .b-ico{width:18px;height:18px}
+.b-rail-item:hover{background:var(--surface-2);color:var(--ink)}
+.b-rail-item.b-on{background:var(--accent-soft);color:var(--accent)}
+.b-rail-item.b-on::before{
+  content:"";position:absolute;left:-6px;top:50%;transform:translateY(-50%);
+  width:3px;height:22px;border-radius:0 2px 2px 0;background:var(--accent);
+}
+.b-rail-item.b-on span{color:var(--accent)}
+.b-rail-sp{flex:1}
+.b-rail-foot{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
+.b-rail-ver{font-family:var(--mono);font-size:9px;color:var(--muted);margin-top:6px;letter-spacing:.02em}
+
+/* ---------- 主区 ---------- */
+.b-main{padding:16px 18px 18px;min-width:0}
+
+/* ---------- 页头 ---------- */
+.b-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:12px}
+.b-page-title{font-size:20px;font-weight:600;color:var(--ink);letter-spacing:-.01em;line-height:1.2}
+.b-page-sub{margin-top:4px;font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.b-page-sub b{color:var(--text-2);font-weight:600}
+.b-head-actions{display:flex;align-items:center;gap:7px;flex:none}
+
+/* ---------- 按钮 ---------- */
+.b-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  height:28px;padding:0 10px;border-radius:var(--r-1);font-size:12px;font-weight:500;
+  white-space:nowrap;border:1px solid transparent;color:var(--text);line-height:1;
+}
+.b-btn .b-ico{width:14px;height:14px}
+.b-btn--primary{background:var(--accent);color:#062313;font-weight:600}
+.b-btn--primary:hover{background:var(--accent-strong)}
+.b-btn--secondary{background:var(--surface-2);border-color:var(--line-strong);color:var(--text)}
+.b-btn--secondary:hover{background:var(--surface-3);color:var(--ink)}
+.b-btn--ghost{color:var(--text-2)}
+.b-btn--ghost:hover{background:var(--surface-2);color:var(--ink)}
+.b-btn--danger{color:var(--danger);border-color:rgba(255,107,107,.32);background:rgba(255,107,107,.06)}
+.b-btn--icon{width:28px;padding:0}
+.b-btn--sm{height:24px;font-size:11.5px;padding:0 8px}
+.b-btn--grow{flex:1}
+
+/* ---------- 表单控件 ---------- */
+.b-select-wrap{position:relative;display:inline-flex}
+.b-select-wrap::after{
+  content:"";position:absolute;right:9px;top:50%;margin-top:-2px;pointer-events:none;
+  border-left:3.5px solid transparent;border-right:3.5px solid transparent;
+  border-top:4.5px solid var(--muted);
+}
+.b-select{
+  appearance:none;-webkit-appearance:none;height:28px;padding:0 24px 0 9px;
+  border-radius:var(--r-1);background:var(--surface-2);border:1px solid var(--line);
+  color:var(--text);font-size:12px;cursor:pointer;max-width:100%;
+}
+.b-select:hover{border-color:var(--line-strong)}
+.b-input{
+  height:30px;width:100%;padding:0 9px;border-radius:var(--r-1);
+  background:var(--surface-2);border:1px solid var(--line);color:var(--ink);
+  font-size:12.5px;outline:0;
+}
+.b-input:focus{border-color:rgba(61,220,132,.45);box-shadow:0 0 0 3px rgba(61,220,132,.09)}
+.b-searchbox{
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;
+  border-radius:var(--r-1);background:var(--surface-2);border:1px solid var(--line);
+  color:var(--muted);min-width:0;flex:1;
+}
+.b-searchbox input{flex:1;min-width:0;border:0;background:none;outline:0;font-size:12px;color:var(--text)}
+.b-searchbox input::placeholder{color:var(--muted)}
+.b-searchbox:focus-within{border-color:rgba(61,220,132,.42)}
+
+.b-check{position:relative;display:inline-flex;width:14px;height:14px;cursor:pointer;vertical-align:middle}
+.b-check input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.b-check span{
+  width:14px;height:14px;border-radius:3px;border:1px solid var(--line-strong);
+  background:var(--surface-2);display:block;position:relative;
+}
+.b-check input:checked + span{background:var(--accent);border-color:var(--accent)}
+.b-check input:checked + span::after{
+  content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;
+  border:solid #062313;border-width:0 2px 2px 0;transform:rotate(42deg);
+}
+
+.b-switch{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text-2);cursor:pointer;white-space:nowrap}
+.b-switch input{position:absolute;opacity:0;width:0;height:0}
+.b-switch i{
+  width:30px;height:16px;border-radius:9px;background:var(--surface-3);
+  border:1px solid var(--line-strong);position:relative;flex:none;display:block;
+}
+.b-switch i::after{
+  content:"";position:absolute;left:2px;top:2px;width:10px;height:10px;border-radius:50%;
+  background:var(--muted);
+}
+.b-switch input:checked + i{background:rgba(61,220,132,.2);border-color:rgba(61,220,132,.46)}
+.b-switch input:checked + i::after{left:16px;background:var(--accent)}
+
+.b-seg{
+  display:inline-flex;align-items:center;gap:2px;padding:2px;
+  background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-1);
+}
+.b-seg button{
+  height:22px;padding:0 9px;border-radius:4px;font-size:11.5px;color:var(--text-2);
+  white-space:nowrap;line-height:1;
+}
+.b-seg button:hover{color:var(--ink)}
+.b-seg button.b-on{background:var(--surface-3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.b-seg--sm button{height:20px;font-size:11px;padding:0 7px}
+
+/* ---------- 状态标签 ---------- */
+.b-tag{
+  display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:8px;
+  font-size:11.5px;line-height:1;white-space:nowrap;font-weight:500;
+  background:rgba(61,220,132,.13);color:#4FE68F;
+}
+.b-tag--delivery{background:rgba(90,169,255,.13);color:#7CBBFF}
+.b-tag--closed{background:rgba(110,122,116,.16);color:#9AA6A0}
+.b-tag--theme{background:rgba(179,136,255,.14);color:#C6A6FF}
+.b-tag--temp{background:rgba(242,178,51,.13);color:#F5C15C}
+.b-tag--fake{background:rgba(255,107,107,.13);color:#FF8C8C}
+.b-tag--flat{height:18px;font-size:11px;padding:0 6px;border-radius:5px}
+
+/* ---------- 卡片 ---------- */
+.b-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);overflow:hidden}
+.b-card-head{
+  position:relative;height:44px;display:flex;align-items:center;gap:8px;
+  padding:0 14px 0 16px;border-bottom:1px solid var(--line);
+}
+.b-card-head::before{
+  content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;
+  border-radius:0 2px 2px 0;background:var(--mod,var(--accent));
+}
+.b-card-title{font-size:13px;font-weight:600;color:var(--ink);letter-spacing:.01em}
+.b-card-sub{font-size:11px;color:var(--muted)}
+.b-card-actions{margin-left:auto;display:flex;align-items:center;gap:6px}
+.b-card-body{padding:12px 14px}
+.b-card-body--flush{padding:0}
+.b-card--stat{--mod:var(--info)}
+.b-card--mail{--mod:var(--violet)}
+.b-card--net{--mod:var(--warn)}
+
+/* ---------- KPI ---------- */
+.b-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.b-kpi--6{grid-template-columns:repeat(6,minmax(0,1fr))}
+.b-kpi-card{
+  position:relative;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-2);padding:10px 12px 11px;overflow:hidden;
+}
+.b-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11.5px}
+.b-kpi-top span{display:flex;align-items:center;gap:5px;min-width:0}
+.b-kpi-top .b-ico{width:13px;height:13px;color:var(--text-2)}
+.b-kpi-val{margin-top:3px;font-size:28px;line-height:1.12;font-weight:600;color:var(--ink);letter-spacing:-.015em}
+.b-kpi-val small{font-size:11.5px;font-weight:500;color:var(--muted);margin-left:3px;letter-spacing:0}
+.b-kpi-foot{margin-top:3px;font-size:11px;color:var(--text-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.b-kpi-foot .b-sep{color:var(--muted)}
+.b-up{color:var(--accent)}
+.b-down{color:var(--danger)}
+.b-spark{width:56px;height:18px;flex:none;color:var(--accent);opacity:.85}
+.b-kpi--6 .b-kpi-val{font-size:24px}
+
+/* ---------- 提醒条 ---------- */
+.b-alert{
+  display:flex;align-items:center;gap:9px;padding:7px 10px;margin-bottom:10px;
+  border-radius:var(--r-1);background:rgba(242,178,51,.07);
+  border:1px solid rgba(242,178,51,.24);font-size:12px;color:#E4C88C;
+}
+.b-alert b{color:var(--warn);font-weight:600;margin-right:4px}
+.b-alert .b-ico{width:15px;height:15px;color:var(--warn)}
+.b-alert .b-btn{margin-left:auto}
+
+/* ---------- 工具栏 ---------- */
+.b-toolbar{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 10px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);
+  margin-bottom:10px;
+}
+.b-toolbar-sep{width:1px;height:16px;background:var(--line);margin:0 2px;flex:none}
+.b-toolbar-right{margin-left:auto;display:flex;align-items:center;gap:7px}
+.b-toolbar--tight{padding:7px 9px}
+
+/* ---------- 表格 ---------- */
+.b-table-wrap{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-2);overflow:hidden}
+.b-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.b-table thead th{
+  height:30px;padding:0 10px;text-align:left;font-size:11px;font-weight:500;
+  color:var(--muted);letter-spacing:.04em;white-space:nowrap;
+  background:transparent;border-bottom:1px solid var(--line-strong);
+}
+.b-table thead th:first-child{padding-left:12px}
+.b-table tbody td{
+  height:var(--row-h);padding:0 10px;font-size:12px;color:var(--text);
+  border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.b-table tbody td:first-child{padding-left:12px}
+.b-table tbody tr:last-child td{border-bottom:0}
+.b-table tbody tr:hover td{background:var(--surface-2)}
+.b-table tbody tr.b-sel td{background:var(--surface-3)}
+.b-table tbody tr.b-sel td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.b-num{font-family:var(--mono);font-size:11.5px;color:var(--text-2);letter-spacing:-.01em}
+.b-cell-name{display:flex;align-items:center;gap:7px;min-width:0}
+.b-cell-name span.b-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.b-row-act{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.b-row-act a{color:var(--text-2)}
+.b-row-act a:hover{color:var(--accent)}
+.b-row-act i{color:var(--line-strong);font-style:normal}
+.b-table--in-card{border-radius:0}
+.b-table--in-card thead th:first-child,.b-table--in-card tbody td:first-child{padding-left:14px}
+
+/* ---------- 批量条 / 分页 ---------- */
+.b-bulk{
+  display:flex;align-items:center;gap:9px;margin-top:8px;padding:6px 10px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-1);
+  font-size:11.5px;color:var(--text-2);
+}
+.b-bulk b{color:var(--accent);font-weight:600}
+.b-bulk-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.b-pager{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-top:8px;font-size:11.5px;color:var(--muted);
+}
+.b-pages{display:flex;align-items:center;gap:3px}
+.b-page{
+  min-width:24px;height:24px;padding:0 7px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:4px;border:1px solid transparent;color:var(--text-2);font-size:11.5px;
+}
+.b-page:hover{background:var(--surface-2);color:var(--ink)}
+.b-page.b-on{background:var(--accent-soft);border-color:rgba(61,220,132,.32);color:var(--accent);font-weight:600}
+.b-page.b-off{color:var(--muted);opacity:.55}
+
+/* ---------- 总览栅格 ---------- */
+.b-ov{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:10px;margin-top:10px}
+.b-ov-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+
+/* ---------- 地图 ---------- */
+.b-map{position:relative;background:var(--map-bg);overflow:hidden}
+.b-map::before{
+  content:"";position:absolute;inset:0;
+  background:
+    radial-gradient(600px 340px at 62% 44%,rgba(61,220,132,.10),transparent 68%),
+    radial-gradient(420px 260px at 24% 66%,rgba(90,169,255,.07),transparent 70%);
+  pointer-events:none;
+}
+.b-map-grid{position:absolute;inset:0;opacity:.5;
+  background-image:linear-gradient(rgba(61,220,132,.055) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(61,220,132,.055) 1px,transparent 1px);
+  background-size:36px 36px;
+}
+.b-map-svg{position:relative;display:block;width:100%;height:100%}
+.b-land{fill:rgba(61,220,132,.055);stroke:rgba(61,220,132,.30);stroke-width:1.1}
+.b-prov path{fill:none;stroke:rgba(61,220,132,.16);stroke-width:.8;stroke-dasharray:3 4}
+.b-pt{fill:#3DDC84;filter:drop-shadow(0 0 2.4px rgba(61,220,132,.85))}
+.b-pt-hollow{fill:none;stroke:rgba(61,220,132,.52);stroke-width:1.2;filter:drop-shadow(0 0 1.6px rgba(61,220,132,.4))}
+.b-halo{fill:rgba(61,220,132,.13)}
+.b-ring{fill:none;stroke:rgba(61,220,132,.85);stroke-width:1.3;filter:drop-shadow(0 0 3px rgba(61,220,132,.6))}
+.b-map-label{fill:rgba(167,178,172,.86);font-size:9.5px;font-family:var(--sans)}
+.b-map-badge{
+  position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:5px;
+  height:24px;padding:0 9px;border-radius:6px;font-size:11px;color:var(--text-2);
+  background:rgba(15,20,19,.82);border:1px solid var(--line);backdrop-filter:blur(6px);
+}
+.b-map-badge b{color:var(--ink);font-weight:600}
+.b-map-legend{
+  position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:11px;
+  height:24px;padding:0 9px;border-radius:6px;font-size:10.5px;color:var(--text-2);
+  background:rgba(15,20,19,.82);border:1px solid var(--line);backdrop-filter:blur(6px);
+}
+.b-map-legend span{display:flex;align-items:center;gap:5px}
+.b-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.b-dot--hollow{background:transparent;border:1px solid rgba(61,220,132,.62)}
+.b-dot--ring{background:var(--accent);box-shadow:0 0 0 3px rgba(61,220,132,.2)}
+.b-map-tools{
+  position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:4px;
+}
+.b-tool-btn{
+  width:26px;height:26px;display:grid;place-items:center;border-radius:5px;
+  background:rgba(15,20,19,.86);border:1px solid var(--line);color:var(--text-2);
+  backdrop-filter:blur(6px);
+}
+.b-tool-btn:hover{color:var(--accent);border-color:rgba(61,220,132,.4)}
+
+/* ---------- 省份排名 ---------- */
+.b-rank{display:flex;flex-direction:column;gap:7px}
+.b-rank-row{display:grid;grid-template-columns:18px 34px minmax(0,1fr) 34px;align-items:center;gap:7px;font-size:11.5px}
+.b-rank-i{font-family:var(--mono);font-size:10px;color:var(--muted);text-align:right}
+.b-rank-n{color:var(--text)}
+.b-rank-track{height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden}
+.b-rank-fill{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.b-rank-fill--2{background:rgba(61,220,132,.72)}
+.b-rank-fill--3{background:rgba(61,220,132,.52)}
+.b-rank-v{font-family:var(--mono);font-size:11px;color:var(--text-2);text-align:right}
+
+/* ---------- 热力图 ---------- */
+.b-heat-wrap{display:flex;flex-direction:column;gap:6px}
+.b-heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:3px}
+.b-heat i{width:100%;aspect-ratio:1/1;border-radius:2px;background:var(--h0)}
+.b-heat i.b-h0{background:var(--h0)}
+.b-heat i.b-h1{background:var(--h1)}
+.b-heat i.b-h2{background:var(--h2)}
+.b-heat i.b-h3{background:var(--h3)}
+.b-heat i.b-h4{background:var(--h4)}
+.b-heat-foot{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:var(--muted)}
+.b-heat-scale{display:flex;align-items:center;gap:3px}
+.b-heat-scale i{width:8px;height:8px;border-radius:2px;background:var(--h0);box-shadow:inset 0 0 0 1px var(--line)}
+.b-heat-scale i.b-h1{background:var(--h1);box-shadow:none}
+.b-heat-scale i.b-h2{background:var(--h2)}
+.b-heat-scale i.b-h3{background:var(--h3)}
+.b-heat-scale i.b-h4{background:var(--h4)}
+.b-heat-months{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);letter-spacing:.02em}
+
+/* ---------- 目标卡 ---------- */
+.b-goals{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:12px 14px}
+.b-goal-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.b-goal-name{font-size:11.5px;color:var(--muted)}
+.b-goal-num{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
+.b-goal-num small{color:var(--muted);font-size:11px}
+.b-goal-bar{height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin:6px 0 5px}
+.b-goal-fill{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,rgba(61,220,132,.55),var(--accent))}
+.b-goal-fill--soft{background:linear-gradient(90deg,rgba(90,169,255,.4),var(--info))}
+.b-goal-meta{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:var(--muted)}
+.b-goal-pct{font-family:var(--mono);color:var(--text-2)}
+
+/* ---------- 标签页 ---------- */
+.b-tabs{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.b-tab{
+  position:relative;height:30px;padding:0 11px;display:inline-flex;align-items:center;
+  font-size:12px;color:var(--text-2);border-radius:4px 4px 0 0;
+}
+.b-tab:hover{color:var(--ink);background:var(--surface-2)}
+.b-tab.b-on{color:var(--ink);font-weight:600}
+.b-tab.b-on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--accent)}
+.b-tabs-meta{margin-left:auto;font-size:11px;color:var(--muted);padding-bottom:2px}
+
+/* ---------- 图表 ---------- */
+.b-chart-grid{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr);gap:10px}
+.b-plot{position:relative;height:172px;display:flex;align-items:flex-end;gap:0;padding:16px 0 0}
+.b-plot-lines{position:absolute;inset:16px 0 22px;display:flex;flex-direction:column;justify-content:space-between}
+.b-plot-lines i{display:block;height:1px;background:var(--line)}
+.b-bars{position:relative;display:grid;grid-template-columns:repeat(12,1fr);align-items:end;gap:0;width:100%;height:100%}
+.b-bar{position:relative;display:flex;align-items:flex-end;justify-content:center;height:100%}
+.b-bar-col{
+  position:relative;width:62%;border-radius:3px 3px 0 0;min-height:2px;
+  background:linear-gradient(180deg,var(--accent),rgba(61,220,132,.18));
+}
+.b-bar--soft .b-bar-col{background:linear-gradient(180deg,rgba(61,220,132,.5),rgba(61,220,132,.08))}
+.b-bar-val{
+  position:absolute;left:50%;top:-15px;transform:translateX(-50%);
+  font-family:var(--mono);font-size:9.5px;color:var(--muted);
+}
+.b-bar--hot .b-bar-val{color:var(--accent)}
+.b-bar--hot .b-bar-col{background:linear-gradient(180deg,#5BEA9B,rgba(61,220,132,.3));box-shadow:0 0 14px rgba(61,220,132,.22)}
+.b-bar-labels{display:grid;grid-template-columns:repeat(12,1fr);margin-top:6px;font-size:10px;color:var(--muted);text-align:center}
+.b-chart-foot{display:flex;align-items:center;gap:12px;margin-top:9px;font-size:10.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:7px}
+.b-chart-foot-end{margin-left:auto;font-family:var(--mono);color:var(--text-2)}
+.b-lg-dot{width:6px;height:6px;border-radius:2px;background:var(--accent);display:inline-block;margin-right:4px}
+
+.b-hbars{display:flex;flex-direction:column;gap:8px}
+.b-hbar{display:grid;grid-template-columns:30px minmax(0,1fr) 30px;align-items:center;gap:8px;font-size:11.5px}
+.b-hbar-name{color:var(--text-2)}
+.b-hbar-track{height:8px;border-radius:2px;background:var(--surface-3);overflow:hidden}
+.b-hbar-fill{display:block;height:100%;background:linear-gradient(90deg,rgba(61,220,132,.45),var(--accent));border-radius:2px}
+.b-hbar-fill--alt{background:linear-gradient(90deg,rgba(90,169,255,.35),rgba(90,169,255,.8))}
+.b-hbar-v{font-family:var(--mono);font-size:11px;color:var(--text-2);text-align:right}
+
+/* ---------- 弹窗 ---------- */
+.b-stage{
+  position:relative;display:grid;border-radius:12px;overflow:hidden;
+  border:1px solid var(--line);background:var(--bg);
+}
+.b-stage > *{grid-area:1/1}
+.b-ghost{padding:16px 18px;filter:saturate(.4);opacity:.5;border-radius:12px;overflow:hidden}
+.b-ghost-line{display:block;height:11px;border-radius:3px;background:var(--surface-3);margin-bottom:9px}
+.b-ghost-toolbar{display:flex;gap:8px;margin:12px 0}
+.b-ghost-toolbar span{height:26px;width:120px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line)}
+.b-ghost-rows{display:flex;flex-direction:column;gap:1px}
+.b-ghost-row{height:34px;background:var(--surface);border-bottom:1px solid var(--line)}
+.b-stage-note{
+  display:flex;align-items:center;gap:10px;margin-top:8px;padding:0 2px;
+  font-size:10.5px;color:var(--muted);
+}
+.b-stage-note .b-btn{margin-left:auto}
+.b-stage{min-height:620px}
+.b-overlay{
+  position:relative;background:rgba(6,9,8,.68);backdrop-filter:blur(2px);
+  display:none;align-items:flex-start;justify-content:center;padding:20px;
+  z-index:9;
+}
+.b-overlay--static{display:flex}
+.b-overlay[hidden]{display:none}
+.b-stage-body{position:relative;min-width:0}
+.b-modal{
+  width:1120px;max-width:100%;background:var(--surface);border:1px solid var(--line-strong);
+  border-radius:12px;box-shadow:var(--shadow-2);overflow:hidden;
+}
+.b-modal-head{
+  display:flex;align-items:flex-start;gap:12px;padding:13px 16px;
+  border-bottom:1px solid var(--line);background:var(--surface-2);
+}
+.b-modal-head h3{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:.01em}
+.b-modal-head p{margin-top:3px;font-size:11px;color:var(--muted)}
+.b-modal-close{
+  margin-left:auto;width:26px;height:26px;display:grid;place-items:center;
+  border-radius:5px;color:var(--muted);border:1px solid transparent;flex:none;
+}
+.b-modal-close:hover{background:var(--surface-3);color:var(--ink);border-color:var(--line)}
+.b-quickbar{
+  display:flex;align-items:center;gap:7px;padding:8px 16px;
+  border-bottom:1px solid var(--line);background:rgba(28,36,34,.5);
+}
+.b-quickbar-meta{margin-left:auto;font-size:10.5px;color:var(--muted);font-family:var(--mono)}
+.b-modal-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:14px}
+.b-form-sec-title{
+  font-size:11px;color:var(--muted);letter-spacing:.1em;margin-bottom:7px;
+  display:flex;align-items:center;gap:7px;
+}
+.b-form-sec-title::after{content:"";flex:1;height:1px;background:var(--line)}
+.b-form-grid{display:grid;gap:10px}
+.b-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.b-grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.b-grid-w1{grid-template-columns:minmax(0,1.6fr) minmax(0,.8fr) minmax(0,1fr)}
+.b-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.b-field > label{font-size:11px;color:var(--text-2);display:flex;align-items:center;gap:3px}
+.b-field > label b{color:var(--danger);font-weight:400}
+.b-field .b-select{width:100%}
+.b-hint{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--accent)}
+.b-hint .b-ico{width:11px;height:11px}
+.b-date{position:relative;display:flex}
+.b-date .b-input{padding-right:30px}
+.b-date .b-ico{position:absolute;right:9px;top:50%;margin-top:-8px;color:var(--muted);pointer-events:none}
+.b-drop{
+  display:flex;align-items:center;gap:11px;padding:13px 14px;border-radius:var(--r-2);
+  border:1px dashed var(--line-strong);background:rgba(28,36,34,.45);
+}
+.b-drop-ico{
+  width:32px;height:32px;border-radius:8px;display:grid;place-items:center;flex:none;
+  background:var(--accent-soft);color:var(--accent);
+}
+.b-drop b{display:block;font-size:12px;color:var(--ink);font-weight:500}
+.b-drop span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+.b-textarea{
+  width:100%;min-height:58px;padding:8px 9px;border-radius:var(--r-1);resize:none;
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  font-size:12px;line-height:1.6;outline:0;
+}
+.b-textarea:focus{border-color:rgba(61,220,132,.45)}
+.b-modal-foot{
+  display:flex;align-items:center;gap:7px;padding:10px 16px;
+  border-top:1px solid var(--line);background:var(--surface-2);
+}
+.b-foot-hint{font-size:10.5px;color:var(--muted);margin-right:auto}
+.b-split{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px}
+
+/* ---------- 屏 5 网点分布 ---------- */
+.b-dist{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:10px;align-items:stretch}
+.b-dist-map{
+  position:relative;background:var(--map-bg);border:1px solid var(--line);
+  border-radius:var(--r-2);overflow:hidden;min-height:676px;
+}
+.b-dist-map .b-map-svg{position:absolute;inset:0;width:100%;height:100%}
+.b-side-panel{display:flex;flex-direction:column;gap:10px;min-width:0;overflow:hidden}
+.b-side-panel > .b-card{flex:none}
+.b-side-panel > .b-unlocated{flex:none}
+.b-pin-head{padding:11px 14px 10px;border-bottom:1px solid var(--line)}
+.b-pin-title{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600;color:var(--ink)}
+.b-pin-sub{margin-top:3px;font-size:10.5px;color:var(--muted);font-family:var(--mono);letter-spacing:-.01em}
+.b-pin-list{padding:7px 14px 9px;display:flex;flex-direction:column;gap:5px}
+.b-pin-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px}
+.b-pin-row span:first-child{color:var(--muted)}
+.b-pin-row span:last-child{color:var(--text);font-family:var(--mono);font-size:11px}
+.b-thumb{
+  position:relative;aspect-ratio:16/9;border-radius:var(--r-1);overflow:hidden;
+  background:
+    radial-gradient(120px 80px at 30% 24%,rgba(61,220,132,.14),transparent 70%),
+    repeating-linear-gradient(135deg,rgba(255,255,255,.028) 0 6px,transparent 6px 12px),
+    #121A17;
+  border:1px solid var(--line);display:grid;place-items:center;
+}
+.b-thumb-in{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--muted)}
+.b-thumb-in .b-ico{width:26px;height:26px;opacity:.55}
+.b-thumb-in span{font-family:var(--mono);font-size:10px;letter-spacing:.02em}
+.b-thumb-tag{
+  position:absolute;left:7px;top:7px;height:18px;padding:0 6px;border-radius:4px;
+  display:inline-flex;align-items:center;font-size:10px;color:var(--accent);
+  background:rgba(61,220,132,.14);border:1px solid rgba(61,220,132,.3);
+}
+.b-unlocated{display:flex;flex-direction:column}
+.b-unloc-row{
+  display:flex;align-items:center;gap:10px;padding:7px 14px;
+  border-bottom:1px solid var(--line);
+}
+.b-unloc-row:last-child{border-bottom:0}
+.b-unloc-name{font-size:11.5px;color:var(--ink)}
+.b-unloc-reason{font-size:10px;color:var(--muted);margin-top:1px}
+.b-unloc-btn{
+  margin-left:auto;flex:none;height:20px;padding:0 7px;border-radius:4px;font-size:10.5px;
+  color:var(--accent);background:var(--accent-soft);border:1px solid rgba(61,220,132,.24);
+}
+.b-minw0{min-width:0}
+.b-row-flex{display:flex;align-items:center;gap:7px}
+.b-link-sm{font-size:11px;color:var(--text-2)}
+.b-link-sm:hover{color:var(--accent)}
+
+/* ---------- 屏 5 侧栏叠块 ---------- */
+.b-side-stack{display:flex;flex-direction:column;gap:10px}
+.b-stat-mini{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border-radius:var(--r-1);overflow:hidden}
+.b-stat-mini div{background:var(--surface);padding:7px 9px}
+.b-stat-mini b{display:block;font-size:14px;color:var(--ink);font-weight:600;line-height:1.3}
+.b-stat-mini span{font-size:10px;color:var(--muted)}
+
+/* ---------- 移动端兜底（断点只考虑 ≥1280，这里仅防溢出） ---------- */
+@media (max-width:1280px){
+  .b-sheet,.b-note{max-width:none;margin-left:12px;margin-right:12px}
+  .b-ov,.b-chart-grid,.b-dist{grid-template-columns:minmax(0,1fr)}
+  .b-kpi--6{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+</style>
+</head>
+<body>
+<!-- ============ 方案说明条 ============ -->
+<div class="b-note">
+  <b>方案 B · 仪表台</b>
+  <p><span>调性</span>深色数据台、发光绿点缀、细密网格与等宽数字，像一块常驻的监控大屏</p>
+  <p><span>适合</span>日常录入与批量校对为主、屏幕常开、愿意为密度牺牲一点舒展感的用户</p>
+  <p><span>代价</span>视觉冲击强但亲和力弱；浅色主题需要重新调一套对比度，印刷式分享不友好</p>
+</div>
+
+<div class="b-sheet">
+
+<!-- ==================== 屏 1 · 总览 ==================== -->
+<section class="b-screen" id="screen-1">
+  <div class="b-screen-tag">屏 1 · 总览</div>
+  <div class="b-app">
+    <aside class="b-rail">
+      <div class="b-rail-logo">
+        <div class="b-logo-mark">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>
+        </div>
+      </div>
+      <nav class="b-rail-nav">
+        <a class="b-rail-item b-on" href="#screen-1" title="总览">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="记录">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>记录</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="统计">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V9M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>统计</span>
+        </a>
+        <a class="b-rail-item" href="#screen-5" title="网点">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          <span>网点</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="邮件">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></svg>
+          <span>邮件</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="工具">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a4 4 0 1 0 5 5L21 21l-3-3-9.7-9.7"/><path d="M7 17l3-3"/></svg>
+          <span>工具</span>
+        </a>
+      </nav>
+      <div class="b-rail-sp"></div>
+      <div class="b-rail-foot">
+        <a class="b-rail-item" href="#screen-1" title="数据安全">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+          <span>安全</span>
+        </a>
+        <a class="b-rail-item" href="#screen-1" title="关于">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>关于</span>
+        </a>
+        <div class="b-rail-ver">v3.8.2</div>
+      </div>
+    </aside>
+
+    <div>
+      <div class="b-cmd">
+        <div class="b-crumbs">
+          <span class="b-crumb">全国</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb b-on">总览</span>
+          <span class="b-cmd-chip">2026 W50</span>
+        </div>
+        <label class="b-search">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+          <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          <span class="b-kbd"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+        </label>
+        <div class="b-cmd-right">
+          <span class="b-sync"><i></i>09:20 已同步</span>
+          <span class="b-vr"></span>
+          <button class="b-iconbtn" title="主题">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></svg>
+          </button>
+          <div class="b-seg b-seg--sm" role="group" aria-label="密度">
+            <button class="b-on">紧凑</button><button>舒适</button>
+          </div>
+          <span class="b-vr"></span>
+          <button class="b-btn b-btn--primary" data-open-modal>
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            录入
+          </button>
+        </div>
+      </div>
+
+      <main class="b-main">
+        <div class="b-page-head">
+          <div>
+            <h2 class="b-page-title">总览</h2>
+            <div class="b-page-sub">
+              <span>2026-12-15 星期二 · 第 50 周</span>
+              <span class="b-tag b-tag--flat">数据更新 09:20</span>
+              <span>本地库 postmark.db · 18.4 MB</span>
+            </div>
+          </div>
+          <div class="b-head-actions">
+            <div class="b-select-wrap">
+              <select class="b-select"><option>本月</option><option>本季度</option><option>本年度</option></select>
+            </div>
+            <button class="b-btn b-btn--secondary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              导出概览
+            </button>
+          </div>
+        </div>
+
+        <div class="b-alert">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/></svg>
+          <div><b>需要处理</b>待寄愿望 12 条超期 · 未定位记录 23 条</div>
+          <button class="b-btn b-btn--secondary b-btn--sm">查看</button>
+        </div>
+
+        <div class="b-kpi">
+          <div class="b-kpi-card">
+            <div class="b-kpi-top">
+              <span><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>日戳记录</span>
+              <svg class="b-spark" viewBox="0 0 56 18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1 14l7-3 6 2 7-6 7 3 6-5 7 4 6-6 8 3"/></svg>
+            </div>
+            <div class="b-kpi-val">1,284<small>枚</small></div>
+            <div class="b-kpi-foot"><span class="b-up">▲ 本月 +37</span><span class="b-sep">·</span>较上月 +12.4%</div>
+          </div>
+          <div class="b-kpi-card">
+            <div class="b-kpi-top">
+              <span><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>覆盖省级</span>
+            </div>
+            <div class="b-kpi-val">31<small>个</small></div>
+            <div class="b-kpi-foot">地级 296<span class="b-sep">/</span>县级 1,143</div>
+          </div>
+          <div class="b-kpi-card">
+            <div class="b-kpi-top">
+              <span><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>网点覆盖率</span>
+            </div>
+            <div class="b-kpi-val">42.6<small>%</small></div>
+            <div class="b-kpi-foot">参考库 2,684 个网点</div>
+          </div>
+          <div class="b-kpi-card">
+            <div class="b-kpi-top">
+              <span><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V5h10v2M7 12h10"/></svg>邮资机戳</span>
+            </div>
+            <div class="b-kpi-val">87<small>枚</small></div>
+            <div class="b-kpi-foot">覆盖 19 省<span class="b-sep">·</span>本年 +21</div>
+          </div>
+        </div>
+
+        <div class="b-ov">
+          <div class="b-card">
+            <div class="b-card-head">
+              <div class="b-card-title">全国网点分布</div>
+              <div class="b-card-sub">点阵示意 · 按经纬度落图</div>
+              <div class="b-card-actions">
+                <div class="b-seg b-seg--sm"><button class="b-on">点位</button><button>密度</button></div>
+              </div>
+            </div>
+            <div class="b-map" style="height:372px">
+              <div class="b-map-grid"></div>
+              <svg class="b-map-svg" viewBox="0 0 640 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="全国网点分布点阵示意图">
+                <path class="b-land" d="M38 194 L52 160 L74 132 L96 118 L140 92 L178 74 L214 84 L250 100 L268 128 L300 126 L330 108 L360 100 L392 92 L432 70 L470 44 L492 26 L530 40 L566 62 L606 90 L590 116 L574 140 L566 160 L540 172 L512 186 L494 200 L486 214 L492 226 L470 230 L452 232 L444 246 L456 262 L470 272 L486 284 L478 296 L486 308 L474 322 L466 338 L458 356 L452 372 L428 384 L410 392 L390 398 L364 394 L340 404 L310 406 L292 400 L272 376 L258 364 L240 352 L212 342 L186 330 L166 320 L140 306 L112 290 L88 272 L64 242 L46 214 Z"/>
+                <ellipse class="b-land" cx="382" cy="416" rx="10" ry="6"/>
+                <path class="b-land" d="M480 338 L488 342 L490 356 L484 362 L478 350 Z"/>
+                <g class="b-prov">
+                  <path d="M214 84 L246 130 L250 176 L228 214 L196 232"/>
+                  <path d="M268 128 L300 168 L322 210 L318 250 L300 286"/>
+                  <path d="M392 92 L396 140 L412 178 L410 214"/>
+                  <path d="M444 246 L420 276 L404 306 L398 340"/>
+                  <path d="M300 286 L340 296 L372 316 L392 348"/>
+                  <path d="M166 320 L204 300 L240 300 L272 322"/>
+                  <path d="M470 272 L444 292 L420 300"/>
+                  <path d="M486 214 L452 232 L420 236 L392 240"/>
+                  <path d="M340 404 L352 372 L378 356 L404 340"/>
+                </g>
+                <g>
+                  <circle class="b-pt" cx="166" cy="138" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="120" cy="160" r="2.6"/>
+                  <circle class="b-pt" cx="57" cy="188" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="199" cy="301" r="2.6"/>
+                  <circle class="b-pt" cx="299" cy="221" r="2.8"/>
+                  <circle class="b-pt" cx="318" cy="227" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="341" cy="200" r="2.6"/>
+                  <circle class="b-pt" cx="392" cy="173" r="2.8"/>
+                  <circle class="b-pt" cx="374" cy="174" r="2.6"/>
+                  <circle class="b-halo" cx="436" cy="183" r="14"/>
+                  <circle class="b-ring" cx="436" cy="183" r="8"/>
+                  <circle class="b-pt" cx="436" cy="183" r="3.6"/>
+                  <circle class="b-pt" cx="444" cy="193" r="2.8"/>
+                  <circle class="b-pt" cx="532" cy="115" r="2.8"/>
+                  <circle class="b-pt" cx="520" cy="137" r="2.6"/>
+                  <circle class="b-pt-hollow" cx="502" cy="161" r="2.6"/>
+                  <circle class="b-pt" cx="485" cy="195" r="2.8"/>
+                  <circle class="b-pt" cx="442" cy="220" r="2.8"/>
+                  <circle class="b-pt" cx="474" cy="227" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="410" cy="243" r="2.6"/>
+                  <circle class="b-pt" cx="366" cy="248" r="2.8"/>
+                  <circle class="b-pt" cx="400" cy="207" r="2.6"/>
+                  <circle class="b-pt" cx="418" cy="205" r="2.8"/>
+                  <circle class="b-pt" cx="445" cy="276" r="2.8"/>
+                  <circle class="b-pt" cx="459" cy="273" r="2.8"/>
+                  <circle class="b-pt" cx="484" cy="284" r="2.8"/>
+                  <circle class="b-pt" cx="472" cy="295" r="2.8"/>
+                  <circle class="b-pt" cx="432" cy="313" r="2.6"/>
+                  <circle class="b-pt" cx="417" cy="291" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="405" cy="319" r="2.6"/>
+                  <circle class="b-pt" cx="463" cy="343" r="2.6"/>
+                  <circle class="b-pt" cx="452" cy="361" r="2.8"/>
+                  <circle class="b-pt" cx="408" cy="378" r="2.8"/>
+                  <circle class="b-pt" cx="415" cy="384" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="362" cy="381" r="2.6"/>
+                  <circle class="b-pt" cx="346" cy="337" r="2.8"/>
+                  <circle class="b-pt" cx="308" cy="356" r="2.8"/>
+                  <circle class="b-pt" cx="321" cy="289" r="2.8"/>
+                  <circle class="b-pt" cx="343" cy="302" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="233" cy="181" r="2.6"/>
+                  <circle class="b-pt-hollow" cx="235" cy="224" r="2.6"/>
+                  <circle class="b-pt-hollow" cx="255" cy="264" r="2.6"/>
+                  <circle class="b-pt" cx="300" cy="298" r="2.8"/>
+                  <circle class="b-pt" cx="284" cy="334" r="2.8"/>
+                  <circle class="b-pt" cx="379" cy="353" r="2.8"/>
+                  <circle class="b-pt" cx="389" cy="288" r="2.8"/>
+                  <circle class="b-pt" cx="444" cy="248" r="2.8"/>
+                  <circle class="b-pt" cx="484" cy="211" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="477" cy="321" r="2.6"/>
+                  <circle class="b-pt" cx="422" cy="346" r="2.8"/>
+                  <circle class="b-pt-hollow" cx="507" cy="98" r="2.6"/>
+                  <circle class="b-pt" cx="380" cy="413" r="2.8"/>
+                </g>
+                <g>
+                  <text class="b-map-label" x="450" y="177">中南海邮政支局</text>
+                  <text class="b-map-label" x="496" y="107">哈尔滨</text>
+                  <text class="b-map-label" x="470" y="311">杭州</text>
+                  <text class="b-map-label" x="424" y="399">广州</text>
+                  <text class="b-map-label" x="292" y="377">昆明</text>
+                  <text class="b-map-label" x="150" y="131">乌鲁木齐</text>
+                </g>
+              </svg>
+              <div class="b-map-tools">
+                <button class="b-tool-btn" title="放大"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button class="b-tool-btn" title="缩小"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg></button>
+                <button class="b-tool-btn" title="图层"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+              </div>
+              <div class="b-map-legend">
+                <span><i class="b-dot"></i>已收集 1,143</span>
+                <span><i class="b-dot b-dot--hollow"></i>未收集 1,541</span>
+                <span><i class="b-dot b-dot--ring"></i>选中</span>
+              </div>
+              <div class="b-map-badge"><b>全国</b>· 2,684 个网点</div>
+            </div>
+          </div>
+
+          <div class="b-ov-side">
+            <div class="b-card">
+              <div class="b-card-head">
+                <div class="b-card-title">省份排名</div>
+                <div class="b-card-sub">Top 6</div>
+                <div class="b-card-actions"><button class="b-btn b-btn--ghost b-btn--sm">全部 31</button></div>
+              </div>
+              <div class="b-card-body">
+                <div class="b-rank">
+                  <div class="b-rank-row"><span class="b-rank-i">1</span><span class="b-rank-n">江苏</span><span class="b-rank-track"><i class="b-rank-fill" style="width:100%"></i></span><span class="b-rank-v">96</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">2</span><span class="b-rank-n">浙江</span><span class="b-rank-track"><i class="b-rank-fill" style="width:92%"></i></span><span class="b-rank-v">88</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">3</span><span class="b-rank-n">广东</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--2" style="width:77%"></i></span><span class="b-rank-v">74</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">4</span><span class="b-rank-n">山东</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--2" style="width:64%"></i></span><span class="b-rank-v">61</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">5</span><span class="b-rank-n">河南</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--3" style="width:57%"></i></span><span class="b-rank-v">55</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">6</span><span class="b-rank-n">四川</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--3" style="width:51%"></i></span><span class="b-rank-v">49</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="b-card">
+              <div class="b-card-head">
+                <div class="b-card-title">采集日历</div>
+                <div class="b-card-sub">近 26 周</div>
+                <div class="b-card-actions"><span class="b-tag b-tag--flat">486 条</span></div>
+              </div>
+              <div class="b-card-body">
+                <div class="b-heat-wrap">
+                  <div class="b-heat">
+                    <i class="b-h0"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h0"></i><i class="b-h0"></i>
+                    <i class="b-h1"></i><i class="b-h2"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i>
+                    <i class="b-h2"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h4"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i>
+                    <i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i>
+                    <i class="b-h2"></i><i class="b-h3"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i>
+                    <i class="b-h2"></i><i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i>
+                    <i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h3"></i><i class="b-h2"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h4"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i>
+                    <i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h2"></i>
+                    <i class="b-h3"></i><i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h4"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h3"></i><i class="b-h4"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h4"></i><i class="b-h4"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i>
+                    <i class="b-h1"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i>
+                    <i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i>
+                    <i class="b-h2"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h2"></i>
+                    <i class="b-h3"></i><i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                    <i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h0"></i><i class="b-h1"></i><i class="b-h2"></i>
+                    <i class="b-h3"></i><i class="b-h4"></i><i class="b-h3"></i><i class="b-h2"></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i>
+                  </div>
+                  <div class="b-heat-months"><span>6 月</span><span>7 月</span><span>8 月</span><span>9 月</span><span>10 月</span><span>11 月</span><span>12 月</span></div>
+                  <div class="b-heat-foot">
+                    <span>共 486 条 · 最长连续 11 天</span>
+                    <span class="b-heat-scale">少<i></i><i class="b-h1"></i><i class="b-h2"></i><i class="b-h3"></i><i class="b-h4"></i>多</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 屏 2 · 全部记录 ==================== -->
+<section class="b-screen" id="screen-2">
+  <div class="b-screen-tag">屏 2 · 全部记录</div>
+  <div class="b-app">
+    <aside class="b-rail">
+      <div class="b-rail-logo">
+        <div class="b-logo-mark">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>
+        </div>
+      </div>
+      <nav class="b-rail-nav">
+        <a class="b-rail-item" href="#screen-1" title="总览">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="b-rail-item b-on" href="#screen-2" title="记录">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>记录</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="统计">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V9M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>统计</span>
+        </a>
+        <a class="b-rail-item" href="#screen-5" title="网点">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          <span>网点</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="邮件">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></svg>
+          <span>邮件</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="工具">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a4 4 0 1 0 5 5L21 21l-3-3-9.7-9.7"/><path d="M7 17l3-3"/></svg>
+          <span>工具</span>
+        </a>
+      </nav>
+      <div class="b-rail-sp"></div>
+      <div class="b-rail-foot">
+        <a class="b-rail-item" href="#screen-1" title="数据安全">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+          <span>安全</span>
+        </a>
+        <a class="b-rail-item" href="#screen-1" title="关于">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>关于</span>
+        </a>
+        <div class="b-rail-ver">v3.8.2</div>
+      </div>
+    </aside>
+
+    <div>
+      <div class="b-cmd">
+        <div class="b-crumbs">
+          <span class="b-crumb">全国</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb b-on">日戳记录</span>
+          <span class="b-cmd-chip">1,284 条</span>
+        </div>
+        <label class="b-search">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+          <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          <span class="b-kbd"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+        </label>
+        <div class="b-cmd-right">
+          <button class="b-iconbtn" title="主题">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></svg>
+          </button>
+          <div class="b-seg b-seg--sm" role="group" aria-label="密度">
+            <button class="b-on">紧凑</button><button>舒适</button>
+          </div>
+          <span class="b-vr"></span>
+          <button class="b-btn b-btn--primary" data-open-modal>
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            录入
+          </button>
+        </div>
+      </div>
+
+      <main class="b-main">
+        <div class="b-page-head">
+          <div>
+            <h2 class="b-page-title">日戳记录</h2>
+            <div class="b-page-sub">
+              <span>共 <b>1,284</b> 条</span>
+              <span>·</span>
+              <span>已收集 2,684 个网点中的 <b>1,143</b> 个</span>
+            </div>
+          </div>
+          <div class="b-head-actions">
+            <button class="b-btn b-btn--secondary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              导出 CSV
+            </button>
+            <button class="b-btn b-btn--primary" data-open-modal>
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+              录入日戳
+            </button>
+          </div>
+        </div>
+
+        <div class="b-toolbar b-toolbar--tight">
+          <div class="b-select-wrap"><select class="b-select"><option>省份：全部</option><option>江苏省</option><option>浙江省</option></select></div>
+          <div class="b-select-wrap"><select class="b-select"><option>城市：全部</option><option>南京市</option><option>苏州市</option></select></div>
+          <div class="b-select-wrap"><select class="b-select"><option>区县：全部</option><option>鼓楼区</option><option>姑苏区</option></select></div>
+          <label class="b-searchbox" style="max-width:280px">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+            <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          </label>
+          <span class="b-toolbar-sep"></span>
+          <div class="b-select-wrap"><select class="b-select"><option>按盖销日期</option><option>按机构号</option><option>按邮局名称</option></select></div>
+          <button class="b-btn b-btn--secondary b-btn--icon" title="降序">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4v16M4 17l3 3 3-3"/><path d="M14 7h6M14 12h4M14 17h2"/></svg>
+          </button>
+          <span class="b-toolbar-sep"></span>
+          <button class="b-btn b-btn--secondary">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+            高级筛选
+          </button>
+          <span class="b-tag b-tag--flat">已启用 3 项</span>
+          <div class="b-toolbar-right">
+            <button class="b-btn b-btn--ghost b-btn--sm">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg>
+              重置
+            </button>
+          </div>
+        </div>
+
+        <div class="b-table-wrap">
+          <table class="b-table">
+            <colgroup>
+              <col style="width:38px"><col style="width:106px"><col style="width:70px"><col style="width:76px">
+              <col style="width:70px"><col><col style="width:104px"><col style="width:64px"><col style="width:150px">
+            </colgroup>
+            <thead>
+              <tr>
+                <th><label class="b-check"><input type="checkbox"><span></span></label></th>
+                <th>机构号</th><th>省</th><th>市</th><th>县</th><th>邮局名称</th>
+                <th>盖销日期</th><th>戳号</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="b-sel">
+                <td><label class="b-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="b-num">100001234</td><td>北京市</td><td>北京市</td><td>东城区</td>
+                <td><div class="b-cell-name"><span class="b-name">中南海邮政支局</span><span class="b-tag">营业</span></div></td>
+                <td class="b-num">2026-12-14</td><td>京A1</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">310000012</td><td>江苏省</td><td>南京市</td><td>鼓楼区</td>
+                <td><div class="b-cell-name"><span class="b-name">鼓楼邮政支局</span><span class="b-tag">营业</span></div></td>
+                <td class="b-num">2026-12-12</td><td>苏A3</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr class="b-sel">
+                <td><label class="b-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="b-num">330000045</td><td>浙江省</td><td>杭州市</td><td>西湖区</td>
+                <td><div class="b-cell-name"><span class="b-name">西湖邮政支局</span><span class="b-tag b-tag--theme">主题邮局</span></div></td>
+                <td class="b-num">2026-12-11</td><td>浙A7</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">440000078</td><td>广东省</td><td>广州市</td><td>越秀区</td>
+                <td><div class="b-cell-name"><span class="b-name">越秀邮政支局</span><span class="b-tag b-tag--delivery">投递部</span></div></td>
+                <td class="b-num">2026-12-10</td><td>粤A2</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">370000102</td><td>山东省</td><td>青岛市</td><td>市南区</td>
+                <td><div class="b-cell-name"><span class="b-name">中山路邮政支局</span><span class="b-tag">营业</span></div></td>
+                <td class="b-num">2026-12-09</td><td>鲁B5</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">410000134</td><td>河南省</td><td>洛阳市</td><td>老城区</td>
+                <td><div class="b-cell-name"><span class="b-name">老城邮政支局</span><span class="b-tag b-tag--closed">已撤销</span></div></td>
+                <td class="b-num">2026-12-08</td><td>豫C4</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">510000156</td><td>四川省</td><td>成都市</td><td>青羊区</td>
+                <td><div class="b-cell-name"><span class="b-name">青羊邮政支局</span><span class="b-tag">营业</span></div></td>
+                <td class="b-num">2026-12-07</td><td>川A6</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">420000178</td><td>湖北省</td><td>武汉市</td><td>江岸区</td>
+                <td><div class="b-cell-name"><span class="b-name">江岸邮政支局</span><span class="b-tag b-tag--temp">临时邮局</span></div></td>
+                <td class="b-num">2026-12-06</td><td>鄂A8</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr class="b-sel">
+                <td><label class="b-check"><input type="checkbox" checked><span></span></label></td>
+                <td class="b-num">320000190</td><td>江苏省</td><td>苏州市</td><td>姑苏区</td>
+                <td><div class="b-cell-name"><span class="b-name">姑苏邮政支局</span><span class="b-tag b-tag--theme">主题邮局</span></div></td>
+                <td class="b-num">2026-12-05</td><td>苏E9</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">350000201</td><td>福建省</td><td>厦门市</td><td>思明区</td>
+                <td><div class="b-cell-name"><span class="b-name">思明邮政支局</span><span class="b-tag">营业</span></div></td>
+                <td class="b-num">2026-12-04</td><td>闽D1</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">610000223</td><td>陕西省</td><td>西安市</td><td>碑林区</td>
+                <td><div class="b-cell-name"><span class="b-name">碑林邮政支局</span><span class="b-tag b-tag--fake">假邮局</span></div></td>
+                <td class="b-num">2026-12-03</td><td>陕A2</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+              <tr>
+                <td><label class="b-check"><input type="checkbox"><span></span></label></td>
+                <td class="b-num">530000245</td><td>云南省</td><td>昆明市</td><td>五华区</td>
+                <td><div class="b-cell-name"><span class="b-name">五华邮政支局</span><span class="b-tag b-tag--delivery">投递部</span></div></td>
+                <td class="b-num">2026-12-02</td><td>云A3</td>
+                <td><div class="b-row-act"><a href="#screen-2">编辑</a><i>·</i><a href="#screen-2">图片</a><i>·</i><a href="#screen-2">更多</a></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="b-bulk">
+          <span>已选 <b>3</b> 条</span>
+          <span class="b-toolbar-sep"></span>
+          <button class="b-btn b-btn--secondary b-btn--sm">批量编辑</button>
+          <button class="b-btn b-btn--danger b-btn--sm">批量删除</button>
+          <div class="b-bulk-right">
+            <span>合计 12 行 · 当前视图已应用 3 个筛选条件</span>
+            <button class="b-btn b-btn--ghost b-btn--sm">取消选择</button>
+          </div>
+        </div>
+
+        <div class="b-pager">
+          <span>共 1,284 条 · 第 1 / 65 页 · 每页 20 条</span>
+          <div class="b-pages">
+            <span class="b-page b-off">上一页</span>
+            <span class="b-page b-on">1</span>
+            <span class="b-page">2</span>
+            <span class="b-page">3</span>
+            <span class="b-page">4</span>
+            <span class="b-page">…</span>
+            <span class="b-page">65</span>
+            <span class="b-page">下一页</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 屏 3 · 数据统计 ==================== -->
+<section class="b-screen" id="screen-3">
+  <div class="b-screen-tag">屏 3 · 数据统计</div>
+  <div class="b-app">
+    <aside class="b-rail">
+      <div class="b-rail-logo">
+        <div class="b-logo-mark">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>
+        </div>
+      </div>
+      <nav class="b-rail-nav">
+        <a class="b-rail-item" href="#screen-1" title="总览">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="记录">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>记录</span>
+        </a>
+        <a class="b-rail-item b-on" href="#screen-3" title="统计">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V9M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>统计</span>
+        </a>
+        <a class="b-rail-item" href="#screen-5" title="网点">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          <span>网点</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="邮件">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></svg>
+          <span>邮件</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="工具">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a4 4 0 1 0 5 5L21 21l-3-3-9.7-9.7"/><path d="M7 17l3-3"/></svg>
+          <span>工具</span>
+        </a>
+      </nav>
+      <div class="b-rail-sp"></div>
+      <div class="b-rail-foot">
+        <a class="b-rail-item" href="#screen-1" title="数据安全">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+          <span>安全</span>
+        </a>
+        <a class="b-rail-item" href="#screen-1" title="关于">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>关于</span>
+        </a>
+        <div class="b-rail-ver">v3.8.2</div>
+      </div>
+    </aside>
+
+    <div>
+      <div class="b-cmd">
+        <div class="b-crumbs">
+          <span class="b-crumb">全国</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb">分析</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb b-on">数据统计</span>
+          <span class="b-cmd-chip">2026 年度</span>
+        </div>
+        <label class="b-search">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+          <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          <span class="b-kbd"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+        </label>
+        <div class="b-cmd-right">
+          <button class="b-iconbtn" title="主题">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></svg>
+          </button>
+          <div class="b-seg b-seg--sm" role="group" aria-label="密度">
+            <button class="b-on">紧凑</button><button>舒适</button>
+          </div>
+          <span class="b-vr"></span>
+          <button class="b-btn b-btn--primary" data-open-modal>
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            录入
+          </button>
+        </div>
+      </div>
+
+      <main class="b-main">
+        <div class="b-page-head">
+          <div>
+            <h2 class="b-page-title">数据统计</h2>
+            <div class="b-page-sub">
+              <span>2026 年度 · 截至 12 月 15 日</span>
+              <span>·</span>
+              <span>统计口径：已归档记录</span>
+            </div>
+          </div>
+          <div class="b-head-actions">
+            <button class="b-btn b-btn--secondary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M8 15l4-5 3 3 4-6"/></svg>
+              年度总结
+            </button>
+            <button class="b-btn b-btn--primary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+              导出 PNG
+            </button>
+          </div>
+        </div>
+
+        <div class="b-kpi b-kpi--6">
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>日戳记录</span></div><div class="b-kpi-val">1,284</div><div class="b-kpi-foot"><span class="b-up">▲ +37</span>本月</div></div>
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>覆盖范围</span></div><div class="b-kpi-val">31<small>省</small></div><div class="b-kpi-foot">296 市 / 1,143 县</div></div>
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>网点覆盖率</span></div><div class="b-kpi-val">42.6<small>%</small></div><div class="b-kpi-foot">2,684 个参考网点</div></div>
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>邮资机戳</span></div><div class="b-kpi-val">87</div><div class="b-kpi-foot">覆盖 19 省</div></div>
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>邮戳图片</span></div><div class="b-kpi-val">962</div><div class="b-kpi-foot">平均 0.75 张 / 条</div></div>
+          <div class="b-kpi-card"><div class="b-kpi-top"><span>邮件往来</span></div><div class="b-kpi-val">214</div><div class="b-kpi-foot">退信 9 封</div></div>
+        </div>
+
+        <div class="b-card b-card--stat" style="margin-top:10px">
+          <div class="b-card-head">
+            <div class="b-card-title">收集目标</div>
+            <div class="b-card-sub">年度与月度</div>
+            <div class="b-card-actions"><button class="b-btn b-btn--ghost b-btn--sm">调整目标</button></div>
+          </div>
+          <div class="b-goals">
+            <div class="b-goal">
+              <div class="b-goal-top"><span class="b-goal-name">年度目标</span><span class="b-goal-num">1,284 <small>/ 1,500</small></span></div>
+              <div class="b-goal-bar"><div class="b-goal-fill" style="width:85.6%"></div></div>
+              <div class="b-goal-meta"><span>已完成 85.6% · 还差 216 枚</span><span class="b-goal-pct">85.6%</span></div>
+            </div>
+            <div class="b-goal">
+              <div class="b-goal-top"><span class="b-goal-name">月度目标</span><span class="b-goal-num">37 <small>/ 120</small></span></div>
+              <div class="b-goal-bar"><div class="b-goal-fill b-goal-fill--soft" style="width:30.8%"></div></div>
+              <div class="b-goal-meta"><span>已完成 30.8% · 剩余 16 天</span><span class="b-goal-pct">30.8%</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="b-tabs" style="margin-top:14px">
+          <span class="b-tab b-on">总览</span>
+          <span class="b-tab">日戳与机戳</span>
+          <span class="b-tab">邮件与退信</span>
+          <span class="b-tab">分省</span>
+          <span class="b-tabs-meta">口径：已归档 · 不含草稿</span>
+        </div>
+
+        <div class="b-chart-grid">
+          <div class="b-card b-card--stat">
+            <div class="b-card-head">
+              <div class="b-card-title">近 12 个月新增</div>
+              <div class="b-card-sub">单位：枚</div>
+              <div class="b-card-actions">
+                <div class="b-seg b-seg--sm"><button class="b-on">柱状</button><button>折线</button></div>
+              </div>
+            </div>
+            <div class="b-card-body">
+              <div class="b-plot">
+                <div class="b-plot-lines"><i></i><i></i><i></i><i></i><i></i></div>
+                <div class="b-bars">
+                  <div class="b-bar"><div class="b-bar-col" style="height:53%"><span class="b-bar-val">68</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:58%"><span class="b-bar-val">74</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:75%"><span class="b-bar-val">96</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:69%"><span class="b-bar-val">88</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:80%"><span class="b-bar-val">102</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:92%"><span class="b-bar-val">118</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:75%"><span class="b-bar-val">96</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:86%"><span class="b-bar-val">110</span></div></div>
+                  <div class="b-bar b-bar--hot"><div class="b-bar-col" style="height:100%"><span class="b-bar-val">128</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:95%"><span class="b-bar-val">121</span></div></div>
+                  <div class="b-bar"><div class="b-bar-col" style="height:75%"><span class="b-bar-val">96</span></div></div>
+                  <div class="b-bar b-bar--soft"><div class="b-bar-col" style="height:29%"><span class="b-bar-val">37</span></div></div>
+                </div>
+              </div>
+              <div class="b-bar-labels">
+                <span>1月</span><span>2月</span><span>3月</span><span>4月</span><span>5月</span><span>6月</span>
+                <span>7月</span><span>8月</span><span>9月</span><span>10月</span><span>11月</span><span>12月</span>
+              </div>
+              <div class="b-chart-foot">
+                <span><i class="b-lg-dot"></i>已归档</span>
+                <span><i class="b-lg-dot" style="background:rgba(61,220,132,.42)"></i>本月至今</span>
+                <span class="b-chart-foot-end">全年 1,144 枚 · 月均 95 枚</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="b-card b-card--stat">
+            <div class="b-card-head">
+              <div class="b-card-title">省份 Top 8</div>
+              <div class="b-card-sub">按记录数</div>
+              <div class="b-card-actions"><button class="b-btn b-btn--ghost b-btn--sm">分省</button></div>
+            </div>
+            <div class="b-card-body">
+              <div class="b-hbars">
+                <div class="b-hbar"><span class="b-hbar-name">江苏</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:100%"></i></span><span class="b-hbar-v">96</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">浙江</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:92%"></i></span><span class="b-hbar-v">88</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">广东</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:77%"></i></span><span class="b-hbar-v">74</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">山东</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:64%"></i></span><span class="b-hbar-v">61</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">河南</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:57%"></i></span><span class="b-hbar-v">55</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">四川</span><span class="b-hbar-track"><i class="b-hbar-fill" style="width:51%"></i></span><span class="b-hbar-v">49</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">湖北</span><span class="b-hbar-track"><i class="b-hbar-fill b-hbar-fill--alt" style="width:45%"></i></span><span class="b-hbar-v">43</span></div>
+                <div class="b-hbar"><span class="b-hbar-name">福建</span><span class="b-hbar-track"><i class="b-hbar-fill b-hbar-fill--alt" style="width:40%"></i></span><span class="b-hbar-v">38</span></div>
+              </div>
+              <div class="b-chart-foot">
+                <span>前 8 省合计 504 枚</span>
+                <span class="b-chart-foot-end">占 39.3%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="b-card b-card--stat" style="margin-top:10px">
+          <div class="b-card-head">
+            <div class="b-card-title">状态分布</div>
+            <div class="b-card-sub">六类网点状态</div>
+            <div class="b-card-actions"><span class="b-tag b-tag--flat">合计 1,284</span></div>
+          </div>
+          <table class="b-table b-table--in-card">
+            <colgroup><col style="width:200px"><col style="width:120px"><col style="width:90px"><col></colgroup>
+            <thead><tr><th>状态</th><th>记录数</th><th>占比</th><th>分布</th></tr></thead>
+            <tbody>
+              <tr><td><span class="b-tag">营业</span></td><td class="b-num">1,102</td><td class="b-num">85.8%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill" style="width:85.8%"></i></span></td></tr>
+              <tr><td><span class="b-tag b-tag--delivery">投递部</span></td><td class="b-num">96</td><td class="b-num">7.5%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill b-rank-fill--2" style="width:7.5%"></i></span></td></tr>
+              <tr><td><span class="b-tag b-tag--theme">主题邮局</span></td><td class="b-num">41</td><td class="b-num">3.2%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill b-rank-fill--3" style="width:3.2%"></i></span></td></tr>
+              <tr><td><span class="b-tag b-tag--closed">已撤销</span></td><td class="b-num">34</td><td class="b-num">2.6%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill b-rank-fill--3" style="width:2.6%"></i></span></td></tr>
+              <tr><td><span class="b-tag b-tag--temp">临时邮局</span></td><td class="b-num">8</td><td class="b-num">0.6%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill b-rank-fill--3" style="width:.6%"></i></span></td></tr>
+              <tr><td><span class="b-tag b-tag--fake">假邮局</span></td><td class="b-num">3</td><td class="b-num">0.2%</td><td><span class="b-rank-track" style="display:block"><i class="b-rank-fill b-rank-fill--3" style="width:.2%"></i></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 屏 4 · 录入日戳（弹窗覆盖屏 2） ==================== -->
+<section class="b-screen" id="screen-4">
+  <div class="b-screen-tag">屏 4 · 录入日戳 · 弹窗覆盖在屏 2 之上</div>
+  <div class="b-app">
+    <aside class="b-rail">
+      <div class="b-rail-logo">
+        <div class="b-logo-mark">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>
+        </div>
+      </div>
+      <nav class="b-rail-nav">
+        <a class="b-rail-item" href="#screen-1" title="总览">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="b-rail-item b-on" href="#screen-2" title="记录">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>记录</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="统计">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V9M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>统计</span>
+        </a>
+        <a class="b-rail-item" href="#screen-5" title="网点">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          <span>网点</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="邮件">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></svg>
+          <span>邮件</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="工具">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a4 4 0 1 0 5 5L21 21l-3-3-9.7-9.7"/><path d="M7 17l3-3"/></svg>
+          <span>工具</span>
+        </a>
+      </nav>
+      <div class="b-rail-sp"></div>
+      <div class="b-rail-foot">
+        <a class="b-rail-item" href="#screen-1" title="数据安全">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+          <span>安全</span>
+        </a>
+        <a class="b-rail-item" href="#screen-1" title="关于">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>关于</span>
+        </a>
+        <div class="b-rail-ver">v3.8.2</div>
+      </div>
+    </aside>
+
+    <div>
+      <div class="b-cmd">
+        <div class="b-crumbs">
+          <span class="b-crumb">全国</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb">日戳记录</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb b-on">录入</span>
+          <span class="b-cmd-chip">草稿未保存</span>
+        </div>
+        <label class="b-search">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+          <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          <span class="b-kbd"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+        </label>
+        <div class="b-cmd-right">
+          <button class="b-iconbtn" title="主题">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></svg>
+          </button>
+          <div class="b-seg b-seg--sm" role="group" aria-label="密度">
+            <button class="b-on">紧凑</button><button>舒适</button>
+          </div>
+          <span class="b-vr"></span>
+          <button class="b-btn b-btn--primary" data-open-modal>
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            录入
+          </button>
+        </div>
+      </div>
+
+      <main class="b-main" style="padding-bottom:22px">
+        <div class="b-stage">
+          <div class="b-ghost" aria-hidden="true">
+            <div class="b-ghost-line" style="width:168px;height:15px"></div>
+            <div class="b-ghost-line" style="width:280px"></div>
+            <div class="b-ghost-toolbar"><span></span><span></span><span></span><span style="flex:1"></span><span style="width:78px"></span></div>
+            <div class="b-ghost-rows">
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+              <div class="b-ghost-row"></div><div class="b-ghost-row"></div><div class="b-ghost-row"></div>
+            </div>
+          </div>
+
+          <div class="b-overlay b-overlay--static" id="entry-overlay" data-close-backdrop>
+            <div class="b-modal" role="dialog" aria-modal="true" aria-label="录入日戳记录">
+              <div class="b-modal-head">
+                <div>
+                  <h3>录入日戳记录</h3>
+                  <p>编号自动生成 · 保存后进入「日戳记录」列表首行</p>
+                </div>
+                <button class="b-modal-close" title="关闭" data-close>
+                  <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+
+              <div class="b-quickbar">
+                <button class="b-btn b-btn--secondary b-btn--sm">
+                  <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+                  复制上一条
+                </button>
+                <button class="b-btn b-btn--secondary b-btn--sm">
+                  <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+                  最近网点
+                </button>
+                <span class="b-tag b-tag--flat">草稿</span>
+                <span class="b-quickbar-meta">上次录入 2026-12-14 · 京A1 · 中南海邮政支局</span>
+              </div>
+
+              <div class="b-modal-body">
+                <div>
+                  <div class="b-form-sec-title">位置</div>
+                  <div class="b-form-grid b-grid-3">
+                    <div class="b-field">
+                      <label>省 / 直辖市 <b>*</b></label>
+                      <div class="b-select-wrap"><select class="b-select"><option>北京市</option></select></div>
+                    </div>
+                    <div class="b-field">
+                      <label>地级市 <b>*</b></label>
+                      <div class="b-select-wrap"><select class="b-select"><option>北京市</option></select></div>
+                    </div>
+                    <div class="b-field">
+                      <label>区 / 县 <b>*</b></label>
+                      <div class="b-select-wrap"><select class="b-select"><option>东城区</option></select></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="b-form-sec-title">网点</div>
+                  <div class="b-form-grid b-grid-w1">
+                    <div class="b-field">
+                      <label>邮局名称 <b>*</b></label>
+                      <input class="b-input" type="text" value="中南海邮政支局">
+                      <div class="b-hint">
+                        <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 12.5l5 5L20 6.5"/></svg>
+                        已按名称匹配到参考库网点
+                      </div>
+                    </div>
+                    <div class="b-field">
+                      <label>邮政编码</label>
+                      <input class="b-input" type="text" value="100017">
+                    </div>
+                    <div class="b-field">
+                      <label>机构号</label>
+                      <input class="b-input" type="text" value="100001234">
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="b-form-sec-title">类型与日期</div>
+                  <div class="b-form-grid b-grid-3">
+                    <div class="b-field">
+                      <label>邮局类型 <b>*</b></label>
+                      <div class="b-select-wrap"><select class="b-select"><option>营业</option><option>投递部</option><option>主题邮局</option><option>临时邮局</option><option>已撤销</option><option>假邮局</option></select></div>
+                    </div>
+                    <div class="b-field">
+                      <label>盖销日期 <b>*</b></label>
+                      <div class="b-date">
+                        <input class="b-input" type="text" value="2026-12-14">
+                        <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+                      </div>
+                    </div>
+                    <div class="b-field">
+                      <label>戳号</label>
+                      <input class="b-input" type="text" value="京A1">
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="b-form-sec-title">日戳要素</div>
+                  <div class="b-form-grid b-grid-3">
+                    <div class="b-field">
+                      <label>材质</label>
+                      <div class="b-select-wrap"><select class="b-select"><option>钢戳</option><option>胶戳</option><option>回墨戳</option></select></div>
+                    </div>
+                    <div class="b-field">
+                      <label>日戳形态</label>
+                      <div class="b-select-wrap"><select class="b-select"><option>标准日戳</option><option>邮资机戳</option><option>风景文化日戳</option></select></div>
+                    </div>
+                    <div class="b-field">
+                      <label>风景文化日戳</label>
+                      <div style="display:flex;align-items:center;gap:10px;height:30px">
+                        <label class="b-switch"><input type="checkbox" checked><i></i>是</label>
+                        <span style="font-size:10.5px;color:var(--muted)">启用后可在详情页填风景名</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="b-split">
+                  <div>
+                    <div class="b-form-sec-title">照片</div>
+                    <div class="b-drop" style="height:96px">
+                      <div class="b-drop-ico">
+                        <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+                      </div>
+                      <div>
+                        <b>拖入图片，或点击选择</b>
+                        <span>支持 JPG / PNG，单张不超过 8 MB；已存 0 / 4 张</span>
+                      </div>
+                      <button class="b-btn b-btn--secondary b-btn--sm" style="margin-left:auto">选择文件</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="b-form-sec-title">备注</div>
+                    <textarea class="b-textarea" style="height:96px">首日封实寄，销票清晰；同批还有 2 枚待录入。</textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="b-modal-foot">
+                <span class="b-foot-hint">Ctrl + Enter 保存并继续 · Esc 取消</span>
+                <button class="b-btn b-btn--secondary" data-close>取消</button>
+                <button class="b-btn b-btn--secondary">保存并继续录入</button>
+                <button class="b-btn b-btn--primary">保存</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+        <div class="b-stage-note">
+          <span>点「取消 / 关闭」回到列表 · 真实应用里这层是浮在屏 2 上的遮罩</span>
+          <button class="b-btn b-btn--secondary b-btn--sm" id="reopen-entry" hidden>重新打开录入弹窗</button>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 屏 5 · 网点分布 ==================== -->
+<section class="b-screen" id="screen-5">
+  <div class="b-screen-tag">屏 5 · 网点分布</div>
+  <div class="b-app">
+    <aside class="b-rail">
+      <div class="b-rail-logo">
+        <div class="b-logo-mark">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>
+        </div>
+      </div>
+      <nav class="b-rail-nav">
+        <a class="b-rail-item" href="#screen-1" title="总览">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="11" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>总览</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="记录">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>记录</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="统计">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V9M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span>统计</span>
+        </a>
+        <a class="b-rail-item b-on" href="#screen-5" title="网点">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          <span>网点</span>
+        </a>
+        <a class="b-rail-item" href="#screen-2" title="邮件">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/></svg>
+          <span>邮件</span>
+        </a>
+        <a class="b-rail-item" href="#screen-3" title="工具">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.7 6.3a4 4 0 1 0 5 5L21 21l-3-3-9.7-9.7"/><path d="M7 17l3-3"/></svg>
+          <span>工具</span>
+        </a>
+      </nav>
+      <div class="b-rail-sp"></div>
+      <div class="b-rail-foot">
+        <a class="b-rail-item" href="#screen-1" title="数据安全">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg>
+          <span>安全</span>
+        </a>
+        <a class="b-rail-item" href="#screen-1" title="关于">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>关于</span>
+        </a>
+        <div class="b-rail-ver">v3.8.2</div>
+      </div>
+    </aside>
+
+    <div>
+      <div class="b-cmd">
+        <div class="b-crumbs">
+          <span class="b-crumb">全国</span>
+          <span class="b-crumb-sep">/</span>
+          <span class="b-crumb b-on">网点分布</span>
+          <span class="b-cmd-chip">2,684 个网点</span>
+        </div>
+        <label class="b-search">
+          <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+          <input type="text" placeholder="搜索邮局 / 机构号 / 邮编 / 戳号">
+          <span class="b-kbd"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+        </label>
+        <div class="b-cmd-right">
+          <button class="b-iconbtn" title="主题">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13.5A8 8 0 0 1 10.5 4a8 8 0 1 0 9.5 9.5z"/></svg>
+          </button>
+          <div class="b-seg b-seg--sm" role="group" aria-label="密度">
+            <button class="b-on">紧凑</button><button>舒适</button>
+          </div>
+          <span class="b-vr"></span>
+          <button class="b-btn b-btn--primary" data-open-modal>
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            录入
+          </button>
+        </div>
+      </div>
+
+      <main class="b-main">
+        <div class="b-page-head">
+          <div>
+            <h2 class="b-page-title">网点分布</h2>
+            <div class="b-page-sub">
+              <span>参考库 2,684 个网点</span>
+              <span>·</span>
+              <span>已收集 <b>1,143</b> · 覆盖率 42.6%</span>
+            </div>
+          </div>
+          <div class="b-head-actions">
+            <button class="b-btn b-btn--secondary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M9 20H5a1 1 0 0 1-1-1v-4M15 20h4a1 1 0 0 0 1-1v-4"/></svg>
+              重置视图
+            </button>
+            <button class="b-btn b-btn--primary">
+              <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+              定位到未收集
+            </button>
+          </div>
+        </div>
+
+        <div class="b-toolbar b-toolbar--tight">
+          <div class="b-select-wrap"><select class="b-select"><option>省：全部</option><option>北京市</option><option>江苏省</option></select></div>
+          <div class="b-select-wrap"><select class="b-select"><option>市：全部</option><option>北京市</option><option>南京市</option></select></div>
+          <div class="b-select-wrap"><select class="b-select"><option>县：全部</option><option>东城区</option><option>鼓楼区</option></select></div>
+          <span class="b-toolbar-sep"></span>
+          <div class="b-select-wrap"><select class="b-select"><option>状态：全部</option><option>营业</option><option>投递部</option><option>主题邮局</option><option>临时邮局</option><option>假邮局</option></select></div>
+          <span class="b-toolbar-sep"></span>
+          <div class="b-seg" role="group" aria-label="底图">
+            <button class="b-on">内置</button><button>OSM</button><button>高德</button>
+          </div>
+          <label class="b-searchbox" style="max-width:230px">
+            <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+            <input type="text" placeholder="按关键词定位">
+          </label>
+          <div class="b-toolbar-right">
+            <label class="b-switch"><input type="checkbox" checked><i></i>含未收集网点</label>
+          </div>
+        </div>
+
+        <div class="b-dist">
+          <div class="b-dist-map">
+            <div class="b-map-grid"></div>
+            <svg class="b-map-svg" viewBox="0 0 640 460" preserveAspectRatio="xMidYMid meet" role="img" aria-label="全国网点分布点阵示意图">
+              <path class="b-land" d="M38 194 L52 160 L74 132 L96 118 L140 92 L178 74 L214 84 L250 100 L268 128 L300 126 L330 108 L360 100 L392 92 L432 70 L470 44 L492 26 L530 40 L566 62 L606 90 L590 116 L574 140 L566 160 L540 172 L512 186 L494 200 L486 214 L492 226 L470 230 L452 232 L444 246 L456 262 L470 272 L486 284 L478 296 L486 308 L474 322 L466 338 L458 356 L452 372 L428 384 L410 392 L390 398 L364 394 L340 404 L310 406 L292 400 L272 376 L258 364 L240 352 L212 342 L186 330 L166 320 L140 306 L112 290 L88 272 L64 242 L46 214 Z"/>
+              <ellipse class="b-land" cx="382" cy="416" rx="10" ry="6"/>
+              <path class="b-land" d="M480 338 L488 342 L490 356 L484 362 L478 350 Z"/>
+              <g class="b-prov">
+                <path d="M214 84 L246 130 L250 176 L228 214 L196 232"/>
+                <path d="M268 128 L300 168 L322 210 L318 250 L300 286"/>
+                <path d="M392 92 L396 140 L412 178 L410 214"/>
+                <path d="M444 246 L420 276 L404 306 L398 340"/>
+                <path d="M300 286 L340 296 L372 316 L392 348"/>
+                <path d="M166 320 L204 300 L240 300 L272 322"/>
+                <path d="M470 272 L444 292 L420 300"/>
+                <path d="M486 214 L452 232 L420 236 L392 240"/>
+                <path d="M340 404 L352 372 L378 356 L404 340"/>
+                <path d="M112 290 L152 274 L186 282 L204 300"/>
+                <path d="M96 118 L120 160 L112 206 L88 272"/>
+              </g>
+              <g>
+                <circle class="b-pt" cx="166" cy="138" r="2.8"/><circle class="b-pt-hollow" cx="120" cy="160" r="2.6"/>
+                <circle class="b-pt" cx="57" cy="188" r="2.8"/><circle class="b-pt-hollow" cx="199" cy="301" r="2.6"/>
+                <circle class="b-pt" cx="299" cy="221" r="2.8"/><circle class="b-pt" cx="318" cy="227" r="2.8"/>
+                <circle class="b-pt-hollow" cx="341" cy="200" r="2.6"/><circle class="b-pt" cx="392" cy="173" r="2.8"/>
+                <circle class="b-pt" cx="374" cy="174" r="2.6"/>
+                <circle class="b-halo" cx="436" cy="183" r="15"/><circle class="b-ring" cx="436" cy="183" r="8.5"/><circle class="b-pt" cx="436" cy="183" r="3.8"/>
+                <circle class="b-pt" cx="444" cy="193" r="2.8"/><circle class="b-pt" cx="532" cy="115" r="2.8"/>
+                <circle class="b-pt" cx="520" cy="137" r="2.6"/><circle class="b-pt-hollow" cx="502" cy="161" r="2.6"/>
+                <circle class="b-pt" cx="485" cy="195" r="2.8"/><circle class="b-pt" cx="442" cy="220" r="2.8"/>
+                <circle class="b-pt" cx="474" cy="227" r="2.8"/><circle class="b-pt-hollow" cx="410" cy="243" r="2.6"/>
+                <circle class="b-pt" cx="366" cy="248" r="2.8"/><circle class="b-pt" cx="400" cy="207" r="2.6"/>
+                <circle class="b-pt" cx="418" cy="205" r="2.8"/><circle class="b-pt" cx="445" cy="276" r="2.8"/>
+                <circle class="b-pt" cx="459" cy="273" r="2.8"/><circle class="b-pt" cx="484" cy="284" r="2.8"/>
+                <circle class="b-pt" cx="472" cy="295" r="2.8"/><circle class="b-pt" cx="432" cy="313" r="2.6"/>
+                <circle class="b-pt" cx="417" cy="291" r="2.8"/><circle class="b-pt-hollow" cx="405" cy="319" r="2.6"/>
+                <circle class="b-pt" cx="463" cy="343" r="2.6"/><circle class="b-pt" cx="452" cy="361" r="2.8"/>
+                <circle class="b-pt" cx="408" cy="378" r="2.8"/><circle class="b-pt" cx="415" cy="384" r="2.8"/>
+                <circle class="b-pt-hollow" cx="362" cy="381" r="2.6"/><circle class="b-pt" cx="346" cy="337" r="2.8"/>
+                <circle class="b-pt" cx="308" cy="356" r="2.8"/><circle class="b-pt" cx="321" cy="289" r="2.8"/>
+                <circle class="b-pt" cx="343" cy="302" r="2.8"/><circle class="b-pt-hollow" cx="233" cy="181" r="2.6"/>
+                <circle class="b-pt-hollow" cx="235" cy="224" r="2.6"/><circle class="b-pt-hollow" cx="255" cy="264" r="2.6"/>
+                <circle class="b-pt" cx="300" cy="298" r="2.8"/><circle class="b-pt" cx="284" cy="334" r="2.8"/>
+                <circle class="b-pt" cx="379" cy="353" r="2.8"/><circle class="b-pt" cx="389" cy="288" r="2.8"/>
+                <circle class="b-pt" cx="444" cy="248" r="2.8"/><circle class="b-pt" cx="484" cy="211" r="2.8"/>
+                <circle class="b-pt-hollow" cx="477" cy="321" r="2.6"/><circle class="b-pt" cx="422" cy="346" r="2.8"/>
+                <circle class="b-pt-hollow" cx="507" cy="98" r="2.6"/><circle class="b-pt" cx="380" cy="413" r="2.8"/>
+                <circle class="b-pt" cx="150" cy="205" r="2.6"/><circle class="b-pt-hollow" cx="176" cy="252" r="2.6"/>
+                <circle class="b-pt" cx="545" cy="150" r="2.6"/><circle class="b-pt" cx="505" cy="205" r="2.8"/>
+                <circle class="b-pt" cx="360" cy="220" r="2.8"/><circle class="b-pt" cx="330" cy="260" r="2.6"/>
+              </g>
+              <g>
+                <text class="b-map-label" x="452" y="176">中南海邮政支局</text>
+                <text class="b-map-label" x="496" y="107">哈尔滨</text>
+                <text class="b-map-label" x="470" y="311">杭州</text>
+                <text class="b-map-label" x="424" y="399">广州</text>
+                <text class="b-map-label" x="292" y="377">昆明</text>
+                <text class="b-map-label" x="150" y="131">乌鲁木齐</text>
+                <text class="b-map-label" x="330" y="247">西安</text>
+                <text class="b-map-label" x="404" y="262">武汉</text>
+              </g>
+            </svg>
+            <div class="b-map-tools">
+              <button class="b-tool-btn" title="放大"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg></button>
+              <button class="b-tool-btn" title="缩小"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg></button>
+              <button class="b-tool-btn" title="图层"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+              <button class="b-tool-btn" title="定位"><svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+            </div>
+            <div class="b-map-legend">
+              <span><i class="b-dot"></i>已收集 1,143</span>
+              <span><i class="b-dot b-dot--hollow"></i>未收集 1,541</span>
+              <span><i class="b-dot b-dot--ring"></i>选中</span>
+            </div>
+            <div class="b-map-badge"><b>全国</b>· 2,684 个网点</div>
+          </div>
+
+          <div class="b-side-panel">
+            <div class="b-card b-card--net">
+              <div class="b-card-head">
+                <div class="b-card-title">中南海邮政支局</div>
+                <div class="b-card-actions"><span class="b-tag">营业</span></div>
+              </div>
+              <div class="b-pin-list">
+                <div class="b-pin-row"><span>机构号</span><span>100001234</span></div>
+                <div class="b-pin-row"><span>邮政编码</span><span>100017</span></div>
+                <div class="b-pin-row"><span>所在地</span><span>北京市东城区</span></div>
+                <div class="b-pin-row"><span>最近盖销</span><span>2026-12-14</span></div>
+                <div class="b-pin-row"><span>戳号 / 材质</span><span>京A1 / 钢戳</span></div>
+              </div>
+              <div class="b-pin-list" style="padding-top:0">
+                <div class="b-thumb">
+                  <span class="b-thumb-tag">日戳照片</span>
+                  <div class="b-thumb-in">
+                    <svg class="b-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>
+                    <span>IMG_20261214_0920.jpg</span>
+                  </div>
+                </div>
+              </div>
+              <div class="b-pin-list" style="padding-top:0;display:flex;flex-direction:row;gap:6px">
+                <button class="b-btn b-btn--primary b-btn--sm b-btn--grow">查看详情</button>
+                <button class="b-btn b-btn--secondary b-btn--sm b-btn--grow">录入日戳</button>
+              </div>
+            </div>
+
+            <div class="b-card">
+              <div class="b-card-head">
+                <div class="b-card-title">当前视野</div>
+                <div class="b-card-sub">按状态</div>
+              </div>
+              <div class="b-card-body" style="padding:10px 12px">
+                <div class="b-stat-mini">
+                  <div><b>2,684</b><span>网点总数</span></div>
+                  <div><b>1,143</b><span>已收集</span></div>
+                  <div><b>42.6%</b><span>覆盖率</span></div>
+                </div>
+                <div class="b-rank" style="margin-top:10px">
+                  <div class="b-rank-row"><span class="b-rank-i">01</span><span class="b-rank-n">营业</span><span class="b-rank-track"><i class="b-rank-fill" style="width:100%"></i></span><span class="b-rank-v">1,102</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">02</span><span class="b-rank-n">投递部</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--2" style="width:9%"></i></span><span class="b-rank-v">96</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">03</span><span class="b-rank-n">主题邮局</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--3" style="width:4%"></i></span><span class="b-rank-v">41</span></div>
+                  <div class="b-rank-row"><span class="b-rank-i">04</span><span class="b-rank-n">已撤销</span><span class="b-rank-track"><i class="b-rank-fill b-rank-fill--3" style="width:3%"></i></span><span class="b-rank-v">34</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="b-card b-unlocated">
+              <div class="b-card-head">
+                <div class="b-card-title">未定位记录</div>
+                <div class="b-card-sub">23 条</div>
+                <div class="b-card-actions"><button class="b-btn b-btn--ghost b-btn--sm">全部</button></div>
+              </div>
+              <div>
+                <div class="b-unloc-row">
+                  <div><div class="b-unloc-name">南苑邮政所</div><div class="b-unloc-reason">缺经纬度 · 北京市丰台区</div></div>
+                  <button class="b-unloc-btn">定位</button>
+                </div>
+                <div class="b-unloc-row">
+                  <div><div class="b-unloc-name">西单北大街邮局</div><div class="b-unloc-reason">地址待补全 · 北京市西城区</div></div>
+                  <button class="b-unloc-btn">定位</button>
+                </div>
+                <div class="b-unloc-row">
+                  <div><div class="b-unloc-name">夫子庙主题邮局</div><div class="b-unloc-reason">机构号不存在于参考库</div></div>
+                  <button class="b-unloc-btn">定位</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+
+</div><!-- /.b-sheet -->
+
+<script>
+(function () {
+  var overlay = document.getElementById('entry-overlay');
+  var reopen = document.getElementById('reopen-entry');
+  var note = document.querySelector('.b-stage-note span');
+  if (!overlay || !reopen) return;
+  var baseNote = note ? note.textContent : '';
+
+  function open() {
+    overlay.hidden = false;
+    reopen.hidden = true;
+    if (note) note.textContent = baseNote;
+  }
+  function close() {
+    overlay.hidden = true;
+    reopen.hidden = false;
+    if (note) note.textContent = '录入弹窗已关闭 · 下方是屏 2 的列表（此处以灰条示意）';
+  }
+
+  overlay.addEventListener('click', function (e) {
+    if (e.target === overlay) { close(); return; }
+    var hit = e.target.closest('[data-close]');
+    if (hit) close();
+  });
+  reopen.addEventListener('click', open);
+  document.addEventListener('click', function (e) {
+    var trigger = e.target.closest('[data-open-modal]');
+    if (!trigger) return;
+    open();
+    document.getElementById('screen-4').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !overlay.hidden) close();
+  });
+})();
+</script>
+
+</body>
+</html>

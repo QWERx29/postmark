@@ -215,7 +215,7 @@
 
     if (act === 'del') {
       const who = rec.mailNo || rec.countryZh || '该记录';
-      if (!(await Dialog.confirm(`确定删除「${who}」？此操作不可恢复！`))) return;
+      if (!(await Dialog.confirm(`确定删除「${who}」？\n\n会先移入回收站，30 天内可在「数据安全 → 回收站」恢复。`))) return;
       ReturnStore.remove(id);
     }
   }

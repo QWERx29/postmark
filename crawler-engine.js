@@ -135,6 +135,9 @@ function normalizeSpbConcurrency(value) {
 const config = {
   outputDir: path.join(__dirname, 'output'),
   baseDir: path.join(__dirname, 'base'),
+  // 抓取结果的缓存（目前只有邮管局详情页地址）：和 output/ 分开，
+  // 免得被「清理输出目录」连带删掉，也不污染 base/ 的参考库语义
+  cacheDir: path.join(__dirname, '.cache'),
 };
 
 /**
@@ -145,6 +148,7 @@ function configure(opts) {
   if (!opts) return;
   if (opts.outputDir) config.outputDir = opts.outputDir;
   if (opts.baseDir) config.baseDir = opts.baseDir;
+  if (opts.cacheDir) config.cacheDir = opts.cacheDir;
 }
 
 // ===================== 作业管理 =====================
@@ -266,6 +270,14 @@ function pruneJobs(maxAgeMs = 30 * 60 * 1000) {
 function hasRunningJob(kind) {
   for (const job of jobs.values()) {
     if (job.kind === kind && job.state === 'running') return true;
+  }
+  return false;
+}
+
+/** 是否存在任意运行中的作业（清理 output 前用来避免删到正在写的文件） */
+function hasAnyRunningJob() {
+  for (const job of jobs.values()) {
+    if (job.state === 'running') return true;
   }
   return false;
 }
@@ -1864,6 +1876,227 @@ function applyBase() {
   });
 }
 
+// ===================== 邮管局详情页地址（仅单边补配） =====================
+
+const SPB_DETAIL_CACHE_FILE = 'spb-detail-cache.json';
+
+/**
+ * 解析邮管局「普遍服务营业场所」详情页，取地址与邮编。
+ * 页面结构是固定的两列表格：<td>标签：</td><td>值</td>，逐行扫描即可；
+ * 标签里可能夹空格与全角冒号，比较前先抹掉。
+ * @returns {{province:string, city:string, district:string, name:string,
+ *            address:string, postcode:string, services:string}}
+ */
+function parseSpbDetail(html) {
+  const out = {
+    province: '', city: '', district: '', name: '',
+    address: '', postcode: '', services: '',
+  };
+  if (!html) return out;
+
+  // 只认第一张表：页面底部的备案信息也是表格，混进来会错位
+  const table = /<table\b[\s\S]*?<\/table>/i.exec(html);
+  const scope = table ? table[0] : html;
+
+  const cells = [];
+  const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+  let m;
+  while ((m = tdRe.exec(scope)) !== null) cells.push(stripTags(m[1]));
+
+  for (let i = 0; i + 1 < cells.length; i += 2) {
+    const key = cells[i].replace(/[\s:：]/g, '');
+    const val = cells[i + 1];
+    if (!key) continue;
+    if (key === '所属省') out.province = val;
+    else if (key === '所属市') out.city = val;
+    else if (key.indexOf('所属区') === 0) out.district = val;
+    else if (key === '营业场所') out.name = val;
+    else if (key === '地址') out.address = val;
+    else if (key === '邮政编码') out.postcode = val;
+    else if (key === '开办业务') out.services = val;
+  }
+  return out;
+}
+
+function spbDetailCachePath() {
+  return path.join(config.cacheDir, SPB_DETAIL_CACHE_FILE);
+}
+
+/** 读地址缓存：键是详情页 URL（含 uuid，天然稳定），值 {address, postcode, name, at} */
+function loadSpbDetailCache() {
+  try {
+    const obj = JSON.parse(fs.readFileSync(spbDetailCachePath(), 'utf8'));
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch (e) {
+    return {};                      // 没有缓存 / 缓存损坏都当空缓存，重新抓
+  }
+}
+
+function saveSpbDetailCache(cache) {
+  try {
+    fs.mkdirSync(config.cacheDir, { recursive: true });
+    fs.writeFileSync(spbDetailCachePath(), JSON.stringify(cache), 'utf8');
+  } catch (e) {
+    // 缓存写不进去只影响下次重抓，不影响本次结果
+  }
+}
+
+/**
+ * 批量抓取详情页地址。命中缓存的不再发请求。
+ * @param {object[]|string[]} links 详情链接
+ * @returns {Promise<{map: Map<string, object>, fetched: number, cached: number}>}
+ */
+async function fetchSpbAddresses(job, links, opts = {}) {
+  const cache = opts.cache || loadSpbDetailCache();
+  const found = new Map();
+  const todo = [];
+  const seen = new Set();
+
+  for (const url of links || []) {
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const hit = cache[url];
+    if (hit && hit.address) { found.set(url, hit); continue; }
+    todo.push(url);
+  }
+  const cachedHits = found.size;
+  if (!todo.length) return { map: found, fetched: 0, cached: cachedHits };
+
+  const session = createSession();
+  const limit = Math.max(1, Math.min(8, opts.concurrency || 6));
+  const tag = opts.tag || '';
+  const total = todo.length;
+  let cursor = 0;
+  let done = 0;
+
+  const worker = async () => {
+    for (;;) {
+      const i = cursor++;
+      if (i >= total) return;
+      checkCancelled(job);
+      const html = await safeGet(session, job, todo[i], 2, `${tag}[详情]`);
+      const info = parseSpbDetail(html);
+      if (info.address) {
+        const rec = {
+          address: info.address,
+          postcode: info.postcode || '',
+          name: info.name || '',
+          at: new Date().toISOString(),
+        };
+        cache[todo[i]] = rec;
+        found.set(todo[i], rec);
+      }
+      done++;
+      job.progress = { done, total, label: opts.label || '抓取邮管局详情' };
+    }
+  };
+
+  const workers = [];
+  for (let i = 0; i < Math.min(limit, total); i++) workers.push(worker());
+  try {
+    await Promise.all(workers);
+  } finally {
+    // 取消也要把已抓到的部分存下来，下次接着用
+    if (done) saveSpbDetailCache(cache);
+  }
+  return { map: found, fetched: done, cached: cachedHits };
+}
+
+/** 只保留有详情链接的单边邮管记录，返回去重后的链接列表 */
+function collectSpbAddressLinks(result) {
+  const seen = new Set();
+  const links = [];
+  for (const r of (result && result.spbOnly) || []) {
+    const url = (r && r.detail_link) || '';
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    links.push(url);
+  }
+  return links;
+}
+
+/**
+ * 把抓到的地址挂回邮管记录，再按地址做一轮补配，直接改写 result 的桶与单边列表。
+ * @returns {{matched:number, near:number}}
+ */
+function applyAddressMatches(result, addrMap, postRecords, spbRecords) {
+  // 地址挂回邮管记录：报告与弹窗都能直接看到，人工核对不必再点链接
+  for (const r of result.spbOnly) {
+    const info = r && r.detail_link ? addrMap.get(r.detail_link) : null;
+    if (!info) continue;
+    r.address = info.address || '';
+    if (!r.postcode) r.postcode = info.postcode || '';
+  }
+
+  const adminTokens = Matcher.buildAdminTokens(postRecords, spbRecords);
+  const m = Matcher.matchByAddress(result.postOnly, result.spbOnly, addrMap, adminTokens);
+  result.matchedAddress = m.matchedAddress;
+  result.matchedAddressNear = m.matchedAddressNear;
+  result.postOnly = m.postOnly;
+  result.spbOnly = m.spbOnly;
+  return { matched: m.matchedAddress.length, near: m.matchedAddressNear.length };
+}
+
+/**
+ * 跨省份并发补配：把各省「仅单边」的详情链接合并成一个任务池一次抓完，再逐省做地址比对。
+ * 省份之间不再串行等待，整体耗时只受总并发数限制。
+ * @param {object[]} prepared 阶段 1 的产物，每项含 {province, result, postRecords, spbRecords}
+ * @param {object} opts.addressConcurrency 总并发（默认 6，上限 8）
+ * @returns {Promise<null|{fetched:number, cached:number, matched:number, near:number}>}
+ */
+async function enrichAddressesAcross(job, prepared, cache, opts = {}) {
+  const tasks = [];
+  const linkSet = new Set();
+  for (const item of prepared) {
+    const result = item && item.result;
+    if (!result || !result.postOnly.length || !result.spbOnly.length) continue;
+    const links = collectSpbAddressLinks(result);
+    if (!links.length) continue;
+    tasks.push({ item, links });
+    for (const l of links) linkSet.add(l);
+  }
+  if (!tasks.length) return null;
+
+  const concurrency = opts.addressConcurrency || 6;
+  log(job, `\n  地址补配: ${tasks.length} 个省份 / ${linkSet.size} 个详情页（并发 ${concurrency}）`);
+
+  let got;
+  try {
+    got = await fetchSpbAddresses(job, Array.from(linkSet), {
+      cache,
+      concurrency,
+      label: '地址补配',
+    });
+  } catch (e) {
+    if (e instanceof CancelledError) throw e;
+    // 抓取整体失败不该让整轮对比作废：各省按原单边结果继续
+    log(job, `  [地址补配失败] ${e && e.message ? e.message : e}（按原单边结果继续）`);
+    return null;
+  }
+
+  let totalMatched = 0;
+  let totalNear = 0;
+  for (const { item, links } of tasks) {
+    const hit = links.filter((l) => got.map.has(l)).length;
+    let matched = 0;
+    let near = 0;
+    try {
+      const r = applyAddressMatches(item.result, got.map, item.postRecords, item.spbRecords);
+      matched = r.matched;
+      near = r.near;
+    } catch (e) {
+      log(job, `  [地址匹配失败] ${item.province}: ${e && e.message ? e.message : e}`);
+    }
+    totalMatched += matched;
+    totalNear += near;
+    log(job, `  ${item.province}: 详情 ${links.length} 条（取到地址 ${hit} 条）→ ` +
+             `地址匹配 ${matched} 对 / 地址相近 ${near} 对`);
+  }
+  log(job, `  地址补配合计: 抓取 ${got.fetched} 条（缓存命中 ${got.cached} 条）→ ` +
+           `地址匹配 ${totalMatched} 对 / 地址相近 ${totalNear} 对`);
+  return { fetched: got.fetched, cached: got.cached, matched: totalMatched, near: totalNear };
+}
+
 // ===================== 功能③：横向对比 =====================
 
 /**
@@ -1885,7 +2118,13 @@ function buildCrossDetails(allResults, cap = 100) {
     counts: {
       exact: result.matchedExact.length,
       normalized: result.matchedNormalized.length,
+      sameName: result.matchedSameName.length,
+      extended: result.matchedExtended.length,
+      address: (result.matchedAddress || []).length,
+      near: result.matchedNear.length,
       suspected: result.matchedSuspected.length,
+      weakSuspected: result.matchedWeakSuspected.length,
+      addressNear: (result.matchedAddressNear || []).length,
       crossDistrict: result.matchedCrossDistrict.length,
       postOnly: result.postOnly.length,
       spbOnly: result.spbOnly.length,
@@ -1894,12 +2133,42 @@ function buildCrossDetails(allResults, cap = 100) {
       // 阶1/阶2：成对，只取双方名称与邮政侧位置
       exact: result.matchedExact.slice(0, cap).map(([post, spb]) => pairRow(post, spb)),
       normalized: result.matchedNormalized.slice(0, cap).map(([post, spb]) => pairRow(post, spb)),
-      // 阶3：多一列公共中文字串
+      // 阶3：多一列区县差异备注（【大港区↔滨海新区】）
+      sameName: result.matchedSameName.slice(0, cap).map((item) => Object.assign(
+        { note: item[2] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 阶4：多一列匹配方式（剥离前缀 / 包含 / 行政词尾）与差异片段
+      extended: result.matchedExtended.slice(0, cap).map((item) => Object.assign(
+        { method: item[2] || '', note: item[3] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 地址补配：多一列匹配方式（地址一致 / 地址相近）与地址备注
+      address: (result.matchedAddress || []).slice(0, cap).map((item) => Object.assign(
+        { method: item[2] || '', note: item[3] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 阶5：多一列形近差异（邮政核心名/邮管核心名）
+      near: result.matchedNear.slice(0, cap).map((item) => Object.assign(
+        { diff: item[2] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 阶6 强：多一列公共中文字串
       suspected: result.matchedSuspected.slice(0, cap).map((item) => Object.assign(
         { common: item[2] || '', note: item[3] || '' },
         pairRow(item[0], item[1])
       )),
-      // 阶4：为报告可读性另取双方区县
+      // 阶6 弱：同上，备注说明是地名片段还是通用词
+      weakSuspected: result.matchedWeakSuspected.slice(0, cap).map((item) => Object.assign(
+        { common: item[2] || '', note: item[3] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 地址补配：地址相近但不足以确定的，进待确认
+      addressNear: (result.matchedAddressNear || []).slice(0, cap).map((item) => Object.assign(
+        { method: item[2] || '', note: item[3] || '' },
+        pairRow(item[0], item[1])
+      )),
+      // 阶8：为报告可读性另取双方区县
       crossDistrict: result.matchedCrossDistrict.slice(0, cap).map(([post, spb, method]) => ({
         method: method || '',
         postName: post.name,
@@ -1921,6 +2190,9 @@ function pairRow(post, spb) {
     spbName: spb.name,
     district: post.district || post.city || '',
     postcode: post.postcode || '',
+    // 地址补配的桶要并排看两边的地址，人工核对才不用再点链接
+    postAddress: post.address || '',
+    spbAddress: spb.address || '',
   };
 }
 
@@ -1930,15 +2202,20 @@ function trimRecord(r) {
     name: r.name,
     district: r.district || r.city || '',
     postcode: r.postcode || '',
+    // 邮管侧地址是地址补配时抓回来的，没有就是空串
+    address: r.address || '',
   };
 }
 
 /**
  * 横向对比作业：按省份交叉比对 POST 与 SPB 的网点名称。
- * 匹配阶次为精确 → 归一化 → 疑似（公共子串）→ 跨区县末次。
+ * 匹配阶次为精确 → 归一化 → 疑似（公共子串）→ 跨区县末次；
+ * 开启 addressMatch 时，还会给「仅单边」的邮管记录抓详情页地址做补配。
  * @param {object} opts
  * @param {boolean} opts.useBase     true 用 base/ 下的 {prefix}+base.csv
  * @param {string[]} opts.provinces  限定省份短名（空则全部）
+ * @param {boolean} opts.addressMatch 仅单边时抓邮管局详情地址再比对（需联网）
+ * @param {number}  opts.addressConcurrency 地址补配的总并发（默认 6，上限 8）
  */
 function startCrossCompare(opts = {}) {
   const useBase = !!opts.useBase;
@@ -1995,38 +2272,75 @@ function startCrossCompare(opts = {}) {
     reportLines.push('横向对比报告 — 邮政(中国邮政官网) vs 邮管局(国家邮政局备案)');
     reportLines.push(`生成时间: ${humanTime()}`);
     reportLines.push(`数据目录: ${path.resolve(dataDir)}`);
-    reportLines.push('匹配模式: 精确 + 归一化 + 疑似 + 跨区县末次');
+    reportLines.push('匹配模式: 精确 + 归一化 + 同名异区 + 扩展(剥离前缀/包含/行政词尾) + 近似 + 疑似(强/弱) + 跨区县末次' +
+      (opts.addressMatch ? ' + 地址补配(仅单边)' : ''));
     reportLines.push('='.repeat(70));
+
+    // 地址缓存整个作业共用一份：同一省份可能有多个「仅单边」记录指向同一详情页
+    const addrCache = opts.addressMatch ? loadSpbDetailCache() : null;
 
     const grand = {
       postTotal: 0, spbTotal: 0,
-      exact: 0, normalized: 0, suspected: 0, cross: 0,
+      exact: 0, normalized: 0, sameName: 0, extended: 0, address: 0,
+      near: 0, suspected: 0, weakSuspected: 0, addressNear: 0, cross: 0,
+      postOnly: 0, spbOnly: 0,
     };
     const summary = [];
 
-    for (let idx = 0; idx < provincePairs.length; idx++) {
+    // ── 阶段 1：逐省读取 + 名称匹配（纯本地，很快） ──
+    const prepared = [];
+    for (const pair of provincePairs) {
       checkCancelled(job);
-      job.progress = { done: idx, total: provincePairs.length, label: provincePairs[idx].province };
-      const { province, abbr, postFile, spbFile } = provincePairs[idx];
+      const postRecords = readPostCsv(pair.postFile);
+      const spbRecords = readSpbCsv(pair.spbFile);
+      let result = null;
+      if (postRecords.length || spbRecords.length) {
+        result = Matcher.crossMatch(postRecords, spbRecords);
+        result.matchedAddress = [];
+        result.matchedAddressNear = [];
+      }
+      prepared.push({
+        province: pair.province, abbr: pair.abbr,
+        postFile: pair.postFile, spbFile: pair.spbFile,
+        postRecords, spbRecords, result,
+      });
+    }
 
-      const postRecords = readPostCsv(postFile);
-      const spbRecords = readSpbCsv(spbFile);
+    // ── 阶段 2：仅单边地址补配（联网，跨省并发） ──
+    // 攒齐所有省份的单边详情链接一次抓完：省份之间不再串行，整体只受总并发限制
+    if (opts.addressMatch) {
+      await enrichAddressesAcross(job, prepared, addrCache, opts);
+    }
 
-      if (postRecords.length === 0 && spbRecords.length === 0) {
-        log(job, `  [${idx + 1}/${provincePairs.length}] ${province} (${abbr}) ... 双方均无数据，跳过`);
+    // ── 阶段 3：统计 + 报告 ──
+    for (let idx = 0; idx < prepared.length; idx++) {
+      checkCancelled(job);
+      job.progress = { done: idx, total: prepared.length, label: prepared[idx].province };
+      const { province, abbr, postFile, spbFile, postRecords, spbRecords, result } = prepared[idx];
+
+      if (!result) {
+        log(job, `  [${idx + 1}/${prepared.length}] ${province} (${abbr}) ... 双方均无数据，跳过`);
         continue;
       }
 
-      const result = Matcher.crossMatch(postRecords, spbRecords);
       allResults.push({ province, abbr, postFile, spbFile, result });
 
       const nPost = postRecords.length;
       const nSpb = spbRecords.length;
       const nExact = result.matchedExact.length;
       const nNorm = result.matchedNormalized.length;
+      const nSameName = result.matchedSameName.length;
+      const nExtended = result.matchedExtended.length;
+      const nAddress = result.matchedAddress.length;
+      const nNear = result.matchedNear.length;
       const nSuspected = result.matchedSuspected.length;
+      const nWeak = result.matchedWeakSuspected.length;
+      const nAddressNear = result.matchedAddressNear.length;
       const nCross = result.matchedCrossDistrict.length;
-      const nMatch = nExact + nNorm + nSuspected + nCross;
+      // 确定匹配：名称或地址证据足够，可直接当作同一网点
+      const nDetermined = nExact + nNorm + nSameName + nExtended + nAddress;
+      // 待确认：证据不足以直接判定，需人工过一眼（不含跨区县参考项）
+      const nPending = nNear + nSuspected + nWeak + nAddressNear;
       const nPostOnly = result.postOnly.length;
       const nSpbOnly = result.spbOnly.length;
 
@@ -2034,19 +2348,33 @@ function startCrossCompare(opts = {}) {
       grand.spbTotal += nSpb;
       grand.exact += nExact;
       grand.normalized += nNorm;
+      grand.sameName += nSameName;
+      grand.extended += nExtended;
+      grand.address += nAddress;
+      grand.near += nNear;
       grand.suspected += nSuspected;
+      grand.weakSuspected += nWeak;
+      grand.addressNear += nAddressNear;
       grand.cross += nCross;
+      grand.postOnly += nPostOnly;
+      grand.spbOnly += nSpbOnly;
 
-      const postPct = nPost ? (nMatch / nPost * 100) : 0;
-      const spbPct = nSpb ? (nMatch / nSpb * 100) : 0;
+      // 匹配率按「确定匹配」算：疑似/近似/跨区县都不计入
+      const postPct = nPost ? (nDetermined / nPost * 100) : 0;
+      const spbPct = nSpb ? (nDetermined / nSpb * 100) : 0;
 
       log(job, `  [${idx + 1}/${provincePairs.length}] ${province} (${abbr}) ... ` +
-               `POST ${nPost}条 / SPB ${nSpb}条 → 匹配 ${nMatch} (邮政视角 ${postPct.toFixed(1)}%)`);
+               `POST ${nPost}条 / SPB ${nSpb}条 → 确定 ${nDetermined} (${postPct.toFixed(1)}%)` +
+               (nPending ? ` / 待确认 ${nPending}` : ''));
       job.progress = { done: idx + 1, total: provincePairs.length, label: province };
 
       summary.push({
-        province, abbr, postCount: nPost, spbCount: nSpb, matchCount: nMatch,
-        exact: nExact, normalized: nNorm, suspected: nSuspected,
+        province, abbr, postCount: nPost, spbCount: nSpb,
+        matchCount: nDetermined,
+        pendingCount: nPending,
+        exact: nExact, normalized: nNorm, sameName: nSameName, extended: nExtended,
+        address: nAddress,
+        near: nNear, suspected: nSuspected, weakSuspected: nWeak, addressNear: nAddressNear,
         cross: nCross, postOnly: nPostOnly, spbOnly: nSpbOnly,
         matchRate: postPct,
       });
@@ -2063,23 +2391,63 @@ function startCrossCompare(opts = {}) {
       reportLines.push('=== 汇总 ===');
       reportLines.push(`  邮政官网记录数           : ${nPost}`);
       reportLines.push(`  邮管局备案记录数          : ${nSpb}`);
+      reportLines.push('');
+      reportLines.push('  ── 确定匹配（可直接认定同一网点） ──');
       reportLines.push(`  精确匹配                 : ${nExact}` +
         (nPost ? ` (${(nExact / nPost * 100).toFixed(1)}%)` : ''));
-      if (nNorm) {
-        reportLines.push(`  归一化匹配               : ${nNorm}` +
-          (nPost ? ` (${(nNorm / nPost * 100).toFixed(1)}%)` : ''));
+      reportLines.push(`  归一化匹配               : ${nNorm}` +
+        (nPost ? ` (${(nNorm / nPost * 100).toFixed(1)}%)` : ''));
+      if (nSameName) {
+        reportLines.push(`  同名异区                 : ${nSameName}` +
+          (nPost ? ` (${(nSameName / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 名称一致或剥离前缀后一致，仅区县不同');
+      }
+      if (nExtended) {
+        reportLines.push(`  扩展匹配                 : ${nExtended}` +
+          (nPost ? ` (${(nExtended / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 剥离前缀 / 包含式 / 行政词尾');
+      }
+      if (nAddress) {
+        reportLines.push(`  地址匹配                 : ${nAddress}` +
+          (nPost ? ` (${(nAddress / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 仅单边网点按邮管局详情地址配上的');
+      }
+      reportLines.push(`  确定匹配小计             : ${nDetermined}` +
+        (nPost ? ` (${postPct.toFixed(1)}%)` : ''));
+      if (nPending) {
+        reportLines.push('');
+        reportLines.push('  ── 待确认（需人工核对） ──');
+      }
+      if (nNear) {
+        reportLines.push(`  近似匹配                 : ${nNear}` +
+          (nPost ? ` (${(nNear / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 形近字/译名差异 1–2 字');
       }
       if (nSuspected) {
-        reportLines.push(`  疑似匹配                 : ${nSuspected}` +
+        reportLines.push(`  疑似匹配（强）           : ${nSuspected}` +
           (nPost ? ` (${(nSuspected / nPost * 100).toFixed(1)}%)` : ''));
       }
-      if (nCross) {
-        reportLines.push(`  跨区县末次匹配           : ${nCross}` +
-          (nPost ? ` (${(nCross / nPost * 100).toFixed(1)}%)` : ''));
+      if (nWeak) {
+        reportLines.push(`  疑似匹配（弱）           : ${nWeak}` +
+          (nPost ? ` (${(nWeak / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 仅共享通用词或地名片段');
       }
-      reportLines.push('  ─────────────────────────────────');
-      reportLines.push(`  匹配总计 (邮政视角)      : ${nMatch}` +
-        (nPost ? ` (${postPct.toFixed(1)}%)` : ''));
+      if (nAddressNear) {
+        reportLines.push(`  地址相近                 : ${nAddressNear}` +
+          (nPost ? ` (${(nAddressNear / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 地址相似但未达「一致」，或区县对不上');
+      }
+      if (nPending) {
+        reportLines.push(`  待确认小计               : ${nPending}` +
+          (nPost ? ` (${(nPending / nPost * 100).toFixed(1)}%)` : ''));
+      }
+      reportLines.push('');
+      reportLines.push('  ── 未匹配 ──');
+      if (nCross) {
+        reportLines.push(`  跨区县参考               : ${nCross}` +
+          (nPost ? ` (${(nCross / nPost * 100).toFixed(1)}%)` : '') +
+          '  ← 不计入匹配，仅供参考');
+      }
       reportLines.push(`  邮政有但邮管无           : ${nPostOnly}` +
         (nPost ? ` (${(nPostOnly / nPost * 100).toFixed(1)}%)` : ''));
       reportLines.push(`  邮管有但邮政无           : ${nSpbOnly}` +
@@ -2141,6 +2509,32 @@ function startCrossCompare(opts = {}) {
         for (const line of spbOnlyRows) reportLines.push(line);
       }
 
+      // ── 地址匹配（仅单边补配） ──
+      if (nAddress || nAddressNear) {
+        reportLines.push('');
+        reportLines.push(
+          `=== 地址匹配 — 仅单边网点按邮管局详情地址配上 (${nAddress}对确定 / ${nAddressNear}对相近) ===`
+        );
+        reportLines.push(
+          `  ${'方式'.padEnd(8)} ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
+          `${'邮政地址'.padEnd(24)} 邮管地址`
+        );
+        reportLines.push(
+          `  ${'-'.repeat(8)} ${'-'.repeat(26)}   ${'-'.repeat(26)}   ` +
+          `${'-'.repeat(24)} ${'-'.repeat(24)}`
+        );
+        for (const item of result.matchedAddress.concat(result.matchedAddressNear)) {
+          const postR = item[0];
+          const spbR = item[1];
+          reportLines.push(
+            `  ${String(item[2] || '').padEnd(8)} ` +
+            `${String(postR.name || '').padEnd(26)} → ${String(spbR.name || '').padEnd(26)}   ` +
+            `${String(postR.address || '').slice(0, 24).padEnd(24)} ` +
+            `${String(spbR.address || '').slice(0, 24)}`
+          );
+        }
+      }
+
       // ── 跨区县末次匹配 ──
       if (result.matchedCrossDistrict.length) {
         reportLines.push('');
@@ -2186,11 +2580,78 @@ function startCrossCompare(opts = {}) {
         }
       }
 
-      // ── 疑似匹配 ──
+      // ── 同名异区 ──
+      if (result.matchedSameName.length) {
+        reportLines.push('');
+        reportLines.push(
+          `=== 同名异区 — 名称一致（或剥离前缀后一致），仅区县不同 (${nSameName}对) ===`
+        );
+        reportLines.push(
+          `  ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
+          `${'邮政区县'.padEnd(14)} ${'邮管区县'.padEnd(14)} 备注`
+        );
+        reportLines.push(
+          `  ${'-'.repeat(26)}   ${'-'.repeat(26)}   ` +
+          `${'-'.repeat(14)} ${'-'.repeat(14)} ${'-'.repeat(20)}`
+        );
+        for (const [postR, spbR, note] of result.matchedSameName) {
+          reportLines.push(
+            `  ${postR.name.padEnd(26)} → ${spbR.name.padEnd(26)}   ` +
+            `${(postR.district || '').padEnd(14)} ${(spbR.district || '').padEnd(14)} ${note || ''}`
+          );
+        }
+      }
+
+      // ── 扩展匹配 ──
+      if (result.matchedExtended.length) {
+        reportLines.push('');
+        reportLines.push(
+          `=== 扩展匹配 — 剥离前缀/包含式/行政词尾 (${nExtended}对) ===`
+        );
+        reportLines.push(
+          `  ${'方式'.padEnd(8)} ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
+          `${'所属区县'.padEnd(14)} 差异`
+        );
+        reportLines.push(
+          `  ${'-'.repeat(8)} ${'-'.repeat(26)}   ${'-'.repeat(26)}   ` +
+          `${'-'.repeat(14)} ${'-'.repeat(20)}`
+        );
+        for (const [postR, spbR, method, note] of result.matchedExtended) {
+          const loc = postR.district ? `${postR.city || ''}/${postR.district}` : (postR.city || '');
+          reportLines.push(
+            `  ${(method || '').padEnd(8)} ${postR.name.padEnd(26)} → ${spbR.name.padEnd(26)}   ` +
+            `${loc.padEnd(14)} ${note || ''}`
+          );
+        }
+      }
+
+      // ── 近似匹配 ──
+      if (result.matchedNear.length) {
+        reportLines.push('');
+        reportLines.push(
+          `=== 近似匹配 — 等长且仅差 1–2 个形近字/译名，需人工确认 (${nNear}对) ===`
+        );
+        reportLines.push(
+          `  ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
+          `${'所属区县'.padEnd(14)} 差异`
+        );
+        reportLines.push(
+          `  ${'-'.repeat(26)}   ${'-'.repeat(26)}   ${'-'.repeat(14)} ${'-'.repeat(20)}`
+        );
+        for (const [postR, spbR, diff] of result.matchedNear) {
+          const loc = postR.district ? `${postR.city || ''}/${postR.district}` : (postR.city || '');
+          reportLines.push(
+            `  ${postR.name.padEnd(26)} → ${spbR.name.padEnd(26)}   ` +
+            `${loc.padEnd(14)} ${diff || ''}`
+          );
+        }
+      }
+
+      // ── 疑似匹配（强） ──
       if (result.matchedSuspected.length) {
         reportLines.push('');
         reportLines.push(
-          `=== 疑似匹配 — 存在公共中文字串需人工确认 (${nSuspected}对) ===`
+          `=== 疑似匹配（强）— 公共字串覆盖较短名称一半以上 (${nSuspected}对) ===`
         );
         reportLines.push(
           `  ${'公共字串'.padEnd(10)} ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
@@ -2212,51 +2673,80 @@ function startCrossCompare(opts = {}) {
           );
         }
       }
+
+      // ── 疑似匹配（弱） ──
+      if (result.matchedWeakSuspected.length) {
+        reportLines.push('');
+        reportLines.push(
+          `=== 疑似匹配（弱）— 仅共享通用词或地名片段，大概率不是同一网点 (${nWeak}对) ===`
+        );
+        reportLines.push(
+          `  ${'公共字串'.padEnd(10)} ${'邮政名称'.padEnd(26)} → ${'邮管名称'.padEnd(26)}   ` +
+          `${'所属区县'.padEnd(14)} 备注`
+        );
+        reportLines.push(
+          `  ${'-'.repeat(10)} ${'-'.repeat(26)}   ${'-'.repeat(26)}   ` +
+          `${'-'.repeat(14)} ${'-'.repeat(20)}`
+        );
+        for (const item of result.matchedWeakSuspected) {
+          const postR = item[0];
+          const spbR = item[1];
+          const commonStr = item[2] || '';
+          const note = item.length >= 4 ? item[3] : '';
+          const loc = postR.district ? `${postR.city}/${postR.district}` : (postR.city || '');
+          reportLines.push(
+            `  ${commonStr.padEnd(10)} ${postR.name.padEnd(26)} → ${spbR.name.padEnd(26)}   ` +
+            `${loc.padEnd(14)} ${note}`
+          );
+        }
+      }
     }
 
     // ── 多省汇总 ──
+    // 确定匹配 = 精确 + 归一化 + 同名异区 + 扩展 + 地址；待确认 = 近似 + 疑似(强/弱) + 地址相近。
+    // 跨区县参考项两边都不计，和「仅单边」一起构成未匹配部分。
+    const grandMatch = grand.exact + grand.normalized + grand.sameName +
+      grand.extended + grand.address;
+    const grandPending = grand.near + grand.suspected + grand.weakSuspected + grand.addressNear;
     if (provincePairs.length > 1) {
-      const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.cross;
       reportLines.push('');
       reportLines.push('='.repeat(70));
       reportLines.push('多省汇总');
       reportLines.push('='.repeat(70));
       reportLines.push(
         `${'省份'.padEnd(10)} ${'邮政'.padStart(6)} ${'邮管'.padStart(6)} ` +
-        `${'匹配'.padStart(6)} ${'匹配率'.padStart(8)} ${'邮政独有'.padStart(8)} ${'邮管独有'.padStart(8)}`
+        `${'确定'.padStart(6)} ${'匹配率'.padStart(8)} ${'待确认'.padStart(8)} ` +
+        `${'邮政独有'.padStart(8)} ${'邮管独有'.padStart(8)}`
       );
       reportLines.push(
         `${'─'.repeat(10)} ${'─'.repeat(6)} ${'─'.repeat(6)} ${'─'.repeat(6)} ` +
-        `${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)}`
+        `${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)}`
       );
 
-      for (const { province, abbr, result } of allResults) {
-        const nMatch = result.matchedExact.length + result.matchedNormalized.length +
-                       result.matchedSuspected.length +
-                       result.matchedCrossDistrict.length;
-        const nPost = result.postOnly.length + nMatch;
-        const nSpb = result.spbOnly.length + nMatch;
-        const pct = nPost ? `${(nMatch / nPost * 100).toFixed(1)}%` : 'N/A';
+      for (const s of summary) {
+        const pct = s.postCount ? `${s.matchRate.toFixed(1)}%` : 'N/A';
         reportLines.push(
-          `${(province + '(' + abbr + ')').padEnd(10)} ` +
-          `${String(nPost).padStart(6)} ${String(nSpb).padStart(6)} ` +
-          `${String(nMatch).padStart(6)} ${pct.padStart(8)} ` +
-          `${String(result.postOnly.length).padStart(8)} ${String(result.spbOnly.length).padStart(8)}`
+          `${(s.province + '(' + s.abbr + ')').padEnd(10)} ` +
+          `${String(s.postCount).padStart(6)} ${String(s.spbCount).padStart(6)} ` +
+          `${String(s.matchCount).padStart(6)} ${pct.padStart(8)} ` +
+          `${String(s.pendingCount).padStart(8)} ` +
+          `${String(s.postOnly).padStart(8)} ${String(s.spbOnly).padStart(8)}`
         );
       }
 
       reportLines.push(
         `${'─'.repeat(10)} ${'─'.repeat(6)} ${'─'.repeat(6)} ${'─'.repeat(6)} ` +
-        `${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)}`
+        `${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)} ${'─'.repeat(8)}`
       );
       if (grand.postTotal) {
+        const gPct = (grandMatch / grand.postTotal * 100).toFixed(1);
         reportLines.push(
           `${'合计'.padEnd(10)} ` +
           `${String(grand.postTotal).padStart(6)} ${String(grand.spbTotal).padStart(6)} ` +
           `${String(grandMatch).padStart(6)} ` +
-          `${(grandMatch / grand.postTotal * 100).toFixed(1).padStart(7)}%` +
-          `${String(grand.postTotal - grandMatch).padStart(8)} ` +
-          `${String(grand.spbTotal - grandMatch).padStart(8)}`
+          `${(gPct + '%').padStart(8)} ` +
+          `${String(grandPending).padStart(8)} ` +
+          `${String(grand.postOnly).padStart(8)} ${String(grand.spbOnly).padStart(8)}`
         );
       } else {
         reportLines.push('');
@@ -2281,13 +2771,14 @@ function startCrossCompare(opts = {}) {
       }
     }
 
-    const grandMatch = grand.exact + grand.normalized + grand.suspected + grand.cross;
     log(job, '  ' + '-'.repeat(50));
     if (reportPath) log(job, `  横向对比报告已保存: ${reportPath}`);
     log(job, `  共对比 ${provincePairs.length} 个省份`);
     if (grand.postTotal) {
-      log(job, `  邮政总计 ${grand.postTotal}条 / 匹配 ${grandMatch}条 ` +
-               `(${(grandMatch / grand.postTotal * 100).toFixed(1)}%)`);
+      log(job, `  邮政总计 ${grand.postTotal}条 / 确定匹配 ${grandMatch}条 ` +
+               `(${(grandMatch / grand.postTotal * 100).toFixed(1)}%)` +
+               ` / 待确认 ${grandPending}条` +
+               (grand.address ? ` / 其中地址补配 ${grand.address}条` : ''));
     }
 
     return {
@@ -2299,7 +2790,7 @@ function startCrossCompare(opts = {}) {
       summary,
       // 逐省逐桶的精简明细，供弹窗绘制可折叠的分段表格
       details: buildCrossDetails(allResults),
-      grand: Object.assign({}, grand, { match: grandMatch }),
+      grand: Object.assign({}, grand, { match: grandMatch, pending: grandPending }),
     };
   });
 }
@@ -2321,6 +2812,7 @@ module.exports = {
   getStatus,
   cancel,
   hasRunningJob,
+  hasAnyRunningJob,
   // 三大功能
   startCrawl,
   startCompare,
@@ -2329,6 +2821,9 @@ module.exports = {
   // 供测试/复用的底层函数
   parsePostPage,
   parseSpbPage,
+  parseSpbDetail,
+  fetchSpbAddresses,
+  loadSpbDetailCache,
   normalizeName: Matcher.normalizeName,
   crossMatch: Matcher.crossMatch,
   readPostCsv,

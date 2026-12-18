@@ -47,6 +47,7 @@ const REQUIRED_FILES = [
   'js/theme.js',
   'js/about.js',
   'css/style.css',
+  'css/components.css',
   'postal/index.js',
   'postal/http-client.js',
   'postal/base-updater.js',

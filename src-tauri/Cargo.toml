@@ -1,6 +1,6 @@
 [package]
 name = "postmark"
-version = "1.1.0"
+version = "1.1.2"
 description = "新一代集邮管理系统 — Tauri 2 外壳"
 edition = "2021"
 rust-version = "1.77"

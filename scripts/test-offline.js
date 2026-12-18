@@ -31,6 +31,8 @@ const TESTS = [
   ['test-report-modal.js', '报告弹窗渲染与日志折叠'],
   ['test-poref-idb.js', 'PO 参考库 IndexedDB 化'],
   ['test-stats-panel.js', '首页统计面板'],
+  ['test-wishstore.js', '愿望清单数据层（关联 / 匹配 / 统计）'],
+  ['test-record-history.js', '记录编辑历史（快照 / 恢复 / 清理）'],
   ['test-image-export.js', '图片落盘接口'],
   ['test-postal-crawl.js', '港澳台采集器纯函数'],
 ];

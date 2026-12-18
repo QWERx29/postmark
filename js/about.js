@@ -125,6 +125,11 @@ const AboutPage = (function () {
     if (page) page.hidden = false;
     updateThemeButtons();
     load(false);
+    // 「数据更新」原来在顶栏，随 StatsView.update 刷新；现在挂在关于页里，
+    // 打开时补一次，否则参考库刚刷新过、还没重算统计时这里会是旧值。
+    if (typeof StatsView !== 'undefined' && typeof StatsView.renderUpdateTime === 'function') {
+      StatsView.renderUpdateTime();
+    }
   }
 
   function hide() {

@@ -626,7 +626,7 @@
           </tr>`).join('');
         html += `<div class="tool-postal-group">
           <p class="tool-postal-group-title">邮编 ${esc(postalCode)} · ${groups.get(postalCode).length} 个</p>
-          <table class="tool-postal-table">
+          <table class="tool-postal-table data-table">
             <thead><tr><th style="width:110px;">机构号</th><th style="width:180px;">网点名称</th><th>地址</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
@@ -1310,7 +1310,7 @@
       scroll.className = 'tool-uprins-json-table-scroll';
 
       const table = document.createElement('table');
-      table.className = 'tool-uprins-json-table';
+      table.className = 'tool-uprins-json-table data-table';
 
       const thead = document.createElement('thead');
       const headRow = document.createElement('tr');
@@ -1588,6 +1588,31 @@
     RecordStore.onChange(() => { _collectedKeys = null; });
   }
 
+  /** 愿望清单网点键（随机网点「排除愿望网点」用；与已收集同一套键口径） */
+  let _wishKeys = null;
+  function getWishKeys() {
+    if (_wishKeys) return _wishKeys;
+    const keys = new Set();
+    if (typeof WishStore !== 'undefined' && typeof WishStore.getAll === 'function') {
+      WishStore.getAll().forEach((w) => {
+        if (!w) return;
+        const row = {
+          province: w.province,
+          district: w.district,
+          name: w.name,
+          postalCode: w.postalCode,
+        };
+        keys.add(collectedKey(row));
+        keys.add(regionCollectedKey(row));
+      });
+    }
+    _wishKeys = keys;
+    return _wishKeys;
+  }
+  if (typeof WishStore !== 'undefined' && typeof WishStore.onChange === 'function') {
+    WishStore.onChange(() => { _wishKeys = null; });
+  }
+
   /** 判断参考库网点是否已被收集（SPB 不参与） */
   function isCollected(rec) {
     if (rec.source !== 'post') return false;
@@ -1598,7 +1623,7 @@
   // 工具4: 网点检索
   // ============================================================
   /** 每页展示的网点数（检索结果分页展示，不再整体截断） */
-  const PO_SEARCH_PAGE_SIZE = 20;
+  const PO_SEARCH_PAGE_SIZE = 25;
 
   // ---- 网点详情弹窗用的模块级小工具 ----
 
@@ -1825,7 +1850,7 @@
         keyword: keywordInput.value.trim(),
         // 历史归档（base_old）默认一起检索；取消勾选就只看当前有效网点
         includeHistory: withHistory,
-        // 分页展示：检索结果不再截断，由 renderResults 每页取 20 条
+        // 分页展示：检索结果不再截断，由 renderResults 按 PO_SEARCH_PAGE_SIZE 分页
         limit: Number.MAX_SAFE_INTEGER,
       };
       const results = PODatabase.search(query);
@@ -1871,14 +1896,21 @@
         const idx = start + i;
         // 省 + 区县 + 名称 + 邮编 与已收集记录一致的 POST 网点，名称标绿
         const hit = !r.historical && isCollected(r);
+        // 名称带「暂停」状态标注（如「XX邮政所（暂停）」）：整行高亮提示
+        const paused = /暂停/.test(r.name || '');
         const badge = r.historical
           ? `<span class="po-history" title="${esc(historyTitle(r))}">历史</span>`
           : '';
+        const rowClasses = [];
+        if (r.historical) rowClasses.push('po-history-row');
+        if (paused) rowClasses.push('po-paused-row');
         return `
-        <tr${r.historical ? ' class="po-history-row"' : ''}>
+        <tr${rowClasses.length ? ` class="${rowClasses.join(' ')}"` : ''}>
           <td${hit ? ' class="po-collected"' : ''}>
-            <button type="button" class="po-name-btn" data-idx="${idx}"
-                    title="单击查看该网点的详细信息（地址 / 开办业务 / 归档情况等）">${esc(r.name)}</button>${badge}
+            <div class="po-name-line">
+              <button type="button" class="po-name-btn" data-idx="${idx}"
+                      title="单击查看该网点的详细信息（地址 / 开办业务 / 归档情况等）">${esc(r.name)}</button>${badge}
+            </div>
           </td>
           <td>${esc(r.province)}${r.city ? ' / ' + esc(r.city) : ''}${r.district ? ' / ' + esc(r.district) : ''}</td>
           <td>${r.postalCode ? esc(r.postalCode) : '-'}</td>
@@ -2106,6 +2138,7 @@
     const postalEl = $('tool-rnd-postal');
     const srcEl = $('tool-rnd-src');
     const countEl = $('tool-rnd-count');
+    const excludeEl = $('tool-rnd-exclude');
 
     if (!genBtn) return;
 
@@ -2157,8 +2190,15 @@
       resultEl.style.display = 'flex';
     }
 
+    /** 该参考库网点是否要排除：已有日戳记录，或已在愿望清单里 */
+    function isExcluded(po) {
+      if (isCollected(po)) return true;
+      const keys = getWishKeys();
+      return keys.has(collectedKey(po)) || keys.has(regionCollectedKey(po));
+    }
+
     function currentPool() {
-      return PODatabase.search({
+      let pool = PODatabase.search({
         source: sourceSel.value,
         province: provinceSel.value,
         city: citySel.value,
@@ -2167,15 +2207,18 @@
         includeHistory: false,
         limit: Number.MAX_SAFE_INTEGER,
       });
+      if (excludeEl && excludeEl.checked) pool = pool.filter(po => !isExcluded(po));
+      return pool;
     }
 
     /** 更新候选数量提示 */
     function updateCount(pool) {
+      const suffix = excludeEl && excludeEl.checked ? '（已排除已收集 / 愿望网点）' : '';
       countEl.textContent = pool.length > 0
-        ? `候选 ${pool.length} 个网点`
+        ? `候选 ${pool.length} 个网点${suffix}`
         : (PODatabase.count() === 0
             ? '暂无网点数据，请确保 base 目录有数据并重启应用'
-            : '没有符合条件的网点');
+            : `没有符合条件的网点${suffix}`);
     }
 
     function generate() {
@@ -2198,6 +2241,7 @@
     });
     districtSel.addEventListener('change', generate);
     genBtn.addEventListener('click', generate);
+    if (excludeEl) excludeEl.addEventListener('change', generate);
 
     // ---- 刷新（重建筛选下拉，尽量保留当前选择） ----
     function refresh() {

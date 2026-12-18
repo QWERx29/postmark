@@ -111,7 +111,8 @@ async function main() {
   const appFiles = ['main.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
                     'crawler-intelligent.js', 'csv-compare.js',
                     'img-export.js', 'uprins.js', 'orgcode.js', 'icon.png',
-                    'preload.js', 'index.html', 'package.json', 'css/style.css',
+                    'preload.js', 'index.html', 'package.json',
+                    'css/style.css', 'css/components.css',
                     'js/crawler.js', 'js/postodb.js', 'js/data.js', 'js/idb.js',
                     'js/theme.js', 'js/about.js', 'js/orgcode.js',
                     'js/postal-store.js', 'js/postal-page.js',
@@ -193,9 +194,12 @@ async function main() {
     readApp('uprins.js').includes('parseMachineStampToken') &&
     readApp('uprins.js').includes('detectImageMime') &&
     readApp('uprins.js').includes('parseHzrxsmLink') &&
+    readApp('uprins.js').includes('parseHzrxsmPlainCode') &&
+    readApp('uprins.js').includes('buildHzrxsmPlainFields') &&
     readApp('uprins.js').includes('pickHzrxsmPromo') &&
     readApp('uprins.js').includes('formatCents') &&
-    readApp('uprins.js').includes('GetBackImage'),
+    readApp('uprins.js').includes('GetBackImage') &&
+    readApp('uprins.js').includes('GetAntiFake'),
     '疑似陈旧构建：请重新 npm run build');
   check('打包的机戳查询页面含图片展示区',
     packedHtml.includes('tool-uprins-image-wrap') &&

@@ -34,7 +34,9 @@ const StatsView = (function () {
 
     tbody.innerHTML = rows.map((r, i) => {
       const barWidth = Math.min(r.rate, 100);
-      return `<tr>
+      // 整行可点击：跳到「全部记录」并按该省筛选（app.js 里用事件委托处理）
+      return `<tr class="rank-row" data-province="${r.name}" tabindex="0"
+          title="在「全部记录」中查看${r.name}的日戳">
         <td>${i + 1}</td>
         <td>${r.name}</td>
         <td class="rank-collected">${r.collected}</td>
@@ -136,7 +138,7 @@ const StatsView = (function () {
   }
 
   // ============================================================
-  // 右下角「数据更新」— 参考库最后一次刷新的日期
+  // 「数据更新」— 参考库最后一次刷新的日期；元素在「关于」页的运行环境卡片里
   // ============================================================
   /**
    * 这个日期跟着参考库走（poref_meta.lastImportTime），不再写死在页面里：
@@ -188,6 +190,9 @@ const StatsView = (function () {
 
     /** 刷新所有统计 */
     update,
+
+    /** 只刷新「数据更新」时间（关于页打开时用，不必重算整张统计表） */
+    renderUpdateTime,
   };
 
 })();

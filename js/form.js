@@ -10,8 +10,9 @@
  *   3. 戳号动态增删（每把日戳单独选材质且材质必选，戳号留空 = 无戳号）
  *   4. 邮资机条件字段
  *   5. 风景/文化日戳条件字段 + 动态名称增删
- *   6. 日戳图片上传 / 保存（ImageUpload 直接落盘，不进入编辑器）
+ *   6. 日戳图片上传 / 保存（ImageUpload 直接落盘，不进入编辑器；支持 Ctrl+V 粘贴截图）
  *   7. 图片戳种类标记（单击缩略图选择，六类戳按颜色区分；另可勾「已停用」备注）
+ *   8. 缩略图拖动排序（顺序即记录 photos 字段的顺序）
  */
 
 const EntryForm = (function () {
@@ -40,6 +41,11 @@ const EntryForm = (function () {
    * 查询成功时静默记下，保存时随记录写入；code 用来确认坐标还对得上这条记录。
    */
   let formCoords = null;
+  /**
+   * 从愿望清单「建日戳」进来时带上的愿望 id。
+   * 保存成功后由 linkWishAfterSave() 关联记录并标记已回；只在本次新建生效。
+   */
+  let pendingWishId = '';
 
   // ============================================================
   // DOM 引用 (初始化时设置)
@@ -821,6 +827,10 @@ const EntryForm = (function () {
   let imagesDir = '';                  // 服务端图片根目录（用于提示里显示完整路径）
   let kindPopover = null;              // 戳种类选择浮层
   let kindPopoverCleanup = null;       // 浮层的全局事件解绑函数
+  const PHOTO_DRAG_TYPE = 'application/x-postmark-photo';
+  let photoDragEl = null;              // 正在拖动排序的缩略图
+  let photoDragMoved = false;          // 本次拖动是否真的换了位置
+  let photoClickSuppressUntil = 0;     // 拖动结束后短暂屏蔽 click，避免顺手打开戳种类浮层
 
   function imagesBase() {
     return '/images/';
@@ -1077,18 +1087,23 @@ const EntryForm = (function () {
     const thumb = document.createElement('div');
     thumb.className = 'photo-thumb photo-thumb-kindable' + (kind ? ' has-photo-kind' : '');
     if (kind && typeof PhotoKind !== 'undefined') thumb.setAttribute('style', PhotoKind.styleVars(kind));
+    thumb.draggable = true;
+    thumb.dataset.relPath = entry.relPath;
     thumb.tabIndex = 0;
+    thumb.title = '单击选择戳种类，拖动可调整顺序';
     thumb.setAttribute('role', 'button');
     thumb.setAttribute('aria-haspopup', 'menu');
     thumb.setAttribute('aria-label',
       `${entry.name}，${kind ? kind.label : '未选择戳种类'}`
-      + `${stopped ? '，已停用' : ''}，单击选择戳种类`);
+      + `${stopped ? '，已停用' : ''}，单击选择戳种类，拖动可调整顺序`);
 
     const img = document.createElement('img');
     img.alt = entry.name;
     img.loading = 'lazy';
+    // 让整张缩略图（而不是里面的 <img>）成为拖拽源，拖动排序时拖影和落点一致
+    img.draggable = false;
     img.src = imagesBase() + String(entry.relPath).split('/').map(encodeURIComponent).join('/');
-    img.title = `${entry.name}\n单击选择戳种类`;
+    img.title = `${entry.name}\n单击选择戳种类，拖动可调整顺序`;
 
     const bar = document.createElement('div');
     bar.className = 'photo-thumb-bar';
@@ -1110,7 +1125,16 @@ const EntryForm = (function () {
     btn.className = 'photo-thumb-del';
     btn.textContent = '×';
     btn.title = '从记录中移除';
-    btn.addEventListener('click', () => removeSavedPhoto(entry.relPath));
+    // 删除按钮自己吃掉拖拽：否则从 × 上起拖会被当成拖动排序
+    btn.draggable = true;
+    btn.addEventListener('dragstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    btn.addEventListener('click', () => {
+      if (Date.now() < photoClickSuppressUntil) return;
+      removeSavedPhoto(entry.relPath);
+    });
 
     thumb.append(img, bar, btn);
 
@@ -1121,7 +1145,24 @@ const EntryForm = (function () {
       thumb.appendChild(badge);
     }
 
+    // 拖动排序：整张缩略图都可以拖，松手时按 DOM 顺序写回 photoSaved
+    thumb.addEventListener('dragstart', (e) => {
+      photoDragEl = thumb;
+      photoDragMoved = false;
+      closeKindPopover();
+      if (dom.photoArea) dom.photoArea.classList.remove('photo-dragover');
+      thumb.classList.add('photo-thumb-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        // 自定义类型用来和「从桌面拖文件进来」区分开
+        e.dataTransfer.setData(PHOTO_DRAG_TYPE, entry.relPath);
+        e.dataTransfer.setData('text/plain', entry.name);
+      }
+    });
+    thumb.addEventListener('dragend', () => finishPhotoDrag());
+
     thumb.addEventListener('click', (e) => {
+      if (Date.now() < photoClickSuppressUntil) return;
       if (e.target && e.target.closest && e.target.closest('.photo-thumb-del')) return;
       openKindPopover(entry.relPath, thumb);
     });
@@ -1138,6 +1179,13 @@ const EntryForm = (function () {
   function renderPhotos() {
     closeKindPopover();
     if (!dom.photoList) return;
+    // 重绘会让正在拖动的元素脱离文档：先把拖动状态收掉，避免留下幽灵引用
+    if (photoDragEl) {
+      photoDragEl.classList.remove('photo-thumb-dragging');
+      photoDragEl = null;
+      photoDragMoved = false;
+      photoClickSuppressUntil = Date.now() + 300;
+    }
     dom.photoList.innerHTML = '';
 
     photoSaved.forEach((relPath, i) => {
@@ -1149,6 +1197,87 @@ const EntryForm = (function () {
     });
 
     updatePhotoCount();
+  }
+
+  // ---- 粘贴上传：从剪贴板里取图片文件 ----
+  /**
+   * 剪贴板里的图片文件（截图工具 / 网页右键复制图片 / 资源管理器复制图片）。
+   * 只认 image/*；纯文本粘贴原样留给输入框。
+   */
+  function clipboardImageFiles(clipboardData) {
+    if (!clipboardData) return [];
+    const files = [];
+    const items = clipboardData.items ? Array.from(clipboardData.items) : [];
+    items.forEach((item) => {
+      if (!item || item.kind !== 'file') return;
+      if (!/^image\//i.test(item.type || '')) return;
+      const file = item.getAsFile ? item.getAsFile() : null;
+      if (file) files.push(file);
+    });
+    if (files.length > 0) return files;
+
+    // 少数环境只给 files、不给 items（例如从资源管理器复制图片文件）
+    return Array.from(clipboardData.files || []).filter(
+      (file) => file && /^image\//i.test(file.type || '')
+    );
+  }
+
+  // ---- 拖动排序 ----
+  /**
+   * 拖动时应该插到哪张缩略图前面；返回 null 表示放到末尾。
+   * 按缩略图的实际排版逐行判断：指针在行上方就插到该行首，
+   * 在同一行则看落在左半边还是右半边。
+   */
+  function photoDropReference(x, y) {
+    if (!dom.photoList) return null;
+    const thumbs = Array.from(dom.photoList.querySelectorAll('.photo-thumb'));
+    for (const thumb of thumbs) {
+      if (thumb === photoDragEl) continue;
+      const box = thumb.getBoundingClientRect();
+      if (y < box.top) return thumb;
+      if (y <= box.bottom && x < box.left + box.width / 2) return thumb;
+    }
+    return null;
+  }
+
+  /** 把正在拖动的缩略图实时移到指针位置（松手时再提交顺序） */
+  function movePhotoDragTo(x, y) {
+    if (!photoDragEl || !dom.photoList) return;
+    const ref = photoDropReference(x, y);
+    const currentNext = photoDragEl.nextElementSibling;
+    // 已经在该位置就不要反复搬 DOM，避免拖动时闪动
+    if (ref ? currentNext === ref : !currentNext) return;
+    dom.photoList.insertBefore(photoDragEl, ref);
+    photoDragMoved = true;
+  }
+
+  /**
+   * 结束拖动：把 DOM 顺序写回 photoSaved 并重绘。
+   * drop 和 dragend 都会调用，靠 photoDragEl 判重。
+   */
+  function finishPhotoDrag() {
+    if (!photoDragEl) return;
+    if (!dom.photoList) {
+      photoDragEl.classList.remove('photo-thumb-dragging');
+      photoDragEl = null;
+      photoDragMoved = false;
+      return;
+    }
+
+    const order = Array.from(dom.photoList.querySelectorAll('.photo-thumb'))
+      .map((el) => el.dataset.relPath)
+      .filter((relPath) => typeof relPath === 'string' && photoSaved.includes(relPath));
+    const moved = photoDragMoved;
+
+    photoDragEl.classList.remove('photo-thumb-dragging');
+    photoDragEl = null;
+    photoDragMoved = false;
+
+    if (!moved) return;
+    // 拖动结束时浏览器偶尔还会补一次 click，别让它顺手打开戳种类浮层
+    photoClickSuppressUntil = Date.now() + 300;
+    if (order.length === photoSaved.length) photoSaved = order;
+    renderPhotos();
   }
 
   function removeSavedPhoto(relPath) {
@@ -1727,6 +1856,45 @@ const EntryForm = (function () {
   }
 
   /**
+   * 新建记录保存成功后，处理与愿望清单的关联：
+   *   1) 从愿望点「建日戳」进来（pendingWishId）→ 直接关联并标记已回；
+   *   2) 普通新建但命中愿望网点 → 问一句再关联（不打断已保存的记录）。
+   * 只关联没有 recordId 的愿望，避免覆盖已有的回件记录。
+   */
+  async function linkWishAfterSave(record) {
+    if (!record || !record.id || typeof WishStore === 'undefined') return;
+    const explicitId = pendingWishId;
+    pendingWishId = '';
+    if (record.wishId) return;
+
+    let wish = explicitId ? WishStore.getById(explicitId) : null;
+    const explicit = Boolean(wish);
+    if (!wish) {
+      wish = WishStore.findMatch(record);
+      if (!wish || wish.recordId) return;
+    }
+
+    if (!explicit) {
+      const statusLabel = WishStore.STATUS_LABEL[wish.status] || wish.status;
+      const ok = await Dialog.confirm(
+        `该网点在愿望清单中（${statusLabel}）。\n\n`
+        + `要把这条记录关联到愿望「${wish.name || '未命名邮局'}」并标记为「已回」吗？`
+      );
+      if (!ok) return;
+    }
+
+    try {
+      RecordStore.update(record.id, { wishId: wish.id });
+      WishStore.linkRecord(wish.id, record.id, { markReplied: true });
+      if (typeof showToast === 'function') {
+        showToast(`已关联愿望「${wish.name || '未命名邮局'}」并标记为已回`, 'success');
+      }
+    } catch (e) {
+      console.warn('[EntryForm] 关联愿望失败:', e);
+    }
+  }
+
+  /**
    * 保存一条记录。
    * @param {boolean} continueNext true = 保存并继续（保留省 / 市 / 日期，区/县回到「请选择」，
    *        清空网点名称、邮编、机构号与戳号）
@@ -1906,7 +2074,8 @@ const EntryForm = (function () {
       if (isEditMode) {
         RecordStore.update(editId, record);
       } else {
-        RecordStore.add(record);
+        const saved = RecordStore.add(record);
+        await linkWishAfterSave(saved || record);
       }
     } catch (e) {
       // 多为 localStorage 配额已满，或记录数据损坏时的写入保护
@@ -2015,6 +2184,7 @@ const EntryForm = (function () {
     const district = String(prefill.district || '').trim();
     const name = String(prefill.name || prefill.postOffice || '').trim();
     const postalCode = String(prefill.postalCode || '').trim();
+    pendingWishId = String(prefill.wishId || '').trim();
 
     if (province) {
       ensureSelectOption(dom.province, province);
@@ -2048,6 +2218,7 @@ const EntryForm = (function () {
     if (dom.recentList) dom.recentList.hidden = true;
     // 换记录前先收起日历：上一次打开留下的弹窗不能再停在旧月份
     closeCalendar();
+    pendingWishId = '';
     dom.overlay.classList.add('active');
     document.body.style.overflow = 'hidden';
 
@@ -2111,6 +2282,7 @@ const EntryForm = (function () {
 
   function closeForm(options) {
     const skipDraft = Boolean(options && options.skipDraft);
+    pendingWishId = '';
     // 新建模式下关闭表单 = 用户可能只是暂时离开：留一份草稿，下次打开可恢复
     if (!isEditMode && !skipDraft && dom.overlay.classList.contains('active')) {
       saveDraft();
@@ -2254,6 +2426,8 @@ const EntryForm = (function () {
     if (dom.photoArea) {
       // 拖拽上传（设计稿 3.1：作为"后续功能"，这里顺手支持，不额外增加界面）
       dom.photoArea.addEventListener('dragover', (e) => {
+        // 正在拖动缩略图排序时，不要把这张图当成新文件再上传一次
+        if (photoDragEl) { e.preventDefault(); return; }
         if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
         e.preventDefault();
         dom.photoArea.classList.add('photo-dragover');
@@ -2262,12 +2436,51 @@ const EntryForm = (function () {
         if (e.target === dom.photoArea) dom.photoArea.classList.remove('photo-dragover');
       });
       dom.photoArea.addEventListener('drop', async (e) => {
+        if (photoDragEl) { e.preventDefault(); return; }
         if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
         e.preventDefault();
         dom.photoArea.classList.remove('photo-dragover');
         await handleFilesPicked(e.dataTransfer.files);
       });
     }
+    if (dom.photoList) {
+      // 缩略图拖动排序：拖动中实时移动，松手（drop / dragend）时提交顺序
+      dom.photoList.addEventListener('dragover', (e) => {
+        if (!photoDragEl) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        movePhotoDragTo(e.clientX, e.clientY);
+      });
+      dom.photoList.addEventListener('drop', (e) => {
+        if (!photoDragEl) return;
+        e.preventDefault();
+        e.stopPropagation();
+        finishPhotoDrag();
+      });
+    }
+    // 拖动缩略图时，别让 dataTransfer 里的 text/plain 落进备注框等输入控件
+    dom.overlay.addEventListener('drop', (e) => {
+      if (!photoDragEl) return;
+      e.preventDefault();
+    });
+    // 拖到一半切走窗口（Alt+Tab 等）时可能收不到 dragend：失焦时把顺序落下来
+    window.addEventListener('blur', () => {
+      if (photoDragEl) finishPhotoDrag();
+    });
+
+    // Ctrl/Cmd+V 粘贴截图上传：只处理剪贴板里的图片，文本粘贴照常走输入框
+    document.addEventListener('paste', async (e) => {
+      if (!dom.overlay.classList.contains('active')) return;
+      // 确认框 / 图片编辑器打开时，粘贴留给它
+      if (isModalLayerOpen('dialog-overlay') || isModalLayerOpen('image-editor-overlay')) return;
+
+      const files = clipboardImageFiles(e.clipboardData);
+      if (files.length === 0) return;
+      e.preventDefault();
+      closeKindPopover();
+      await handleFilesPicked(files);
+    });
 
     // 提交 / 保存并继续
     dom.form.addEventListener('submit', handleSubmit);

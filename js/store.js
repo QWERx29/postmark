@@ -36,6 +36,7 @@
  *                         //   只记录有标记的图片；为空时不写这个字段
  *   photoStopped: object, // 图片相对路径 → true，表示该张图片的戳「已停用」
  *                         //   备注性质的标记，可与 photoKinds 并存；为空时不写这个字段
+ *   wishId: string,       // 可选：来源愿望清单 id（收到求戳回件后关联）
  *   createdAt: string     // ISO 时间戳
  * }
  */
@@ -44,6 +45,10 @@ const STORE_KEY = 'postmark_records';
 /** 回收站：软删除的记录（保留 30 天，可恢复） */
 const TRASH_KEY = 'postmark_trash_records';
 const TRASH_RETENTION_DAYS = 30;
+/** 编辑历史：每条记录最近 5 个版本（localStorage，按记录 id 分组） */
+const HISTORY_KEY = 'postmark_record_history';
+const HISTORY_LIMIT = 5;
+const HISTORY_TOTAL_LIMIT = 400;
 /** 记录 JSON 解析失败时，原始串留在这里（不覆盖、不清理，供导出 / 人工抢救） */
 const CORRUPT_KEY = 'postmark_records_corrupt';
 const CORRUPT_AT_KEY = 'postmark_records_corrupt_at';
@@ -284,6 +289,21 @@ function normalizeOrigCode(record) {
   return '';
 }
 
+/**
+ * 就地校验 / 清理「来源愿望」关联。
+ * 只保存愿望 id，不复制愿望内容；愿望被删除时由 WishStore 清掉这里的引用。
+ */
+function normalizeWishLink(record) {
+  if (!record) return '';
+  const id = String(record.wishId == null ? '' : record.wishId).trim();
+  if (/^[A-Za-z0-9_-]+$/.test(id)) {
+    record.wishId = id;
+    return id;
+  }
+  delete record.wishId;
+  return '';
+}
+
 const RecordStore = {
 
   // ==========================================================
@@ -385,7 +405,158 @@ const RecordStore = {
     normalizePhotoStopped(rec);
     normalizeCoords(rec);
     normalizeOrigCode(rec);
+    normalizeWishLink(rec);
     return rec;
+  },
+
+  // ==========================================================
+  // 编辑历史（最近 5 个版本）
+  // ----------------------------------------------------------
+  // 只存记录本身的快照，不存图片；恢复时整条覆盖业务字段，
+  // id / createdAt 保留当前值，避免记录在列表里突然换位置。
+  // 历史不参与备份：恢复备份会清空历史，避免版本指向另一份数据。
+  // ==========================================================
+  _loadHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      if (!raw) return { v: 1, entries: {} };
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { v: 1, entries: {} };
+      const entries = (obj.entries && typeof obj.entries === 'object' && !Array.isArray(obj.entries))
+        ? obj.entries
+        : {};
+      return { v: 1, entries };
+    } catch (e) {
+      return { v: 1, entries: {} };
+    }
+  },
+
+  /** 写历史；配额满时先丢最旧的一半再试一次，仍失败就静默放弃（不阻断编辑） */
+  _saveHistory(history) {
+    const h = history || { v: 1, entries: {} };
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+      return true;
+    } catch (e) {
+      this._pruneHistory(h, Math.ceil(HISTORY_TOTAL_LIMIT / 2));
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+        return true;
+      } catch (e2) {
+        console.warn('[RecordStore] 编辑历史写入失败，已跳过本次记录:', e2);
+        return false;
+      }
+    }
+  },
+
+  /** 把总版本数压到 limit 以内（先删最旧的） */
+  _pruneHistory(history, limit) {
+    const h = history;
+    if (!h || !h.entries) return;
+    const max = Number.isInteger(limit) && limit > 0 ? limit : HISTORY_TOTAL_LIMIT;
+    const flat = [];
+    Object.keys(h.entries).forEach((id) => {
+      const list = Array.isArray(h.entries[id]) ? h.entries[id] : [];
+      list.forEach((entry, index) => flat.push({ id, index, at: String(entry && entry.at || '') }));
+    });
+    if (flat.length <= max) return;
+    flat.sort((a, b) => a.at.localeCompare(b.at));
+    const remove = flat.slice(0, flat.length - max);
+    const byId = new Map();
+    remove.forEach((item) => {
+      if (!byId.has(item.id)) byId.set(item.id, new Set());
+      byId.get(item.id).add(item.index);
+    });
+    byId.forEach((indexes, id) => {
+      const list = Array.isArray(h.entries[id]) ? h.entries[id] : [];
+      const kept = list.filter((entry, index) => !indexes.has(index));
+      if (kept.length) h.entries[id] = kept;
+      else delete h.entries[id];
+    });
+  },
+
+  /** 是否值得记历史：只改 wishId 的关联操作不记，避免求戳联动刷满版本 */
+  _shouldSnapshot(patch) {
+    const keys = Object.keys(patch || {});
+    if (keys.length === 0) return false;
+    return keys.some(k => k !== 'wishId');
+  },
+
+  /** 把一条记录的当前状态压进历史（同一状态不重复记） */
+  _snapshotHistory(record, action) {
+    if (!record || !record.id) return false;
+    let data;
+    try {
+      data = JSON.parse(JSON.stringify(record));
+    } catch (e) {
+      return false;
+    }
+    const h = this._loadHistory();
+    const list = Array.isArray(h.entries[record.id]) ? h.entries[record.id] : [];
+    const last = list[0];
+    if (last && last.data && JSON.stringify(last.data) === JSON.stringify(data)) return false;
+    list.unshift({ at: new Date().toISOString(), action: action || 'update', data });
+    h.entries[record.id] = list.slice(0, HISTORY_LIMIT);
+    this._pruneHistory(h, HISTORY_TOTAL_LIMIT);
+    return this._saveHistory(h);
+  },
+
+  /** 某条记录的历史版本（新的在前；返回副本，外部改动不会写回存储） */
+  getHistory(id) {
+    if (!id) return [];
+    const h = this._loadHistory();
+    const list = Array.isArray(h.entries[id]) ? h.entries[id] : [];
+    return list
+      .filter(entry => entry && entry.data)
+      .map(entry => ({
+        at: String(entry.at || ''),
+        action: String(entry.action || 'update'),
+        data: JSON.parse(JSON.stringify(entry.data)),
+      }));
+  },
+
+  /**
+   * 恢复到某个历史版本。
+   * 恢复前先把当前状态记一份，恢复后还能再撤回。
+   * @param {string} id
+   * @param {string} at 历史条目的时间戳
+   * @returns {object|null} 恢复后的记录
+   */
+  restoreVersion(id, at) {
+    const history = this.getHistory(id);
+    const hit = history.find(entry => entry.at === at);
+    if (!hit) return null;
+
+    const records = this._load();
+    const idx = records.findIndex(r => r.id === id);
+    if (idx === -1) return null;
+
+    this._snapshotHistory(records[idx], 'restore');
+    const restored = this._normalizeRecord({
+      ...hit.data,
+      id,
+      createdAt: records[idx].createdAt,
+    });
+    records[idx] = restored;
+    this._save(records);
+    this._notifyChange();
+    return restored;
+  },
+
+  /** 清空某条记录的历史 */
+  clearHistory(id) {
+    const h = this._loadHistory();
+    if (!h.entries[id]) return false;
+    delete h.entries[id];
+    this._saveHistory(h);
+    return true;
+  },
+
+  /** 清空全部历史（恢复备份 / 清空记录时用） */
+  _clearAllHistory() {
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (e) { /* 隐私模式忽略 */ }
   },
 
   // ==========================================================
@@ -466,13 +637,16 @@ const RecordStore = {
     if (idx === -1) return false;
     trash.splice(idx, 1);
     this._saveTrash(trash);
+    this.clearHistory(id);
     this._notifyChange();
     return true;
   },
 
   /** 清空回收站 */
   emptyTrash() {
-    const n = this._loadTrash().length;
+    const list = this._loadTrash();
+    const n = list.length;
+    list.forEach((r) => { if (r && r.id) this.clearHistory(r.id); });
     localStorage.removeItem(TRASH_KEY);
     _trashCache = [];
     if (n > 0) this._notifyChange();
@@ -498,6 +672,10 @@ const RecordStore = {
       return !Number.isFinite(t) || t >= cutoff;
     });
     if (kept.length === list.length) return 0;
+    const keptIds = new Set(kept.map(r => r && r.id).filter(Boolean));
+    list.forEach((r) => {
+      if (r && r.id && !keptIds.has(r.id)) this.clearHistory(r.id);
+    });
     this._saveTrash(kept);
     return list.length - kept.length;
   },
@@ -566,6 +744,7 @@ const RecordStore = {
     normalizePhotoStopped(record);
     normalizeCoords(record);
     normalizeOrigCode(record);
+    normalizeWishLink(record);
     records.push(record);
     this._save(records);
     return record;
@@ -606,8 +785,13 @@ const RecordStore = {
     normalizePhotoStopped(merged);
     normalizeCoords(merged);
     normalizeOrigCode(merged);
+    normalizeWishLink(merged);
     records[idx] = merged;
     this._save(records);
+    // 只在业务字段真的变化时记历史；关联 wishId 的联动不记
+    if (this._shouldSnapshot(updates) && JSON.stringify(current) !== JSON.stringify(merged)) {
+      this._snapshotHistory(current, 'update');
+    }
     return records[idx];
   },
 
@@ -709,6 +893,14 @@ const RecordStore = {
       // 不让一次删除操作因为"备份失败"而表现得像没删掉。
       console.warn('[RecordStore] 记录未能写入回收站:', e);
     }
+    // 清掉愿望清单上的反向引用（记录已在回收站，恢复后不再自动挂回愿望）
+    try {
+      if (typeof WishStore !== 'undefined' && typeof WishStore.unlinkRecord === 'function') {
+        WishStore.unlinkRecord(id);
+      }
+    } catch (e) {
+      console.warn('[RecordStore] 清理愿望关联失败:', e);
+    }
     return true;
   },
 
@@ -723,6 +915,7 @@ const RecordStore = {
     // 原始串仍保留在 postmark_records_corrupt 中。
     _corruption = null;
     this._save(records);
+    this._clearAllHistory();
     this._notifyChange();
     return records.length;
   },
@@ -884,6 +1077,7 @@ const RecordStore = {
   clear() {
     localStorage.removeItem(STORE_KEY);
     _recordsCache = [];
+    this._clearAllHistory();
   },
 
   // ==========================================================

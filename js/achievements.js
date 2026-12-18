@@ -20,6 +20,8 @@
  *   Achievements.onUnlock(cb)          新解锁回调
  *   Achievements.unseenCount() / markSeen()
  *   Achievements.notifyBackup()        备份成功打标记
+ *   Achievements.replaceState(raw)     整表覆盖（恢复备份用，外部数据按 loadState 规则清洗）
+ *   Achievements.mergeState(raw)       并集合并（恢复备份用）
  *   Achievements.reset()               清空成就（调试用）
  */
 const Achievements = (function () {
@@ -44,6 +46,7 @@ const Achievements = (function () {
     { key: 'quality', label: '质量' },
     { key: 'mail', label: '邮件' },
     { key: 'meter', label: '机戳' },
+    { key: 'wish', label: '求戳' },
   ];
 
   // ============================================================
@@ -525,6 +528,75 @@ const Achievements = (function () {
         return { value: n, goal: 100, text: `${n}/100 条` };
       },
     },
+
+    // ---- 求戳 ----
+    // 口径：只统计愿望清单状态为「已回」的条目；回件率分母 = 已寄 + 已回；
+    // 省份按 wishesAgg.replies 的 province 去重。旧数据 / 愿望模块缺失时 wishesAgg
+    // 可能不存在，一律按 0 处理，不抛异常。
+    {
+      id: 'wish-first-reply', tier: 'bronze', category: 'wish', short: '首回',
+      title: '首封回件', desc: '愿望清单至少 1 条状态为「已回」',
+      measure(profile) {
+        const w = profile && profile.wishesAgg;
+        const n = (w && Number(w.replied)) || 0;
+        return { value: n, goal: 1, text: n ? `已回 ${n} 封` : '还没有回件' };
+      },
+    },
+    {
+      id: 'wish-reply-10', tier: 'silver', category: 'wish', short: '十回',
+      title: '十封回件', desc: '愿望清单 10 条状态为「已回」',
+      measure(profile) {
+        const w = profile && profile.wishesAgg;
+        const n = (w && Number(w.replied)) || 0;
+        return { value: n, goal: 10, text: `${n}/10 封` };
+      },
+    },
+    {
+      id: 'wish-reply-50', tier: 'gold', category: 'wish', short: '五十',
+      title: '五十封回件', desc: '愿望清单 50 条状态为「已回」',
+      measure(profile) {
+        const w = profile && profile.wishesAgg;
+        const n = (w && Number(w.replied)) || 0;
+        return { value: n, goal: 50, text: `${n}/50 封` };
+      },
+    },
+    {
+      id: 'wish-reply-rate', tier: 'silver', category: 'wish', short: '半回',
+      title: '回件过半', desc: '已寄出（已寄 + 已回）满 10 封，且回件率达到 50%',
+      unit: 'ratio',
+      measure(profile) {
+        const w = profile && profile.wishesAgg;
+        const sent = (w && Number(w.sent)) || 0;
+        const replied = (w && Number(w.replied)) || 0;
+        const total = sent + replied;
+        // 样本不足 10 封时不给达成，也不按小数率显示，避免刚寄一封就「100%」
+        if (total < 10) {
+          return { value: 0, goal: 0.5, unit: 'ratio', text: `已寄 ${total} 封（满 10 封后评估）` };
+        }
+        const rate = replied / total;
+        return {
+          value: rate,
+          goal: 0.5,
+          unit: 'ratio',
+          text: `已寄 ${total} · 已回 ${replied}（${pctText(rate)}）`,
+        };
+      },
+    },
+    {
+      id: 'wish-provinces-5', tier: 'bronze', category: 'wish', short: '五省',
+      title: '求戳五省', desc: '回件覆盖 5 个省级行政区',
+      measure(profile) {
+        const w = profile && profile.wishesAgg;
+        const list = w && Array.isArray(w.replies) ? w.replies : [];
+        const provinces = new Set();
+        list.forEach((item) => {
+          const name = clean(item && item.province);
+          if (name) provinces.add(name);
+        });
+        const n = provinces.size;
+        return { value: n, goal: 5, text: n ? `回件覆盖 ${n} 个省级行政区` : '还没有回件' };
+      },
+    },
   ];
 
   // ============================================================
@@ -548,6 +620,31 @@ const Achievements = (function () {
     };
   }
 
+  /**
+   * 按存储结构清洗一份外部数据：脏字段逐个丢弃，整体不是对象时回落成默认状态。
+   * loadState / replaceState / mergeState 共用同一套规则，避免两条路径口径不一。
+   */
+  function sanitizeState(raw) {
+    const st = defaultState();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return st;
+    if (raw.unlocked && typeof raw.unlocked === 'object' && !Array.isArray(raw.unlocked)) {
+      Object.keys(raw.unlocked).forEach((id) => {
+        const at = raw.unlocked[id];
+        if (typeof at === 'string' && at) st.unlocked[id] = at;
+      });
+    }
+    if (Array.isArray(raw.seen)) {
+      st.seen = raw.seen.filter(id => typeof id === 'string');
+    }
+    if (raw.flags && typeof raw.flags === 'object' && !Array.isArray(raw.flags)) {
+      // 浅拷贝：备份数据不能直接变成内部 state 的一部分
+      st.flags = Object.assign({}, raw.flags);
+    }
+    st.lastEvalAt = typeof raw.lastEvalAt === 'string' ? raw.lastEvalAt : '';
+    st.lastBaseSig = typeof raw.lastBaseSig === 'string' ? raw.lastBaseSig : '';
+    return st;
+  }
+
   function loadState() {
     if (state) return state;
     let raw = null;
@@ -556,25 +653,74 @@ const Achievements = (function () {
     } catch (e) {
       raw = null;
     }
-
-    state = defaultState();
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      if (raw.unlocked && typeof raw.unlocked === 'object' && !Array.isArray(raw.unlocked)) {
-        Object.keys(raw.unlocked).forEach((id) => {
-          const at = raw.unlocked[id];
-          if (typeof at === 'string' && at) state.unlocked[id] = at;
-        });
-      }
-      if (Array.isArray(raw.seen)) {
-        state.seen = raw.seen.filter(id => typeof id === 'string');
-      }
-      if (raw.flags && typeof raw.flags === 'object' && !Array.isArray(raw.flags)) {
-        state.flags = raw.flags;
-      }
-      state.lastEvalAt = typeof raw.lastEvalAt === 'string' ? raw.lastEvalAt : '';
-      state.lastBaseSig = typeof raw.lastBaseSig === 'string' ? raw.lastBaseSig : '';
-    }
+    state = sanitizeState(raw);
     return state;
+  }
+
+  /** 两个时间串里较新的那个（解析失败时按字符串比较兜底，空值最小） */
+  function newerStamp(a, b) {
+    const ta = Date.parse(a);
+    const tb = Date.parse(b);
+    if (Number.isFinite(ta) && Number.isFinite(tb)) return ta >= tb ? a : b;
+    if (Number.isFinite(ta)) return a;
+    if (Number.isFinite(tb)) return b;
+    return String(a || '') >= String(b || '') ? a : b;
+  }
+
+  /**
+   * 整表覆盖成就状态（备份恢复 / 覆盖恢复用）。
+   * 外部数据按 loadState 的清洗规则重建，null / 脏数据不抛异常。
+   * @param {object|null} raw
+   * @returns {object} 写入后的状态
+   */
+  function replaceState(raw) {
+    state = sanitizeState(raw);
+    saveState();
+    notifyChanged();
+    scheduleEvaluate();
+    return state;
+  }
+
+  /**
+   * 并集合并成就状态（合并恢复用）。
+   *   unlocked  只补缺失 id，已有解锁时间保留；
+   *   seen      取并集；
+   *   flags     只补缺失键；
+   *   lastEvalAt / lastBaseSig  取较新的非空值。
+   * null / 脏数据不抛异常。
+   * @param {object|null} raw
+   * @returns {object} 合并后的状态
+   */
+  function mergeState(raw) {
+    const incoming = sanitizeState(raw);
+    const st = loadState();
+
+    Object.keys(incoming.unlocked).forEach((id) => {
+      if (!st.unlocked[id]) st.unlocked[id] = incoming.unlocked[id];
+    });
+
+    const seen = new Set(st.seen);
+    incoming.seen.forEach(id => seen.add(id));
+    st.seen = Array.from(seen);
+
+    Object.keys(incoming.flags).forEach((key) => {
+      if (st.flags[key] == null) st.flags[key] = incoming.flags[key];
+    });
+
+    // lastEvalAt 与 lastBaseSig 成对使用：谁那次评估更新就整体采用谁，避免签名和时间错配
+    if (incoming.lastEvalAt
+      && newerStamp(incoming.lastEvalAt, st.lastEvalAt) === incoming.lastEvalAt
+      && incoming.lastEvalAt !== st.lastEvalAt) {
+      st.lastEvalAt = incoming.lastEvalAt;
+      if (incoming.lastBaseSig) st.lastBaseSig = incoming.lastBaseSig;
+    } else if (!st.lastBaseSig && incoming.lastBaseSig) {
+      st.lastBaseSig = incoming.lastBaseSig;
+    }
+
+    saveState();
+    notifyChanged();
+    scheduleEvaluate();
+    return st;
   }
 
   function saveState() {
@@ -738,6 +884,8 @@ const Achievements = (function () {
     unseenCount,
     markSeen,
     notifyBackup,
+    replaceState,
+    mergeState,
     reset,
     getState() {
       return loadState();

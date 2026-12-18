@@ -430,11 +430,9 @@ function testCompareModal(Page) {
   eq('切换后显隐互换',
     planPanel.style.display + ' / ' + reportPanel.style.display, 'none / block');
 
-  const cards = findAll(reportPanel, 'rm-card');
-  eq('汇总卡片数', cards.length, 3);
-  eq('卡片1 数值/标签', cards[0].textContent, '2对比文件对');
-  eq('卡片2 数值/标签', cards[1].textContent, '1新增');
-  eq('卡片3 数值/标签', cards[2].textContent, '1缺失');
+  // 文件层面的「对比文件对 / 新增 / 缺失」不再占卡片：这排数字只讲网点记录的变化
+  eq('无判别结果时不出卡片（文件对统计已移除）',
+    findAll(reportPanel, 'rm-card').length, 0);
 
   const sections = topSections(spec.body);
   eq('未选择时顶层只有完整报告一个分段', sections.length, 1);
@@ -638,7 +636,7 @@ function testIntelligentBlock(Page) {
   const noIntel = { intelligent: undefined, intelligentReportPath: null, intelligentReportText: '' };
   const legacy = compareReport(Page, Object.assign({}, base, noIntel), null);
   eq('无 intelligent 时顶层只剩完整报告', topSections(legacy.body).length, 1);
-  eq('无 intelligent 时只有 3 张概览卡', findAll(legacy.body, 'rm-card').length, 3);
+  eq('无 intelligent 时不出概览卡', findAll(legacy.body, 'rm-card').length, 0);
   check('无 intelligent 时副标题不提判别报告',
     !/智能判别报告/.test(legacy.subtitle), legacy.subtitle);
   const empty = compareReport(Page,

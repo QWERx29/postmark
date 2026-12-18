@@ -958,6 +958,7 @@
     const startBtn = $('btn-compare-start');
     const applyBtn = $('btn-compare-apply');
     const viewReportBtn = $('btn-compare-view-report');
+    const cleanupBtn = $('btn-compare-cleanup');
     const summaryEl = $('compare-summary');
     const summaryText = $('compare-summary-text');
 
@@ -1013,6 +1014,52 @@
       });
     });
 
+    // 「清理过期文件」：先预览，再确认删除。规则与主进程 output-clean.js 一致。
+    if (cleanupBtn) {
+      cleanupBtn.addEventListener('click', async () => {
+        if (activeJob) {
+          await Dialog.alert('已有作业正在运行，请先等待其结束或取消。');
+          return;
+        }
+        cleanupBtn.disabled = true;
+        try {
+          const preview = await requestOutputCleanup(false);
+          if (preview.total === 0) {
+            await Dialog.alert(
+              'output 目录下没有过期文件。\n\n' +
+              '当前保留：今天的报告与抓取数据，以及每类、每个来源最新的一份。'
+            );
+            return;
+          }
+          const ok = await Dialog.confirm(buildCleanupConfirmText(preview));
+          if (!ok) return;
+          const result = await requestOutputCleanup(true);
+          const failedText = result.failed && result.failed.length
+            ? `\n\n有 ${result.failed.length} 个文件删除失败：\n` +
+              result.failed.slice(0, 5).map((f) => `  ${f.name}（${f.error}）`).join('\n') +
+              (result.failed.length > 5 ? `\n  …等 ${result.failed.length} 个` : '')
+            : '';
+          appendLog(logEl, [
+            '',
+            `[清理] 已删除 output 下的 ${result.total} 个过期文件（${fmtBytes(result.bytes)}）。`,
+            ...Object.keys(result.categories || {}).map((k) =>
+              `[清理] ${result.categories[k].label} ${result.categories[k].count} 个`),
+          ]);
+          setStatus(statusEl,
+            `已清理 ${result.total} 个过期文件（${fmtBytes(result.bytes)}）`, '#00991A');
+          await Dialog.alert(
+            `已删除 ${result.total} 个过期文件，释放 ${fmtBytes(result.bytes)}。` +
+            `\n\n今天的文件与每类最新的文件均已保留。` + failedText
+          );
+        } catch (e) {
+          setStatus(statusEl, '清理失败: ' + e.message, '#d93025');
+          await Dialog.alert('清理过期文件失败：' + e.message);
+        } finally {
+          cleanupBtn.disabled = false;
+        }
+      });
+    }
+
     applyBtn.addEventListener('click', async () => {
       if (activeJob) {
         await Dialog.alert('已有作业正在运行，请先等待其结束或取消。');
@@ -1061,6 +1108,46 @@
     const p = result && result.plan;
     if (!p || !p.archiveTotal) return '';
     return ` | 归档 ${p.archiveTotal} 条（本次新增 ${p.archiveAdded}）`;
+  }
+
+  /** 字节数 → 人类可读文本 */
+  function fmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return v + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+    if (v < 1024 * 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
+    return (v / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+  }
+
+  /**
+   * 调用主进程的 output 清理接口。
+   * @param {boolean} apply false 只预览，true 真正删除
+   */
+  async function requestOutputCleanup(apply) {
+    const res = await fetch('/api/crawl/output-cleanup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apply: !!apply }),
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* 非 JSON 响应按 HTTP 错误处理 */ }
+    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    return data;
+  }
+
+  /** 清理确认框正文：列出将要删除的数量、体积与保留范围 */
+  function buildCleanupConfirmText(preview) {
+    const order = ['report', 'data', 'log'];
+    const cats = preview.categories || {};
+    const lines = order
+      .filter((k) => cats[k] && cats[k].count)
+      .map((k) => `  ${cats[k].label}：${cats[k].count} 个（${fmtBytes(cats[k].bytes)}）`);
+    return `output 目录下有 ${preview.total} 个过期文件，共 ${fmtBytes(preview.bytes)}：\n` +
+      lines.join('\n') +
+      `\n\n将保留：今天（${preview.today}）的全部文件，以及每类、每个来源最新的一份` +
+      `（今天 ${preview.keptToday} 个 / 各来源最新 ${preview.keptLatest} 个）。` +
+      `\n子目录（backup、_refstage 等）与其他文件不会动。` +
+      `\n\n删除后不可恢复，确定清理？`;
   }
 
   // ============================================================
@@ -1139,8 +1226,9 @@
   function renderCrossSummaryTable(container, result) {
     container.textContent = '';
     const table = document.createElement('table');
-    table.className = 'crawler-table rm-table';
+    table.className = 'crawler-table rm-table data-table';
 
+    const thead = document.createElement('thead');
     const head = document.createElement('tr');
     ['省份', '邮政', '邮管', '确定', '地址', '匹配率', '待确认', '邮政独有', '邮管独有'].forEach((t, i) => {
       const th = document.createElement('th');
@@ -1148,8 +1236,10 @@
       if (i > 0) th.style.textAlign = 'right';
       head.appendChild(th);
     });
-    table.appendChild(head);
+    thead.appendChild(head);
+    table.appendChild(thead);
 
+    const tbody = document.createElement('tbody');
     for (const s of result.summary) {
       const tr = document.createElement('tr');
       const cells = [
@@ -1166,7 +1256,7 @@
         if (i > 0) td.style.textAlign = 'right';
         tr.appendChild(td);
       });
-      table.appendChild(tr);
+      tbody.appendChild(tr);
     }
 
     if (result.summary.length > 1) {
@@ -1181,10 +1271,11 @@
         if (i > 0) td.style.textAlign = 'right';
         tr.appendChild(td);
       });
-      table.appendChild(tr);
+      tbody.appendChild(tr);
     }
+    table.appendChild(tbody);
 
-    // 与其它明细表同一套外观：圆角容器 + 表头吸顶 + 斑马纹
+    // 与其它明细表同一套外观：圆角容器 + .data-table 的表头吸顶 / 行悬停 / 分隔线
     const wrap = document.createElement('div');
     wrap.className = 'rm-table-wrap';
     wrap.appendChild(table);
@@ -1382,7 +1473,7 @@
     wrap.className = 'rm-table-wrap';
 
     const table = document.createElement('table');
-    table.className = 'crawler-table rm-table';
+    table.className = 'crawler-table rm-table data-table';
 
     const thead = document.createElement('thead');
     const hrow = document.createElement('tr');
@@ -2584,16 +2675,11 @@
     const box = document.createElement('div');
     const intelList = Array.isArray(result.intelligent) ? result.intelligent : [];
 
-    // 对比统计与各类变化合成一条数据带，不再拆成两组卡片
-    const cardItems = [
-      { label: '对比文件对', value: result.compared, color: '#28a745' },
-      { label: '新增', value: result.added, color: '#0d6efd' },
-      { label: '缺失', value: result.missing, color: '#fa8c16' },
-    ];
-    if (intelList.length) {
-      for (const it of intelligentCardItems(intelList)) cardItems.push(it);
-    }
-    box.appendChild(makeCards(cardItems));
+    // 只统计「网点记录」层面的变化。文件层面的对比对数 / 新增文件 / 缺失文件
+    // 不再占卡片：output、base 各有几个文件、哪边多出来已经在副标题和逐文件明细里，
+    // 混在这排数字里会被读成网点数的增减。
+    const cardItems = intelList.length ? intelligentCardItems(intelList) : [];
+    if (cardItems.length) box.appendChild(makeCards(cardItems));
 
     // ── 左栏选省、右栏看明细 ──
     const options = compareProvinceOptions(result);

@@ -14,9 +14,10 @@
  *   5. 若中间链接带有 03_XJS... 打印参数，再拆出打印日期 / 打印金额 / 当前图案过戳数。
  *   6. 若最终响应是图片，或页面里有一张机戳图片，转成 data URL 一并返回；
  *      不落盘、不缓存，每次查询重新获取。
- *   7. 另支持 m.hzrxsm.com/?code=...：解析 code 后请求其 8005 接口，
- *      返回接口原始 JSON、机戳字段和图片；不依赖页面 localStorage 里的 FmAuth 头。
- *      新码用 I + 21位宣传图 + 5位面额 + 14位时间定位；Re 码保留原有字段并补充流水号 / 宣传图名称 / 面额。
+ *   7. 另支持 m.hzrxsm.com 扫码链接：
+ *      宣传图模式（/?code=）请求 GetBackImage，返回底图 + 宣传图记录、字段和图片；
+ *      普通模式（/c/?code=）请求 GetAntiFake，只有 FT0001 底图记录，宣传图名称返回「无」，
+ *      流水号和面额暂为空。两者都不依赖页面 localStorage 里的 FmAuth 头。
  *
  * 与 Python 版的差异：
  *   - 使用 Node 内置 http/https，不依赖 requests；
@@ -1272,9 +1273,73 @@ function buildHzrxsmFields(config, payload) {
 }
 
 /**
- * m.hzrxsm.com 链接：页面本身只返回空壳 HTML，数据由页面 JS 请求
- * http://m.hzrxsm.com:8005/api/PYZ/GetBackImage?ID=<code> 得到。
- * 这里直接请求该接口，不传页面 localStorage 里的 FmAuth，返回原始 JSON + 解析字段 + 图片。
+ * 普通模式（/c/?code=）的 code 结构：
+ *   8位文件组编号 + 10位验证码 + 12位数字字段 + 21位 Re 底图文件编号（含 Re 共 23 位）
+ * 同样不按总长度切，直接以结尾的 Re + 21 位数字为锚点往前推。
+ */
+function parseHzrxsmPlainCode(code) {
+  const text = String(code || '').trim();
+  const match = /Re(\d{21})$/.exec(text);
+  if (!match) return null;
+
+  const maskNum = match[0];
+  const head = text.slice(0, match.index);
+  if (head.length < 30) return null;
+
+  return {
+    deviceNum: head.slice(0, 8),
+    acCode: head.slice(8, 18),
+    countDigits: head.slice(18, 30),
+    maskNum,
+  };
+}
+
+/** 普通模式只有 FT0001（底图）记录，按 Re 文件编号精确匹配 */
+function pickHzrxsmPlainRecord(payload, maskNum) {
+  const list = Array.isArray(payload && payload.data) ? payload.data : [];
+  const wanted = String(maskNum || '');
+
+  return (
+    list.find((item) => item &&
+      String(item.File_Number || '') === wanted &&
+      item.FileType_Number === 'FT0001') ||
+    list.find((item) => item && String(item.File_Number || '') === wanted) ||
+    list.find((item) => item && item.FileType_Number === 'FT0001') ||
+    list[0] ||
+    null
+  );
+}
+
+/**
+ * 普通模式字段：没有宣传图，宣传图名称固定「无」；
+ * 流水号和面额暂不解析，返回空值；未知字段（12 位数字段等）不输出。
+ */
+function buildHzrxsmPlainFields(config, payload) {
+  if (!config || !payload || payload.code !== 0) return null;
+
+  const record = pickHzrxsmPlainRecord(payload, config.maskNum);
+  if (!record) return null;
+
+  return [
+    { key: 'headerNo', label: '邮资机编号', value: config.deviceNum },
+    {
+      key: 'stampNo',
+      label: '邮资机表头',
+      value: `${record.FileCode || ''}/${record.Alias || ''}`,
+    },
+    { key: 'verifyCode', label: '验证码', value: config.acCode },
+    { key: 'promoNo', label: '宣传戳编号', value: '' },
+    { key: 'serialNo', label: '流水号', value: '' },
+    { key: 'promoName', label: '宣传图名称', value: '无' },
+    { key: 'amount', label: '面额', value: '' },
+  ];
+}
+
+/**
+ * m.hzrxsm.com 链接：页面本身只返回空壳 HTML，数据由页面 JS 请求 8005 接口。
+ *   - 宣传图模式（/?code=）走 GetBackImage，返回底图 + 宣传图两条记录和图片；
+ *   - 普通模式（/c/?code=）走 GetAntiFake，只有一条 FT0001 底图记录，没有宣传图。
+ * 两种都不传页面 localStorage 里的 FmAuth，返回原始 JSON + 解析字段（+ 图片）。
  */
 async function parseHzrxsmLink(originalUrl) {
   let parts;
@@ -1295,13 +1360,15 @@ async function parseHzrxsmLink(originalUrl) {
   const code = (parts.searchParams.get('code') || '').trim();
   if (!code) throw new UprinsError('链接缺少 code 参数', 400);
 
-  // code 格式不认识也照常请求接口：用户要的是请求结果，字段解析能算则算
-  const config = parseHzrxsmCode(code);
+  // 路径以 /c 结尾即普通模式；其余（含 /）仍按宣传图模式处理
+  const path = (parts.pathname || '').replace(/\/+$/, '').toLowerCase();
+  const isPlainMode = path.endsWith('/c');
 
   const apiBase = parts.protocol === 'https:'
     ? `https://${HZRXSM_API_HOST}:${HZRXSM_API_PORT}/api`
     : `http://${HZRXSM_API_HOST}:${HZRXSM_API_PORT}/api`;
-  const apiUrl = `${apiBase}/PYZ/GetBackImage?ID=${encodeURIComponent(code)}`;
+  const apiName = isPlainMode ? 'GetAntiFake' : 'GetBackImage';
+  const apiUrl = `${apiBase}/PYZ/${apiName}?ID=${encodeURIComponent(code)}`;
 
   let response;
   try {
@@ -1327,8 +1394,15 @@ async function parseHzrxsmLink(originalUrl) {
     // 接口不是 JSON 时保留原始文本，仍然按 uprins 的形式返回
   }
 
-  const fields = payload ? buildHzrxsmFields(config, payload) : null;
-  const image = payload && payload.msg
+  let fields = null;
+  if (payload) {
+    fields = isPlainMode
+      ? buildHzrxsmPlainFields(parseHzrxsmPlainCode(code), payload)
+      : buildHzrxsmFields(parseHzrxsmCode(code), payload);
+  }
+
+  // 普通模式没有宣传图，也没有可展示的机戳图片
+  const image = !isPlainMode && payload && payload.msg
     ? await safeFetchHzrxsmImage(payload.msg, originalUrl)
     : null;
 
@@ -1472,6 +1546,7 @@ module.exports = {
   findMachineStampToken,
   parseHzrxsmLink,
   parseHzrxsmCode,
+  parseHzrxsmPlainCode,
   detectImageMime,
   decodeHtml,
   MACHINE_STAMP_FIELDS,

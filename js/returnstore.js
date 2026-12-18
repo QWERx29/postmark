@@ -31,6 +31,8 @@
  */
 
 const RETURN_STORE_KEY = 'postmark_return_items';
+/** 回收站：软删除的国际退信（保留 30 天，可恢复） */
+const RETURN_TRASH_KEY = 'postmark_trash_returns';
 
 const ReturnStore = {
 
@@ -328,10 +330,20 @@ const ReturnStore = {
     return list[idx];
   },
 
+  /** 删除记录（先移入回收站，30 天内可在「数据安全 → 回收站」恢复） */
   remove(id) {
     const list = this._load();
     const idx = list.findIndex(r => r.id === id);
     if (idx === -1) return false;
+    const rec = list[idx];
+    // 先移入回收站：删错了 30 天内还能从「数据安全 → 回收站」恢复
+    if (this._trashBin) {
+      try {
+        this._trashBin.add(rec);
+      } catch (e) {
+        console.warn('[ReturnStore] 记录未能写入回收站:', e);
+      }
+    }
     list.splice(idx, 1);
     this._save(list);
     this._notifyChange();
@@ -370,3 +382,8 @@ const ReturnStore = {
     });
   },
 };
+
+// 回收站：getTrash / trashCount / restore / purgeTrash / emptyTrash / replaceTrash
+if (typeof attachTrash === 'function') {
+  attachTrash(ReturnStore, { key: RETURN_TRASH_KEY, name: 'ReturnStore' });
+}

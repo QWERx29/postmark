@@ -636,6 +636,189 @@ const AmapMap = (function () {
     return name;
   }
 
+  // ============================================================
+  // 路线规划：一段路 + 一种方式 → 统一的步骤列表
+  // ------------------------------------------------------------
+  // 高德四种方式的返回结构互不相同，这里统一成
+  //   { ok, minutes, distance, cost, segments:[{ kind, line, from, to, stops, minutes, distance, first, last, text }] }
+  // 失败返回 { ok:false, message }，由调用方决定是否退回估算。
+  // 注意：公交规划必须带 city，跨城段会失败。
+  // ============================================================
+  const ROUTE_PLUGINS = {
+    transit: 'AMap.Transfer',
+    drive: 'AMap.Driving',
+    walk: 'AMap.Walking',
+    bike: 'AMap.Riding',
+  };
+  const ROUTE_KINDS = {
+    WALK: '步行', BUS: '公交', SUBWAY: '地铁', RAILWAY: '铁路', TAXI: '出租', DRIVE: '驾车', RIDE: '骑行',
+  };
+  const ROUTE_TIMEOUT = 20000;
+  const ROUTE_STEP_LIMIT = 14;
+
+  /** 高德给的首末班是 "0600" 这种紧凑写法 */
+  function compactClock(value) {
+    const digits = String(value == null ? '' : value).replace(/\D/g, '');
+    if (digits.length < 4) return '';
+    return `${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+  }
+
+  function secondsToMinutes(seconds) {
+    const n = Number(seconds);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.max(0, Math.round(n / 60));
+  }
+
+  /** 公交/步行混合方案：segments 里每段可能是步行、公交、地铁、铁路 */
+  function segmentsOfTransfer(plan) {
+    return (plan.segments || []).map((seg) => {
+      const transit = seg.transit || {};
+      const line = (transit.lines && transit.lines[0]) || transit.line || null;
+      const code = String(seg.transit_mode || (seg.walking ? 'WALK' : '')).toUpperCase();
+      const kind = ROUTE_KINDS[code] || (code ? code : '路段');
+      const out = {
+        kind,
+        line: String((line && line.name) || ''),
+        from: String((transit.on_station && transit.on_station.name) || ''),
+        to: String((transit.off_station && transit.off_station.name) || ''),
+        stops: Number(transit.via_num) || 0,
+        minutes: secondsToMinutes(seg.time),
+        distance: Number(seg.distance) || 0,
+        first: compactClock(line && line.stime),
+        last: compactClock(line && line.etime),
+        text: '',
+      };
+      if (code === 'WALK' || code === 'TAXI') {
+        out.line = '';
+        out.from = '';
+        out.to = '';
+      }
+      return out;
+    }).filter((seg) => seg.minutes != null || seg.distance || seg.line);
+  }
+
+  /** 驾车 / 步行 / 骑行：routes[0] 里是一串动作 */
+  function segmentsOfRoute(route, label) {
+    const steps = route.steps || route.rides || [];
+    return steps.slice(0, ROUTE_STEP_LIMIT).map((step) => ({
+      kind: label,
+      line: '',
+      from: '',
+      to: '',
+      stops: 0,
+      minutes: secondsToMinutes(step.time),
+      distance: Number(step.distance) || 0,
+      first: '',
+      last: '',
+      text: String(step.instruction || '').trim(),
+    }));
+  }
+
+  /**
+   * 规划一段路。
+   * @param {{latitude:number, longitude:number, city?:string}} from
+   * @param {{latitude:number, longitude:number, city?:string}} to
+   * @param {'walk'|'bike'|'transit'|'drive'} mode
+   * @param {{city?:string}} [options] 公交规划用哪个城市（缺省取 from.city）
+   * @returns {Promise<{ok:boolean, message?:string, minutes?:number, distance?:number, cost?:number, segments?:Array}>}
+   */
+  function planRoute(from, to, mode, options) {
+    const plugin = ROUTE_PLUGINS[mode];
+    if (!plugin) return Promise.resolve({ ok: false, message: '不支持的交通方式。' });
+    if (!from || !to) return Promise.resolve({ ok: false, message: '缺少起点或终点。' });
+
+    return (async () => {
+      const ready = await ensureService();
+      if (!ready.ok) return ready;
+
+      const fromPos = { lng: Number(from.longitude), lat: Number(from.latitude) };
+      const toPos = { lng: Number(to.longitude), lat: Number(to.latitude) };
+      if (!Number.isFinite(fromPos.lng) || !Number.isFinite(fromPos.lat)
+        || !Number.isFinite(toPos.lng) || !Number.isFinite(toPos.lat)) {
+        return { ok: false, message: '这一段缺坐标，没法规划。' };
+      }
+
+      try {
+        await ensurePlugins([plugin]);
+      } catch (e) {
+        return { ok: false, message: String((e && e.message) || e) };
+      }
+
+      let service = null;
+      try {
+        if (mode === 'transit') {
+          const city = String((options && options.city) || from.city || '').trim();
+          if (!city) return { ok: false, message: '公交规划需要城市名，请先选好范围。' };
+          const policy = Number(options && options.policy);
+          service = new window.AMap.Transfer({
+            city,
+            policy: Number.isFinite(policy) ? policy : 0,
+            nightflag: true,
+          });
+        } else if (mode === 'drive') {
+          service = new window.AMap.Driving({ policy: 0, extensions: 'base' });
+        } else if (mode === 'bike') {
+          service = new window.AMap.Riding({});
+        } else {
+          service = new window.AMap.Walking({});
+        }
+      } catch (e) {
+        return { ok: false, message: `高德路线规划初始化失败：${String((e && e.message) || e)}` };
+      }
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        };
+        const timer = setTimeout(() => finish({ ok: false, message: '高德路线规划超时' }), ROUTE_TIMEOUT);
+
+        try {
+          service.search([fromPos.lng, fromPos.lat], [toPos.lng, toPos.lat], (status, result) => {
+            if (status !== 'complete') {
+              finish({ ok: false, message: serviceErrorText(result, '高德路线规划失败') });
+              return;
+            }
+            if (mode === 'transit') {
+              const plan = result && result.plans && result.plans[0];
+              if (!plan) {
+                finish({ ok: false, message: '没有可用的公交方案。' });
+                return;
+              }
+              finish({
+                ok: true,
+                minutes: secondsToMinutes(plan.time),
+                distance: Number(plan.distance) || 0,
+                cost: Number(plan.cost) || 0,
+                segments: segmentsOfTransfer(plan),
+              });
+              return;
+            }
+            const route = result && result.routes && result.routes[0];
+            if (!route) {
+              finish({ ok: false, message: '没有可用的路线方案。' });
+              return;
+            }
+            finish({
+              ok: true,
+              minutes: secondsToMinutes(route.time),
+              distance: Number(route.distance) || 0,
+              cost: 0,
+              segments: segmentsOfRoute(route, ROUTE_KINDS[{
+                walk: 'WALK', bike: 'RIDE', drive: 'DRIVE',
+              }[mode]] || '路段'),
+            });
+          });
+        } catch (e) {
+          finish({ ok: false, message: `高德路线规划出错：${String((e && e.message) || e)}` });
+        }
+      });
+    })();
+  }
+
   /**
    * 用记录里的省 / 市 / 区县 + 网点名称，在高德找候选坐标。
    * 只返回候选，不写记录；坐标是 GCJ-02，与 11185 同基准。
@@ -1396,7 +1579,9 @@ const AmapMap = (function () {
     openSettings,
     ensureService,
     suggestKeyword,
+    searchPoi,
     searchPostOffice,
+    planRoute,
     mount,
     update,
     resize,

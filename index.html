@@ -27,6 +27,7 @@
 <!-- JsBarcode for barcode generation (本地) -->
 <script src="node_modules/jsbarcode/dist/JsBarcode.all.min.js"></script>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/components.css">
 </head>
 <body>
 
@@ -39,9 +40,6 @@
       <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <h1><span class="icon">✉</span> 新一代集邮管理系统</h1>
-    <div id="breadcrumb">
-      <span class="crumb" data-level="nation">全国</span>
-    </div>
   </div>
   <div class="header-right">
     <button type="button" id="btn-global-search" class="header-search" title="全局搜索（Ctrl+K）" aria-label="全局搜索">
@@ -60,117 +58,155 @@
 </div>
 
 <div id="app-body">
-  <!-- ===== 侧边栏导航（可折叠） ===== -->
+  <!-- ===== 侧边栏导航：纯文字，分组可折叠 =====
+       点分组标题展开 / 收起，展开状态记在 localStorage 里，切换页面不会
+       把子项收回去。新增页面放进对应分组，不要再加分组层级。 -->
   <aside id="sidebar" aria-label="主导航">
-    <nav class="nav-group nav-group-top">
-      <button type="button" class="nav-item" id="btn-show-overview" data-page="overview">
+    <nav class="side-nav">
+      <button type="button" class="nav-item nav-item-top" id="btn-show-overview" data-page="overview">
         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 6.5l6-2.5 6 2.5 6-2.5v14l-6 2.5-6-2.5-6 2.5z"/><path d="M9 4v14M15 6.5v14"/></svg>
-        <span>总览</span>
+        <span class="nav-label">总览</span>
+        <span class="nav-short">总览</span>
       </button>
+
+      <div class="nav-group">
+        <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-records">
+          <svg class="nav-ico nav-group-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 001 1h12a1 1 0 001-1V8"/><path d="M10 12.5h4"/></svg>
+          <span class="nav-group-label">收藏记录</span>
+          <span class="nav-group-short">记录</span>
+          <svg class="nav-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="nav-group-body" id="nav-group-records">
+          <button type="button" class="nav-item" id="btn-show-records" data-page="records">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+            <span>全部记录</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-meter" data-page="meter">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6.5 9.5h6.5M6.5 14.5h4"/><path d="M16.5 5v14"/></svg>
+            <span>邮资机戳</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-gallery" data-page="gallery">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.7" cy="9.4" r="1.5"/><path d="M3.4 17.6l4.9-4.9 3.4 3.4 2.6-2.6 5.9 5.9"/></svg>
+            <span>邮戳图片</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-mail">
+          <svg class="nav-ico nav-group-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
+          <span class="nav-group-label">邮件与求戳</span>
+          <span class="nav-group-short">邮件</span>
+          <svg class="nav-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="nav-group-body" id="nav-group-mail">
+          <button type="button" class="nav-item" id="btn-show-wishlist" data-page="wishlist" title="要去信求戳的邮局">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
+            <span>愿望清单</span>
+            <span class="nav-dot" id="wish-nav-badge" hidden title="求戳超期条数">0</span>
+          </button>
+          <button type="button" class="nav-item" data-page="mail-return" data-label="国际退信">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
+            <span>国际退信</span>
+          </button>
+          <button type="button" class="nav-item" data-page="mail" data-label="收发邮件"
+                  title="待发 / 在途 / 妥收 三个状态在同一页用标签切换">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3.5 8h13M13 4.5L16.5 8 13 11.5"/><path d="M20.5 16h-13M11 12.5L7.5 16 11 19.5"/></svg>
+            <span>收发邮件</span>
+          </button>
+          <button type="button" class="nav-item" data-page="mail-query" data-label="查询">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M4 5h16l-6.2 7.2V19l-3.6 1.7v-8.5L4 5z"/></svg>
+            <span>查询</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-postal">
+          <svg class="nav-ico nav-group-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 4 5.7 4 9s-1.5 6.3-4 9c-2.5-2.7-4-5.7-4-9s1.5-6.3 4-9z"/></svg>
+          <span class="nav-group-label">网点参考</span>
+          <span class="nav-group-short">网点</span>
+          <svg class="nav-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="nav-group-body" id="nav-group-postal">
+          <button type="button" class="nav-item" id="btn-show-po-search" data-page="po-search">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-3.9-3.9"/></svg>
+            <span>网点检索</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-crawler" data-page="crawler">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.2-4.2M12 15l4.2-4.2M4 20h16"/></svg>
+            <span>数据抓取</span>
+          </button>
+          <button type="button" class="nav-item nav-parent" id="btn-toggle-postal"
+                  aria-expanded="false" aria-controls="postal-subnav">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 4 5.7 4 9s-1.5 6.3-4 9c-2.5-2.7-4-5.7-4-9s1.5-6.3 4-9z"/></svg>
+            <span>港澳台网点</span>
+            <svg class="nav-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <div class="nav-sub-group" id="postal-subnav" hidden>
+            <button type="button" class="nav-item nav-sub-item" id="btn-show-postal-search" data-page="postal-search">
+              <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-3.9-3.9"/></svg>
+              <span>网点查询</span>
+            </button>
+            <button type="button" class="nav-item nav-sub-item" id="btn-show-postal-crawler" data-page="postal-crawler">
+              <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.2-4.2M12 15l4.2-4.2M4 20h16"/></svg>
+              <span>数据抓取</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-group-tools">
+          <svg class="nav-ico nav-group-ico" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20v-7M11 20V6M16 20v-4M21 20V9"/></svg>
+          <span class="nav-group-label">分析与工具</span>
+          <span class="nav-group-short">分析</span>
+          <svg class="nav-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="nav-group-body" id="nav-group-tools">
+          <button type="button" class="nav-item" id="btn-show-statistics" data-page="statistics">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20v-7M11 20V6M16 20v-4M21 20V9"/></svg>
+            <span>统计</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-office-map" data-page="office-map">
+            <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            <span>网点分布</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-trip" data-page="trip">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a4 4 0 000-8h-2a4 4 0 010-8"/></svg>
+            <span>行程规划</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-achievements" data-page="achievements">
+            <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.4 14.2L7 21l5-2.6 5 2.6-1.4-6.8"/></svg>
+            <span>成就</span>
+            <span class="nav-dot" id="achievements-dot" hidden>0</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-tools" data-page="tools">
+            <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12.5" rx="2"/><path d="M9 7.5v-2a2 2 0 012-2h2a2 2 0 012 2v2"/><path d="M3 12.5h18"/></svg>
+            <span>工具箱</span>
+          </button>
+        </div>
+      </div>
     </nav>
 
-    <nav class="nav-group">
-      <div class="nav-group-title">数据管理</div>
-      <button type="button" class="nav-item" id="btn-show-records" data-page="records">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
-        <span>全部记录</span>
-      </button>
-      <button type="button" class="nav-item" id="btn-show-wishlist" data-page="wishlist" title="要去信求戳的邮局">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
-        <span>愿望清单</span>
-      </button>
-      <button type="button" class="nav-item" id="btn-show-po-search" data-page="po-search">
-        <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-3.9-3.9"/></svg>
-        <span>网点检索</span>
-      </button>
-      <button type="button" class="nav-item" id="btn-show-crawler" data-page="crawler">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.2-4.2M12 15l4.2-4.2M4 20h16"/></svg>
-        <span>数据抓取</span>
-      </button>
-      <button type="button" class="nav-item nav-parent" id="btn-toggle-postal"
-              aria-expanded="false" aria-controls="postal-subnav">
-        <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 4 5.7 4 9s-1.5 6.3-4 9c-2.5-2.7-4-5.7-4-9s1.5-6.3 4-9z"/></svg>
-        <span>港澳台网点</span>
-        <svg class="nav-caret" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-      </button>
-      <div class="nav-sub-group" id="postal-subnav" hidden>
-        <button type="button" class="nav-item nav-sub-item" id="btn-show-postal-search" data-page="postal-search">
-          <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-3.9-3.9"/></svg>
-          <span>网点查询</span>
-        </button>
-        <button type="button" class="nav-item nav-sub-item" id="btn-show-postal-crawler" data-page="postal-crawler">
-          <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.2-4.2M12 15l4.2-4.2M4 20h16"/></svg>
-          <span>数据抓取</span>
-        </button>
-      </div>
-      <button type="button" class="nav-item" id="btn-show-meter" data-page="meter">
-        <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6.5 9.5h6.5M6.5 14.5h4"/><path d="M16.5 5v14"/></svg>
-        <span>邮资机戳</span>
-      </button>
-      <button type="button" class="nav-item" id="btn-show-gallery" data-page="gallery">
-        <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.7" cy="9.4" r="1.5"/><path d="M3.4 17.6l4.9-4.9 3.4 3.4 2.6-2.6 5.9 5.9"/></svg>
-        <span>邮戳图片</span>
-      </button>
+    <div class="side-sp"></div>
+
+    <div class="side-foot">
       <button type="button" class="nav-item" id="btn-show-maintenance" data-page="maintenance">
         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9.5-4.1-1.9-7-5.2-7-9.5V6l7-3z"/><path d="M9 12.2l2.1 2.1 4-4.3"/></svg>
-        <span>数据安全</span>
+        <span class="nav-label">数据安全</span>
+        <span class="nav-short">安全</span>
       </button>
-    </nav>
-
-    <nav class="nav-group">
-      <div class="nav-group-title">邮件管理</div>
-      <button type="button" class="nav-item" data-page="mail-return" data-label="国际退信">
-        <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
-        <span>国际退信</span>
-      </button>
-      <button type="button" class="nav-item" data-page="mail-pending" data-label="待发">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M20.5 3.5L3.5 10.2l6.6 2.7 2.7 6.6 7.7-16z"/><path d="M10.1 12.9l4.2-4.2"/></svg>
-        <span>待发</span>
-      </button>
-      <button type="button" class="nav-item" data-page="mail-transit" data-label="在途">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 7h11v9H3z"/><path d="M14 10h3.6l3.4 3.3V16h-7z"/><circle cx="7" cy="18.2" r="1.7"/><circle cx="17.4" cy="18.2" r="1.7"/></svg>
-        <span>在途</span>
-      </button>
-      <button type="button" class="nav-item" data-page="mail-delivered" data-label="妥收">
-        <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.4l2.6 2.6 5-5.4"/></svg>
-        <span>妥收</span>
-      </button>
-      <button type="button" class="nav-item" data-page="mail-query" data-label="查询">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M4 5h16l-6.2 7.2V19l-3.6 1.7v-8.5L4 5z"/></svg>
-        <span>查询</span>
-      </button>
-    </nav>
-
-    <nav class="nav-group">
-      <button type="button" class="nav-item nav-item-top" id="btn-show-tools" data-page="tools">
-        <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12.5" rx="2"/><path d="M9 7.5v-2a2 2 0 012-2h2a2 2 0 012 2v2"/><path d="M3 12.5h18"/></svg>
-        <span>工具箱</span>
-      </button>
-      <button type="button" class="nav-item nav-item-top" id="btn-show-office-map" data-page="office-map" title="网点分布">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
-        <span>网点分布</span>
-      </button>
-      <button type="button" class="nav-item nav-item-top" id="btn-show-statistics" data-page="statistics" title="统计">
-        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20v-7M11 20V6M16 20v-4M21 20V9"/></svg>
-        <span>统计</span>
-      </button>
-      <button type="button" class="nav-item nav-item-top" id="btn-show-achievements" data-page="achievements" title="成就">
-        <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.4 14.2L7 21l5-2.6 5 2.6-1.4-6.8"/></svg>
-        <span>成就</span>
-        <span class="nav-dot" id="achievements-dot" hidden>0</span>
-      </button>
-    </nav>
-
-    <div class="sidebar-foot">
       <button type="button" class="nav-item" id="btn-show-about" data-page="about" title="关于本应用">
         <svg class="nav-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01"/></svg>
-        <span>关于</span>
+        <span class="nav-label">关于</span>
+        <span class="nav-short">关于</span>
       </button>
       <button type="button" class="nav-item" id="btn-refresh" title="刷新地图与统计">
         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 11-2.5-6"/><path d="M21 4v5h-5"/></svg>
-        <span>刷新</span>
+        <span class="nav-label">刷新</span>
+        <span class="nav-short">刷新</span>
       </button>
-      <span id="update-time" title="参考库最后一次刷新的时间">数据更新: —</span>
     </div>
   </aside>
 
@@ -191,27 +227,27 @@
 
 <div id="main-container">
   <div id="overview">
-    <div class="ov-item">
+    <div class="ov-item is-clickable" data-ov="records" role="button" tabindex="0" title="在「全部记录」中查看全部日戳">
       <span class="ov-label">收集日戳</span>
       <span class="ov-value" id="ov-stamps">0</span>
     </div>
-    <div class="ov-item">
+    <div class="ov-item is-clickable" data-ov="province" role="button" tabindex="0" title="按省汇总，点击查看每省多少条记录">
       <span class="ov-label">覆盖省级</span>
       <span class="ov-value" id="ov-provinces">0</span>
     </div>
-    <div class="ov-item">
+    <div class="ov-item is-clickable" data-ov="city" role="button" tabindex="0" title="按市汇总，点击查看每市多少条记录">
       <span class="ov-label">覆盖地级</span>
       <span class="ov-value" id="ov-cities">0</span>
     </div>
-    <div class="ov-item">
+    <div class="ov-item is-clickable" data-ov="district" role="button" tabindex="0" title="按县汇总，点击查看每县多少条记录">
       <span class="ov-label">覆盖县级</span>
       <span class="ov-value" id="ov-districts">0</span>
     </div>
   </div>
   <div class="stats-section" id="ranking-section">
-    <h3>省份排名</h3>
+    <div class="section-head"><h3>省份排名</h3></div>
     <div id="stats-table-wrapper">
-      <table id="stats-table">
+      <table id="stats-table" class="data-table">
         <thead>
           <tr>
             <th>#</th>
@@ -234,7 +270,7 @@
   </div>
   <div id="stats-panel">
     <div class="stats-section">
-      <h3>采集日历</h3>
+      <div class="section-head"><h3>采集日历</h3></div>
       <div id="stats-heatmap"></div>
     </div>
   </div>
@@ -396,7 +432,7 @@
           <div id="f-photo-list" class="photo-list"></div>
           <div class="photo-actions">
             <button type="button" id="f-photo-add" class="btn-small">+ 上传图片</button>
-            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存。</span>
+            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选或拖入文件，Ctrl+V 粘贴截图，拖动缩略图调整顺序，上传后自动保存。</span>
           </div>
           <input type="file" id="f-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
         </div>
@@ -420,83 +456,80 @@
 
 <!-- ===== 记录列表页面 (独立页面) ===== -->
 <div id="records-page" style="display:none;">
-  <div id="records-header">
+  <div id="records-header" class="page-head">
     <h2>日戳记录列表</h2>
-    <div id="records-toolbar">
-      <span id="records-count">共 0 条记录</span>
-      <select id="f-records-province" class="form-select">
-        <option value="">全部省份</option>
-      </select>
-      <select id="f-records-city" class="form-select" disabled>
-        <option value="">全部城市</option>
-      </select>
-      <select id="f-records-district" class="form-select" disabled>
-        <option value="">全部区县</option>
-      </select>
-      <input type="text" id="f-records-search" class="form-input" placeholder="搜索邮局 / 机构号 / 邮编 / 备注 / 戳号 / 邮资机..." autocomplete="off">
-      <select id="f-records-sort" class="form-select" title="排序方式">
-        <option value="created">录入时间</option>
-        <option value="cancel">盖销日期</option>
-        <option value="office">邮局名称</option>
-        <option value="inst">机构号</option>
-      </select>
-      <button type="button" id="btn-records-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
-      <button type="button" id="btn-records-advanced" class="btn-small" title="按状态 / 照片 / 机戳 / 日期范围筛选">高级筛选</button>
-      <span id="records-filter-badge" class="records-filter-badge" hidden>0</span>
-      <button type="button" id="btn-records-filter-clear" class="btn-small" hidden>清除筛选</button>
+    <div class="page-head-actions">
+      <button id="btn-records-back" class="btn-secondary">← 返回</button>
     </div>
+  </div>
+  <div id="records-toolbar" class="toolbar-row toolbar-row-single">
+    <select id="f-records-province" class="form-select">
+      <option value="">全部省份</option>
+    </select>
+    <select id="f-records-city" class="form-select" disabled>
+      <option value="">全部城市</option>
+    </select>
+    <select id="f-records-district" class="form-select" disabled>
+      <option value="">全部区县</option>
+    </select>
+    <input type="text" id="f-records-search" class="form-input" placeholder="搜索邮局 / 机构号 / 邮编 / 备注 / 戳号 / 邮资机..." autocomplete="off">
+    <select id="f-records-sort" class="form-select" title="排序方式">
+      <option value="created">录入时间</option>
+      <option value="cancel">盖销日期</option>
+      <option value="office">邮局名称</option>
+      <option value="inst">机构号</option>
+    </select>
+    <button type="button" id="btn-records-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
+    <button type="button" id="btn-records-advanced" class="btn-small" title="按状态 / 照片 / 机戳 / 日期范围筛选，可切换列表汇总">高级筛选</button>
+    <span id="records-filter-badge" class="records-filter-badge" hidden>0</span>
+    <button type="button" id="btn-records-filter-clear" class="btn-small" hidden>清除筛选</button>
     <div id="records-actions">
       <span id="batch-bar" style="display:none;">
         ✓ 已选 <strong id="batch-count">0</strong> 条
         <button id="btn-batch-edit" class="btn-small">批量编辑</button>
         <button id="btn-batch-delete" class="btn-small btn-danger">批量删除</button>
       </span>
-      <button id="btn-data-io" class="btn-small" title="导出选中 / 当前筛选结果，或导入 JSON / Excel">导入 / 导出</button>
       <input type="file" id="f-import-file" accept=".json" style="display:none">
       <input type="file" id="f-import-excel-file" accept=".xlsx,.xls" style="display:none">
+      <button id="btn-data-io" class="btn-small" title="导出选中 / 当前筛选结果，或导入 JSON / Excel">导入 / 导出</button>
       <button id="btn-clear-records" class="btn-small btn-danger" title="清空所有记录">清空</button>
-      <button id="btn-records-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
   <div id="records-pager" class="records-pager" hidden>
     <span id="records-pager-info"></span>
     <div class="records-pager-actions">
-      <button type="button" id="btn-records-prev" class="btn-small" title="上一页">← 上一页</button>
-      <button type="button" id="btn-records-next" class="btn-small" title="下一页">下一页 →</button>
+      <button type="button" id="btn-records-prev" class="btn-small" title="上一页（←）">← 上一页</button>
+      <button type="button" id="btn-records-next" class="btn-small" title="下一页（→）">下一页 →</button>
     </div>
   </div>
   <div id="records-table-wrapper">
-    <table id="records-table">
+    <table id="records-table" class="data-table">
+      <colgroup>
+        <col style="width:32px;">
+        <col style="width:110px;">
+        <col style="width:150px;">
+        <col style="width:150px;">
+        <col style="width:150px;">
+        <col>
+        <col style="width:140px;">
+        <col style="width:140px;">
+        <col style="width:150px;">
+      </colgroup>
       <thead>
         <tr>
-          <th style="width:32px;"><input type="checkbox" id="select-all" title="全选/取消"></th>
-          <th style="width:110px;">机构号</th>
-          <th style="width:150px;">省</th>
-          <th style="width:150px;">市</th>
-          <th style="width:150px;">县</th>
+          <th><input type="checkbox" id="select-all" title="全选/取消"></th>
+          <th>机构号</th>
+          <th>省</th>
+          <th>市</th>
+          <th>县</th>
           <th>邮局名称</th>
-          <th style="width:140px;">盖销日期</th>
-          <th style="width:140px;">戳号</th>
-          <th style="width:150px;">操作</th>
+          <th>盖销日期</th>
+          <th>戳号</th>
+          <th>操作</th>
         </tr>
       </thead>
+      <tbody id="records-tbody"></tbody>
     </table>
-    <div id="records-tbody-scroll">
-      <table id="records-table-body">
-        <colgroup>
-          <col style="width:32px;">
-          <col style="width:110px;">
-          <col style="width:150px;">
-          <col style="width:150px;">
-          <col style="width:150px;">
-          <col>
-          <col style="width:140px;">
-          <col style="width:140px;">
-          <col style="width:150px;">
-        </colgroup>
-        <tbody id="records-tbody"></tbody>
-      </table>
-    </div>
   </div>
 </div>
 
@@ -599,6 +632,17 @@
         <label class="checkbox-label"><input type="checkbox" id="rf-has-scenic"> 只看有风景 / 文化日戳的记录</label>
       </div>
 
+      <div class="form-group">
+        <label for="rf-group">列表汇总</label>
+        <select id="rf-group" class="form-select" title="把筛选结果按省 / 市 / 县汇总；点击汇总行查看明细">
+          <option value="">不分组（逐条列出）</option>
+          <option value="province">按省汇总</option>
+          <option value="city">按市汇总</option>
+          <option value="district">按县汇总</option>
+        </select>
+      </div>
+      <p class="maint-hint">汇总只改变列表的显示方式，不改变筛选条件；点汇总行会按该组的省 / 市 / 县筛选，并回到逐条列表。</p>
+
       <div class="form-actions">
         <button type="button" id="rf-reset" class="btn-cancel">重置</button>
         <button type="button" id="rf-cancel" class="btn-cancel">取消</button>
@@ -610,33 +654,45 @@
 
 <!-- ===== 邮资机戳页面 (独立数据表，与日戳记录互不影响) ===== -->
 <div id="meter-page" style="display:none;">
-  <div id="meter-header">
+  <div id="meter-header" class="page-head">
     <h2>邮资机戳</h2>
-    <div id="meter-toolbar">
-      <span id="meter-count">共 0 条</span>
-      <input type="text" id="f-meter-search" class="form-input" placeholder="搜索型号 / 编号 / 上下环 / 表头 / 备注 / 网点..." autocomplete="off">
-      <label class="meter-sort-label" for="f-meter-sort">排序</label>
-      <select id="f-meter-sort" class="form-select" title="选择排序要素"></select>
-      <button type="button" id="btn-meter-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
+    <div class="page-head-actions">
+      <button id="btn-meter-back" class="btn-secondary">← 返回</button>
     </div>
+  </div>
+  <div id="meter-toolbar" class="toolbar-row toolbar-row-single">
+    <select id="f-meter-province" class="form-select" aria-label="省份筛选">
+      <option value="">全部省份</option>
+    </select>
+    <select id="f-meter-city" class="form-select" aria-label="城市筛选" disabled>
+      <option value="">全部城市</option>
+    </select>
+    <select id="f-meter-district" class="form-select" aria-label="区县筛选" disabled>
+      <option value="">全部区县</option>
+    </select>
+    <input type="text" id="f-meter-search" class="form-input" placeholder="搜索型号 / 编号 / 上下环 / 表头 / 备注 / 网点..." autocomplete="off">
+    <select id="f-meter-sort" class="form-select" title="选择排序要素" aria-label="排序要素"></select>
+    <button type="button" id="btn-meter-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
     <div id="meter-actions">
       <button id="btn-meter-add" class="btn-small" title="新增一条邮资机戳">+ 新增</button>
       <button id="btn-meter-seed" class="btn-small" title="把日戳记录里已填写的邮资机信息复制到本表">从日戳记录移植</button>
       <button id="btn-meter-export" class="btn-small" title="导出为 JSON">导出</button>
       <button id="btn-meter-import" class="btn-small" title="从 JSON 导入">导入 JSON</button>
       <input type="file" id="f-meter-import-file" accept=".json" style="display:none">
-      <button id="btn-meter-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
   <div id="meter-pager" class="records-pager" hidden>
-    <span id="meter-pager-info"></span>
+    <span class="records-pager-meta">
+      <span id="meter-pager-info"></span>
+      <span id="meter-count"></span>
+    </span>
     <div class="records-pager-actions">
       <button type="button" id="btn-meter-prev" class="btn-small" title="上一页">← 上一页</button>
       <button type="button" id="btn-meter-next" class="btn-small" title="下一页">下一页 →</button>
     </div>
   </div>
   <div id="meter-table-wrapper">
-    <table id="meter-table">
+    <table id="meter-table" class="data-table">
       <thead>
         <tr>
           <th style="width:100px;">型号</th>
@@ -651,7 +707,7 @@
       </thead>
     </table>
     <div id="meter-tbody-scroll">
-      <table id="meter-table-body">
+      <table id="meter-table-body" class="data-table">
         <colgroup>
           <col style="width:100px;">
           <col style="width:100px;">
@@ -670,9 +726,11 @@
 
 <!-- ===== 邮戳图片（照片画廊） ===== -->
 <div id="gallery-page" style="display:none;">
-  <div id="gallery-header">
+  <div id="gallery-header" class="page-head">
     <h2>邮戳图片</h2>
+  <div class="page-head-actions">
     <button id="btn-gallery-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="gallery-tabs" class="gallery-tabs" role="tablist" aria-label="图片类型">
     <button type="button" class="gallery-tab active" data-gallery-tab="record" role="tab" aria-selected="true">
@@ -682,7 +740,7 @@
       邮资机图片<span class="gallery-tab-count" id="gallery-tab-count-meter">0</span>
     </button>
   </div>
-  <div id="gallery-toolbar">
+  <div id="gallery-toolbar" class="toolbar-row">
     <span id="gallery-count">共 0 张</span>
     <select id="f-gallery-province" class="form-select" title="按省份筛选">
       <option value="">全部省份</option>
@@ -822,16 +880,21 @@
 
 <!-- ===== 数据安全：备份 / 恢复 / 图片管理 / 回收站 ===== -->
 <div id="maintenance-page" style="display:none;">
-  <div id="maintenance-header">
+  <div id="maintenance-header" class="page-head">
     <h2>数据安全</h2>
+  <div class="page-head-actions">
     <div id="maintenance-tabs" role="tablist">
       <button type="button" class="maint-tab active" data-maint-tab="backup" role="tab">备份与恢复</button>
       <button type="button" class="maint-tab" data-maint-tab="images" role="tab">图片管理</button>
       <button type="button" class="maint-tab" data-maint-tab="trash" role="tab">
         回收站<span id="trash-tab-badge" class="maint-badge" hidden>0</span>
       </button>
+      <button type="button" class="maint-tab" data-maint-tab="health" role="tab">
+        体检<span id="health-tab-badge" class="maint-badge" hidden>0</span>
+      </button>
     </div>
     <button id="btn-maintenance-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
 
   <div id="maintenance-body">
@@ -842,14 +905,14 @@
       <div class="maint-card">
         <div class="maint-card-head">
           <h3>一键备份</h3>
-          <div class="maint-card-actions">
-            <button type="button" id="btn-backup-create" class="btn-primary">打包备份（四表 + 图片）</button>
-            <button type="button" id="btn-backup-snapshot" class="btn-small" title="只保存四张表，体积小、速度快">只存四表快照</button>
+          <div class="maint-card-actions toolbar-row">
+            <button type="button" id="btn-backup-create" class="btn-primary">打包备份（六表 + 图片）</button>
+            <button type="button" id="btn-backup-snapshot" class="btn-small" title="只保存六张表，体积小、速度快">只存六表快照</button>
           </div>
         </div>
         <p class="maint-hint" id="maint-backup-dir">备份目录：—</p>
         <p class="maint-hint">
-          备份包含：日戳记录 / 邮资机戳 / 邮件 / 国际退信 四张表、回收站、<strong>全部图片</strong>、base 目录签名与版本号。
+          备份包含：日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态 六张表、回收站、<strong>全部图片</strong>、base 目录签名与版本号。
           恢复时先校验格式与版本，再让你选择「合并」或「覆盖」，取消或出错都不会改动现有数据。
         </p>
         <div class="maint-list" id="maint-backup-list"></div>
@@ -858,17 +921,17 @@
       <div class="maint-card">
         <div class="maint-card-head">
           <h3>从备份恢复</h3>
-          <div class="maint-card-actions">
+          <div class="maint-card-actions toolbar-row">
             <button type="button" id="btn-backup-restore" class="btn-small">选择备份包…</button>
             <input type="file" id="f-backup-restore-file" accept=".zip,application/zip" style="display:none">
           </div>
         </div>
         <p class="maint-hint">
-          恢复流程：解包 → 校验 manifest / 版本 → 选择合并或覆盖 → 图片落盘 → 四表写回 localStorage。
+          恢复流程：解包 → 校验 manifest / 版本 → 选择合并或覆盖 → 图片落盘 → 六表写回 localStorage。
           恢复完成后页面会自动刷新。
         </p>
-        <p class="maint-hint">四表快照：只含四张表、不含图片。可单条恢复 / 删除，也可勾选后批量删除。</p>
-        <div class="maint-list-toolbar" id="maint-snapshot-toolbar" hidden>
+        <p class="maint-hint">六表快照：只含六张表、不含图片。可单条恢复 / 删除，也可勾选后批量删除。</p>
+        <div class="maint-list-toolbar toolbar-row" id="maint-snapshot-toolbar" hidden>
           <label class="maint-check"><input type="checkbox" id="maint-snapshot-check-all"> 全选</label>
           <span class="maint-list-count" id="maint-snapshot-count"></span>
           <button type="button" id="btn-snapshot-batch-delete" class="btn-small btn-danger" disabled>批量删除</button>
@@ -884,7 +947,7 @@
       <div class="maint-card">
         <div class="maint-card-head">
           <h3>图片文件</h3>
-          <div class="maint-card-actions">
+          <div class="maint-card-actions toolbar-row">
             <select id="f-maint-image-filter" class="form-select" title="按引用状态筛选">
               <option value="all">全部图片</option>
               <option value="orphan">未引用（孤儿）</option>
@@ -911,15 +974,34 @@
       <div class="maint-card">
         <div class="maint-card-head">
           <h3>回收站</h3>
-          <div class="maint-card-actions">
+          <div class="maint-card-actions toolbar-row">
             <button type="button" id="btn-trash-empty" class="btn-small btn-danger">清空回收站</button>
           </div>
         </div>
         <p class="maint-hint">
-          删除的日戳记录会先进入这里，保留 30 天，期间可恢复；到期自动清理。
+          日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单的删除都会先进入这里，保留 30 天，期间可恢复；到期自动清理。
           删除记录不会连带删除图片文件 —— 未引用的图片可在「图片管理」里清理。
         </p>
         <div id="maint-trash-list" class="maint-list"></div>
+      </div>
+    </section>
+
+    <!-- ---------- 数据体检 ---------- -->
+    <section id="maint-panel-health" class="maint-panel" hidden>
+      <div class="maint-card">
+        <div class="maint-card-head">
+          <h3>数据体检</h3>
+          <div class="maint-card-actions toolbar-row">
+            <button type="button" id="btn-health-refresh" class="btn-small">重新体检</button>
+            <button type="button" id="btn-health-export" class="btn-small">导出 CSV</button>
+          </div>
+        </div>
+        <p class="maint-hint">
+          只读检查，不会改动任何数据：重复机构号、机构号待补、机构号前缀与邮编不符、邮编格式、
+          盖销日期、同网点戳号材质冲突、机戳字段、照片缺失、未引用图片、愿望关联、回收站超期、
+          名称未匹配参考库。条目里的「查看」可直接打开对应记录；导出 CSV 便于离线核对。
+        </p>
+        <div id="maint-health-body"></div>
       </div>
     </section>
   </div>
@@ -1152,6 +1234,12 @@
     </div>
     <div class="record-drawer-body" id="record-detail-body"></div>
     <div class="record-drawer-actions">
+      <div class="record-drawer-nav" id="record-detail-nav" role="group" aria-label="上下条翻阅" hidden>
+        <button type="button" id="record-detail-prev" class="btn-small" title="上一条（←）">← 上一条</button>
+        <span id="record-detail-pos" class="record-drawer-pos" aria-live="polite"></span>
+        <button type="button" id="record-detail-next" class="btn-small" title="下一条（→）">下一条 →</button>
+      </div>
+      <button type="button" id="record-detail-history" class="btn-secondary" title="查看最近 5 个版本并恢复">历史</button>
       <button type="button" id="record-detail-coord" class="btn-secondary" title="设置地图定位（原始号码 / 经纬度）">定位</button>
       <button type="button" id="record-detail-edit" class="btn-primary">编辑记录</button>
       <button type="button" id="record-detail-ok" class="btn-cancel">关闭</button>
@@ -1162,6 +1250,24 @@
 <div id="record-photo-overlay" class="record-photo-overlay">
   <img id="record-photo-img" alt="">
   <button type="button" id="record-photo-close" class="record-photo-close" title="关闭">&times;</button>
+</div>
+
+<!-- ===== 记录编辑历史（最近 5 个版本） ===== -->
+<div id="record-history-overlay" class="modal-overlay">
+  <div class="modal-container" style="max-width:760px;">
+    <div class="modal-header">
+      <h2 id="record-history-title">编辑历史</h2>
+      <button type="button" class="modal-close" id="record-history-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="form-hint" id="record-history-hint">保留最近 5 个版本；恢复前会先把当前状态记一份。</p>
+      <div id="record-history-list" class="record-history-list"></div>
+      <div class="form-actions">
+        <button type="button" id="record-history-clear" class="btn-cancel">清空历史</button>
+        <button type="button" id="record-history-ok" class="btn-primary">关闭</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- ===== 地图定位维护（原始号码 / 经纬度） ===== -->
@@ -1313,22 +1419,6 @@
   </div>
 </div>
 
-<!-- ===== 统计 · 地图点位记录 ===== -->
-<div id="stat-map-records-overlay" class="modal-overlay">
-  <div class="modal-container">
-    <div class="modal-header">
-      <h2 id="stat-map-records-title">收集记录</h2>
-      <button type="button" class="modal-close" id="stat-map-records-close">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div id="stat-map-records-list" class="stat-map-records-list"></div>
-      <div class="form-actions">
-        <button type="button" id="stat-map-records-ok" class="btn-primary">关闭</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- ===== 全局搜索（Ctrl+K）：机构号 / 邮局 / 邮件号 / 国家统一入口 ===== -->
 <div id="global-search-overlay" class="modal-overlay gs-overlay" role="dialog" aria-modal="true" aria-label="全局搜索">
   <div class="gs-panel" id="gs-panel">
@@ -1369,9 +1459,11 @@
 
 <!-- ===== 工具箱首页 ===== -->
 <div id="tools-page" style="display:none;">
-  <div id="tools-header">
+  <div id="tools-header" class="page-head">
     <h2>常用工具箱</h2>
+  <div class="page-head-actions">
     <button id="btn-tools-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="tools-container">
     <div class="tools-grid">
@@ -1420,9 +1512,11 @@
 
 <!-- ===== 工具箱 · 机构号查询 ===== -->
 <div id="tool-inst-page" class="tool-page" style="display:none;">
-  <div class="tool-page-header">
+  <div class="page-head">
     <h2>工具箱 · 机构号查询</h2>
+  <div class="page-head-actions">
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
@@ -1431,7 +1525,7 @@
       </div>
       <div class="tool-card-body">
         <p class="tool-desc">输入网点名称，按 11185 网点数据查出 8 位机构号。注意这里只能查询公开网点。</p>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <select id="tool-inst-prov" class="form-select" style="width:150px;">
             <option value="">请选择省份</option>
           </select>
@@ -1446,12 +1540,12 @@
             <option value="">按分公司筛选（可选）</option>
           </select>
         </div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <div class="tool-inst-name-group" id="tool-inst-name-group">
             <input type="text" id="tool-inst-name" class="form-input"
                    placeholder="请输入网点名称" autocomplete="off">
           </div>
-          <button id="tool-inst-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
+          <button id="tool-inst-query" class="btn-primary">查询</button>
         </div>
         <div class="tool-result" id="tool-inst-result" style="display:none;">
           <span class="tool-result-label">机构号：</span>
@@ -1468,10 +1562,10 @@
       </div>
       <div class="tool-card-body">
         <p class="tool-desc">输入 8 位机构号，返回网点名称、所属省 / 市 / 区、地址，以及负责人、联系人、分公司、营业时间与门头照片。门头照片每次重新获取，不缓存。</p>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-orgcode-input" class="form-input" maxlength="8"
                  placeholder="8 位机构号，如 21530113" autocomplete="off" style="width:220px;">
-          <button id="tool-orgcode-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
+          <button id="tool-orgcode-query" class="btn-primary">查询</button>
         </div>
         <div class="tool-result" id="tool-orgcode-result" style="display:none;">
           <span class="tool-result-label">网点：</span>
@@ -1487,10 +1581,10 @@
       </div>
       <div class="tool-card-body">
         <p class="tool-desc">输入 6 位邮编：可用 <code>*</code> 代表任意数字，或用 <code>[0-2]</code> 限定某一位的取值范围（最多 2 位模糊）。</p>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-postal-input" class="form-input" maxlength="24"
                  placeholder="请输入邮编（6位数字）" autocomplete="off" style="width:220px;">
-          <button id="tool-postal-query" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
+          <button id="tool-postal-query" class="btn-primary">查询</button>
           <span id="tool-postal-progress" class="tool-postal-progress"></span>
         </div>
         <div id="tool-postal-result" style="display:none;"></div>
@@ -1501,9 +1595,11 @@
 
 <!-- ===== 工具箱 · 信函条码校验与生成 ===== -->
 <div id="tool-barcode-page" class="tool-page" style="display:none;">
-  <div class="tool-page-header">
+  <div class="page-head">
     <h2>工具箱 · 信函条码校验与生成</h2>
+  <div class="page-head-actions">
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
@@ -1515,9 +1611,9 @@
 
         <!-- 校验模式 -->
         <div class="tool-section-title">校验条码</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-bc-input" class="form-input" placeholder="输入 13 位条码" maxlength="13" style="width:240px;font-family:'Consolas','Courier New',monospace;letter-spacing:2px;">
-          <button id="tool-bc-check" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">校验</button>
+          <button id="tool-bc-check" class="btn-primary">校验</button>
         </div>
         <div class="tool-bc-verify" id="tool-bc-verify" style="display:none;">
           <div class="tool-bc-verify-row"><span class="tool-bc-label">信函种类</span><span id="tool-bc-type-info" style="font-size:13px;">-</span></div>
@@ -1527,14 +1623,14 @@
 
         <!-- 批量生成模式 -->
         <div class="tool-section-title" style="margin-top:16px;">批量生成</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-bc-gen-kind" class="form-input" placeholder="信函种类(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;">
           <input type="text" id="tool-bc-gen-region" class="form-input" placeholder="地区代码(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;">
         </div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-bc-gen-start" class="form-input" placeholder="起始序列号(8位)" maxlength="8" style="width:180px;font-family:'Consolas','Courier New',monospace;">
           <input type="number" id="tool-bc-gen-count" class="form-input" placeholder="生成数量" value="5" min="1" max="100" style="width:100px;">
-          <button id="tool-bc-generate" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">生成</button>
+          <button id="tool-bc-generate" class="btn-primary">生成</button>
         </div>
         <div id="tool-bc-gen-result" style="display:none;margin-top:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
@@ -1550,9 +1646,11 @@
 
 <!-- ===== 工具箱 · 条码展示 ===== -->
 <div id="tool-barcode-show-page" class="tool-page" style="display:none;">
-  <div class="tool-page-header">
+  <div class="page-head">
     <h2>工具箱 · 条码展示</h2>
+  <div class="page-head-actions">
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
@@ -1561,10 +1659,10 @@
       </div>
       <div class="tool-card-body">
         <p class="tool-desc">将合法条码号转化为条形码图像，支持 CODE128 / EAN-13 / UPC-A / ITF-14 等格式</p>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="tool-bc-show-input" class="form-input" placeholder="输入条码号，如 XS123456785CN" style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:15px;letter-spacing:2px;">
         </div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <select id="tool-bc-show-format" class="form-select" style="width:160px;">
             <option value="CODE128">CODE128 (通用)</option>
             <option value="CODE128A">CODE128A</option>
@@ -1578,7 +1676,7 @@
             <option value="MSI">MSI</option>
             <option value="pharmacode">Pharmacode</option>
           </select>
-          <button id="tool-bc-show-gen" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">生成条码</button>
+          <button id="tool-bc-show-gen" class="btn-primary">生成条码</button>
         </div>
         <div id="tool-bc-show-result" style="display:none;">
           <div id="tool-bc-show-msg" style="font-size:13px;color:var(--danger);margin-bottom:8px;display:none;"></div>
@@ -1600,9 +1698,11 @@
 
 <!-- ===== 工具箱 · 随机网点 ===== -->
 <div id="tool-random-page" class="tool-page" style="display:none;">
-  <div class="tool-page-header">
+  <div class="page-head">
     <h2>工具箱 · 随机网点</h2>
+  <div class="page-head-actions">
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
@@ -1613,7 +1713,7 @@
         <p class="tool-desc">从 base 网点参考库中按来源与行政区划筛选，随机抽取一个网点。参考库由 base 目录在应用启动时自动导入。</p>
 
         <div class="tool-section-title">筛选条件</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <select id="tool-rnd-source" class="form-select" style="width:150px;">
             <option value="">全部来源</option>
             <option value="post">POST（邮政官网）</option>
@@ -1630,8 +1730,11 @@
           </select>
         </div>
 
-        <div class="tool-form-row">
-          <button id="tool-rnd-gen" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 24px;border-radius:4px;cursor:pointer;font-weight:600;">生成随机网点</button>
+        <div class="toolbar-row">
+          <button id="tool-rnd-gen" class="btn-primary">生成随机网点</button>
+          <label class="meter-sort-label" style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;" title="排除已有日戳记录、以及愿望清单里的网点">
+            <input type="checkbox" id="tool-rnd-exclude"> 排除已收集 / 愿望网点
+          </label>
           <button class="btn-small tool-copy" data-target="tool-rnd-name" style="margin-left:4px;">复制名称</button>
           <span id="tool-rnd-count" class="tool-import-status" style="color:var(--text-4);"></span>
         </div>
@@ -1651,9 +1754,11 @@
 
 <!-- ===== 工具箱 · 机戳查询 ===== -->
 <div id="tool-uprins-page" class="tool-page" style="display:none;">
-  <div class="tool-page-header">
+  <div class="page-head">
     <h2>工具箱 · 机戳查询</h2>
+  <div class="page-head-actions">
     <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
   </div>
   <div class="tool-page-container">
     <div class="tool-card">
@@ -1661,10 +1766,10 @@
         <h3>机戳查询</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">通过扫描的二维码链接解析机戳信息。支持 <code>s.uprins.com</code> 与 <code>m.hzrxsm.com</code> 链接；<code>m.hzrxsm.com</code> 会直接请求其查询接口，返回接口原始 JSON（页面以「概要 + 字段×数据列」表展示）、机戳字段和图片（接口原图，不叠加页面文字），不依赖页面里的 <code>FmAuth</code> 请求头。新老码都保留原有字段，并补充流水号 / 宣传图名称 / 面额；面额不足 100 分写「N分」，满 100 分写「N.NN元」。图片以 750px 宽居中显示在原始扫描内容下方，每次查询重新获取、不缓存。</p>
-        <div class="tool-form-row">
+        <p class="tool-desc">通过扫描的二维码链接解析机戳信息。支持 <code>s.uprins.com</code> 与 <code>m.hzrxsm.com</code> 链接；<code>m.hzrxsm.com</code> 会直接请求其查询接口，返回接口原始 JSON（页面以「概要 + 字段×数据列」表展示）、机戳字段和图片（接口原图，不叠加页面文字），不依赖页面里的 <code>FmAuth</code> 请求头。宣传图模式（<code>/?code=</code>）保留原有字段并补充流水号 / 宣传图名称 / 面额；普通模式（<code>/c/?code=</code>）按 <code>Re</code> 底图编号取 <code>FT0001</code> 记录，无宣传图，宣传图名称显示「无」，流水号和面额暂为空。面额不足 100 分写「N分」，满 100 分写「N.NN元」。图片以 750px 宽居中显示在原始扫描内容下方，每次查询重新获取、不缓存。</p>
+        <div class="toolbar-row">
           <input type="text" id="tool-uprins-input" class="form-input" placeholder="https://s.uprins.com/... 或 http://m.hzrxsm.com/?code=..." style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:14px;">
-          <button id="tool-uprins-run" class="btn-primary" style="background:#00991A;color:#fff;border:none;padding:7px 20px;border-radius:4px;cursor:pointer;font-weight:600;">查询</button>
+          <button id="tool-uprins-run" class="btn-primary">查询</button>
           <button id="tool-uprins-clear" class="btn-secondary">清空</button>
         </div>
         <div id="tool-uprins-status" class="tool-uprins-status"></div>
@@ -1691,9 +1796,9 @@
 
 <!-- ===== 统计页（多图表数据看板） ===== -->
 <div id="statistics-page" style="display:none;">
-  <div id="statistics-header">
+  <div id="statistics-header" class="page-head">
     <h2>数据统计</h2>
-    <div class="statistics-actions">
+    <div class="page-head-actions">
       <button type="button" id="btn-statistics-year" class="btn-small" title="打开成就页的年度总结（使用下方日历所选的年份）">年度总结</button>
       <button type="button" id="btn-statistics-export" class="btn-small" title="把当前分页里的图表导出为 PNG">导出 PNG</button>
       <button type="button" id="btn-statistics-back" class="btn-secondary">← 返回</button>
@@ -1743,11 +1848,16 @@
         <div class="stat-kpi-value" id="stat-kpi-scenic">0</div>
         <div class="stat-kpi-sub" id="stat-kpi-scenic-sub">来自 0 条记录</div>
       </div>
+      <div class="stat-kpi">
+        <div class="stat-kpi-label">求戳愿望</div>
+        <div class="stat-kpi-value" id="stat-kpi-wishes">0</div>
+        <div class="stat-kpi-sub" id="stat-kpi-wishes-sub">还没有愿望</div>
+      </div>
     </div>
 
     <!-- 收集目标（本机保存，不参与备份） -->
     <section class="stat-card stat-goal-card">
-      <div class="stat-card-head">
+      <div class="stat-card-head section-head">
         <h3>收集目标</h3>
         <span class="stat-card-note" id="stat-goal-note">目标只保存在本机</span>
       </div>
@@ -1779,7 +1889,7 @@
       <div class="stat-tab-panel is-active" data-stat-panel="overview" role="tabpanel" aria-hidden="false">
         <div class="stat-chart-grid">
       <section class="stat-card stat-span-2">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>省份收集排行</h3>
           <span class="stat-card-note" id="stat-province-note"></span>
         </div>
@@ -1787,7 +1897,7 @@
       </section>
 
       <section class="stat-card stat-span-2">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>采集趋势</h3>
           <span class="stat-card-note" id="stat-trend-note"></span>
         </div>
@@ -1795,19 +1905,11 @@
       </section>
 
       <section class="stat-card stat-span-2">
-        <div class="stat-card-head">
-          <h3>收集网点分布</h3>
-          <span class="stat-card-note" id="stat-geomap-note"></span>
-        </div>
-        <div id="stat-chart-geomap" class="stat-chart stat-map"></div>
-      </section>
-
-      <section class="stat-card stat-span-2">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>采集日历</h3>
-          <span class="stat-card-tools">
+          <span class="stat-card-tools toolbar-row">
             <span class="stat-card-note" id="stat-calendar-note"></span>
-            <select id="stat-calendar-year" class="form-select" title="选择年份"></select>
+            <select id="stat-calendar-year" class="form-select form-select--xs" title="选择年份"></select>
           </span>
         </div>
         <div id="stat-chart-calendar" class="stat-chart calendar"></div>
@@ -1819,7 +1921,7 @@
         <div class="stat-chart-grid">
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>邮局类型/状态构成</h3>
           <span class="stat-card-note" id="stat-status-note"></span>
         </div>
@@ -1827,7 +1929,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>材质分布</h3>
           <span class="stat-card-note" id="stat-material-note"></span>
         </div>
@@ -1835,7 +1937,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>戳种构成</h3>
           <span class="stat-card-note" id="stat-kinds-note"></span>
         </div>
@@ -1843,7 +1945,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>戳号使用频次</h3>
           <span class="stat-card-note" id="stat-stamp-note"></span>
         </div>
@@ -1851,7 +1953,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>日戳采集时段</h3>
           <span class="stat-card-note" id="stat-hour-note"></span>
         </div>
@@ -1859,7 +1961,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>全国网点覆盖率</h3>
           <span class="stat-card-note" id="stat-gauge-note"></span>
         </div>
@@ -1867,7 +1969,7 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>邮资机型号 Top 10</h3>
           <span class="stat-card-note" id="stat-meter-note"></span>
         </div>
@@ -1880,7 +1982,7 @@
         <div class="stat-chart-grid">
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>邮件状态</h3>
           <span class="stat-card-note" id="stat-mail-note"></span>
         </div>
@@ -1888,11 +1990,20 @@
       </section>
 
       <section class="stat-card">
-        <div class="stat-card-head">
+        <div class="stat-card-head section-head">
           <h3>国际退信进度</h3>
           <span class="stat-card-note" id="stat-return-note"></span>
         </div>
         <div id="stat-chart-return" class="stat-chart"></div>
+      </section>
+
+      <!-- 求戳进度：纯 HTML 条状漏斗，不建 ECharts 实例，也不参与「导出 PNG」 -->
+      <section class="stat-card">
+        <div class="stat-card-head section-head">
+          <h3>求戳进度</h3>
+          <span class="stat-card-note" id="stat-wish-note"></span>
+        </div>
+        <div id="stat-wish-funnel" style="min-height:300px;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:4px 0 8px;"></div>
       </section>
         </div>
       </div>
@@ -1904,7 +2015,7 @@
         <div>
           <h3 id="stat-province-title">分省数据</h3>
         </div>
-        <div class="stat-province-tools">
+        <div class="stat-province-tools toolbar-row">
           <select id="stat-province-select" class="form-select" title="选择省份"></select>
           <span class="stat-card-note" id="stat-prov-note"></span>
         </div>
@@ -1931,7 +2042,7 @@
 
       <div class="stat-prov-chart-grid">
         <section class="stat-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>地区收集排行</h3>
             <span class="stat-card-note" id="stat-prov-district-note"></span>
           </div>
@@ -1939,7 +2050,7 @@
         </section>
 
         <section class="stat-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>月度采集趋势</h3>
             <span class="stat-card-note" id="stat-prov-trend-note"></span>
           </div>
@@ -1947,7 +2058,7 @@
         </section>
 
         <section class="stat-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>邮局类型/状态构成</h3>
             <span class="stat-card-note" id="stat-prov-status-note"></span>
           </div>
@@ -1955,7 +2066,7 @@
         </section>
 
         <section class="stat-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>戳号 Top 10</h3>
             <span class="stat-card-note" id="stat-prov-stamp-chart-note"></span>
           </div>
@@ -1965,12 +2076,12 @@
 
       <div class="stat-table-grid">
         <section class="stat-table-card stat-table-span-2">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>地区收集情况</h3>
             <span class="stat-card-note" id="stat-prov-area-note"></span>
           </div>
           <div class="stat-table-wrap">
-            <table class="stat-table">
+            <table class="stat-table data-table">
               <thead>
                 <tr>
                   <th>地区</th>
@@ -1994,12 +2105,12 @@
         </section>
 
         <section class="stat-table-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>戳号分布</h3>
             <span class="stat-card-note" id="stat-prov-stamp-note"></span>
           </div>
           <div class="stat-table-wrap">
-            <table class="stat-table">
+            <table class="stat-table data-table">
               <thead>
                 <tr>
                   <th>戳号</th>
@@ -2015,12 +2126,12 @@
         </section>
 
         <section class="stat-table-card">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>月度采集</h3>
             <span class="stat-card-note" id="stat-prov-month-note"></span>
           </div>
           <div class="stat-table-wrap">
-            <table class="stat-table">
+            <table class="stat-table data-table">
               <thead>
                 <tr>
                   <th>月份</th>
@@ -2036,12 +2147,12 @@
         </section>
 
         <section class="stat-table-card stat-table-span-2">
-          <div class="stat-card-head">
+          <div class="stat-card-head section-head">
             <h3>网点明细</h3>
             <span class="stat-card-note" id="stat-prov-office-note"></span>
           </div>
           <div class="stat-table-wrap">
-            <table class="stat-table">
+            <table class="stat-table data-table">
               <thead>
                 <tr>
                   <th>网点</th>
@@ -2068,14 +2179,14 @@
 
 <!-- ===== 网点分布页（独立地图） ===== -->
 <div id="office-map-page" style="display:none;">
-  <div id="office-map-header">
+  <div id="office-map-header" class="page-head">
     <h2>网点分布</h2>
-    <div class="omap-actions">
+    <div class="page-head-actions">
       <button type="button" id="btn-office-map-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
 
-  <div class="omap-toolbar">
+  <div class="omap-toolbar toolbar-row">
     <button type="button" id="omap-back-nation" class="btn-small" hidden>← 返回全国</button>
     <span class="omap-current-region" id="omap-current-region" hidden></span>
     <select id="omap-province" class="form-select">
@@ -2115,7 +2226,7 @@
       <div id="omap-amap-status" class="omap-amap-status" hidden></div>
     </div>
     <aside class="omap-side">
-      <div class="omap-summary" id="omap-summary"></div>
+      <div class="omap-summary" id="omap-summary" hidden></div>
       <div class="omap-block omap-block-point">
         <div class="omap-block-head">
           <h3 id="omap-point-title">选中点位</h3>
@@ -2144,28 +2255,25 @@
 
 <!-- ===== 网点检索页面 ===== -->
 <div id="po-search-page" style="display:none;">
-  <div id="po-search-header">
+  <div id="po-search-header" class="page-head">
     <h2>网点检索</h2>
+  <div class="page-head-actions">
     <button id="btn-po-search-back" class="btn-secondary">← 返回</button>
   </div>
+  </div>
   <div id="po-search-container">
-    
-
-    <div class="tool-section-title">筛选条件</div>
-    <div class="tool-form-row">
-      <select id="tool-po-search-province" class="form-select" style="flex:1;">
+    <div id="po-search-filters" class="toolbar-row toolbar-row-single">
+      <select id="tool-po-search-province" class="form-select">
         <option value="">全部省份</option>
       </select>
-      <select id="tool-po-search-city" class="form-select" style="flex:1;" disabled>
+      <select id="tool-po-search-city" class="form-select" disabled>
         <option value="">全部城市</option>
       </select>
-      <select id="tool-po-search-district" class="form-select" style="flex:1;" disabled>
+      <select id="tool-po-search-district" class="form-select" disabled>
         <option value="">全部区县</option>
       </select>
-    </div>
-    <div class="tool-form-row">
-      <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编..." style="flex:1;">
-      <select id="tool-po-search-source" class="form-select" style="width:150px;">
+      <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编...">
+      <select id="tool-po-search-source" class="form-select">
         <option value="">全部来源</option>
         <option value="post">POST（邮政官网）</option>
         <option value="spb">SPB（邮管局）</option>
@@ -2185,7 +2293,7 @@
       </div>
     </div>
     <div id="tool-po-search-table-wrap" class="tool-po-table-wrap">
-      <table class="tool-po-table">
+      <table class="tool-po-table data-table">
         <thead>
           <tr>
             <th>网点名称</th>
@@ -2198,6 +2306,110 @@
       </table>
     </div>
     <div id="tool-po-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
+  </div>
+</div>
+
+<!-- ===== 行程规划 ===== -->
+<div id="trip-page" style="display:none;">
+  <div id="trip-header" class="page-head">
+    <h2>行程规划</h2>
+  <div class="page-head-actions">
+    <button id="btn-trip-back" class="btn-secondary">← 返回</button>
+  </div>
+  </div>
+  <div id="trip-container">
+    <div class="trip-columns">
+
+      <!-- 左：候选网点 -->
+      <section class="trip-panel trip-candidates">
+        <div class="trip-panel-head">
+          <span class="tool-section-title">候选网点</span>
+          <span id="trip-candidate-meta" class="trip-meta"></span>
+        </div>
+        <div class="toolbar-row">
+          <select id="trip-province" class="form-select" style="flex:1;">
+            <option value="">全部省份</option>
+          </select>
+          <select id="trip-city" class="form-select" style="flex:1;" disabled>
+            <option value="">全部城市</option>
+          </select>
+          <select id="trip-district" class="form-select" style="flex:1;" disabled>
+            <option value="">全部区县</option>
+          </select>
+        </div>
+        <div class="toolbar-row">
+          <input type="text" id="trip-cand-filter" class="form-input" placeholder="筛选网点名称 / 邮编 / 地址" style="flex:1;">
+          <button type="button" id="trip-cand-refresh" class="btn-secondary" title="重新载入参考库网点">刷新</button>
+        </div>
+        <div id="trip-cand-list" class="trip-cand-list"></div>
+        <div id="trip-cand-empty" class="trip-empty" style="display:none;"></div>
+      </section>
+
+      <!-- 右：行程 -->
+      <section class="trip-panel trip-plan">
+        <div class="trip-panel-head">
+          <span class="tool-section-title">行程</span>
+          <div class="trip-head-actions">
+            <span id="trip-fill-status" class="trip-fill-status"></span>
+            <span id="trip-plan-status" class="trip-plan-status"></span>
+            <button type="button" id="trip-plan-btn" class="btn-primary btn-small" title="按各段交通方式调用高德路线规划">开始规划</button>
+            <button type="button" id="trip-fill-coords" class="btn-small" title="用 11185 按名称补齐未定位站点">补齐坐标</button>
+            <button type="button" id="trip-clear" class="btn-small" title="清空行程">清空</button>
+          </div>
+        </div>
+
+        <div class="trip-params">
+          <div class="trip-param">
+            <label>出发</label>
+            <div class="date-wrap">
+              <div class="date-input" id="trip-date-input">
+                <span class="date-text" id="trip-date-text">今天</span>
+                <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+              </div>
+              <div class="cal-popup" id="trip-cal-popup">
+                <div class="cal-head">
+                  <button type="button" class="cal-btn cal-prev" id="trip-cal-prev">‹</button>
+                  <span class="cal-title" id="trip-cal-title"></span>
+                  <button type="button" class="cal-btn cal-next" id="trip-cal-next">›</button>
+                </div>
+                <div class="cal-dow">
+                  <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+                </div>
+                <div class="cal-grid" id="trip-cal-grid"></div>
+              </div>
+              <select id="trip-hour" class="form-select trip-time-select"></select>
+              <select id="trip-minute" class="form-select trip-time-select"></select>
+            </div>
+          </div>
+          <div class="trip-param">
+            <label>每站停留</label>
+            <input type="number" id="trip-dwell" class="form-input trip-num" min="0" max="180" step="1" value="7">
+            <span class="trip-unit">分钟</span>
+          </div>
+          <div class="trip-param">
+            <label>默认方式</label>
+            <select id="trip-mode" class="form-select trip-mode-select"></select>
+          </div>
+        </div>
+
+        <div class="trip-startend">
+          <div class="trip-se-wrap">
+            <input type="text" id="trip-start-input" class="form-input" placeholder="起点改成高德地点（车站 / 酒店 / 家）">
+          </div>
+          <div class="trip-se-wrap">
+            <input type="text" id="trip-end-input" class="form-input" placeholder="终点改成高德地点（车站 / 酒店 / 家）">
+          </div>
+        </div>
+
+        <div id="trip-stop-list" class="trip-stop-list"></div>
+        <div id="trip-stop-empty" class="trip-empty">还没有站点。从左侧点网点加入：第一个是起点，最后一个是终点，中间都是途经。</div>
+
+        <div class="trip-timeline-wrap">
+          <div class="trip-summary" id="trip-summary"></div>
+          <div class="trip-timeline" id="trip-timeline"></div>
+        </div>
+      </section>
+    </div>
   </div>
 </div>
 
@@ -2221,9 +2433,11 @@
 
 <!-- ===== 港澳台网点 · 网点查询 ===== -->
 <div id="postal-search-page" style="display:none;">
-  <div id="postal-search-header">
+  <div id="postal-search-header" class="page-head">
     <h2>港澳台网点 · 网点查询</h2>
+  <div class="page-head-actions">
     <button id="btn-postal-search-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="postal-search-container">
     <div class="tool-card">
@@ -2236,7 +2450,7 @@
         </p>
 
         <div class="tool-section-title">筛选条件</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <select id="postal-search-region" class="form-select" style="width:150px;">
             <option value="">全部地区</option>
             <option value="hk">香港</option>
@@ -2255,7 +2469,7 @@
 
         <div id="postal-search-meta" class="tool-import-status" style="color:var(--text-4);margin:2px 0 6px;"></div>
         <div class="tool-po-table-wrap" style="max-height:560px;">
-          <table class="tool-po-table postal-table">
+          <table class="tool-po-table postal-table data-table">
             <thead>
               <tr>
                 <th>地区</th>
@@ -2278,9 +2492,11 @@
 
 <!-- ===== 港澳台网点 · 数据抓取 ===== -->
 <div id="postal-crawler-page" style="display:none;">
-  <div id="postal-crawler-header">
+  <div id="postal-crawler-header" class="page-head">
     <h2>港澳台网点 · 数据抓取</h2>
+  <div class="page-head-actions">
     <button id="btn-postal-crawler-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="postal-crawler-container">
     <div class="tool-card">
@@ -2293,7 +2509,7 @@
         </p>
 
         <div class="tool-section-title">数据源</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <label class="crawler-check"><input type="checkbox" id="postal-crawl-hk" checked> 香港邮政</label>
           <label class="crawler-check"><input type="checkbox" id="postal-crawl-mo" checked> 澳门邮电局</label>
           <label class="crawler-check"><input type="checkbox" id="postal-crawl-tw" checked> 台湾普通邮局</label>
@@ -2301,7 +2517,7 @@
         </div>
 
         <div class="tool-section-title">抓取参数</div>
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <label class="crawler-field-label">请求间隔</label>
           <input type="number" id="postal-crawl-delay" class="form-input" value="0.4" min="0" max="30" step="0.1" style="width:80px;">
           <span class="crawler-unit">秒</span>
@@ -2316,8 +2532,8 @@
           </label>
         </div>
 
-        <div class="tool-form-row" style="margin-top:10px;">
-          <button id="btn-postal-crawl-start" class="btn-primary tool-btn-primary">开始抓取</button>
+        <div class="toolbar-row" style="margin-top:10px;">
+          <button id="btn-postal-crawl-start" class="btn-primary">开始抓取</button>
           <span id="postal-crawl-status" class="tool-import-status"></span>
         </div>
 
@@ -2333,14 +2549,14 @@
       <div class="tool-card-body">
         <div id="postal-files-meta" class="tool-import-status" style="color:var(--text-4);margin-bottom:8px;"></div>
         <div class="tool-po-table-wrap" style="max-height:260px;">
-          <table class="tool-po-table">
+          <table class="tool-po-table data-table">
             <thead>
               <tr><th>站点</th><th>查询来源</th><th>查询文件</th><th>最新 output</th><th>条数</th><th>大小</th><th>更新时间</th><th>base</th></tr>
             </thead>
             <tbody id="postal-files-body"></tbody>
           </table>
         </div>
-        <div class="tool-form-row" style="margin-top:10px;">
+        <div class="toolbar-row" style="margin-top:10px;">
           <button id="btn-postal-reload" class="btn-secondary">重新载入查询数据</button>
           <span id="postal-reload-status" class="tool-import-status" style="color:var(--text-4);"></span>
         </div>
@@ -2358,9 +2574,11 @@
 
 <!-- ===== 数据抓取页面 ===== -->
 <div id="crawler-page" style="display:none;">
-  <div id="crawler-header">
+  <div id="crawler-header" class="page-head">
     <h2>数据抓取</h2>
+  <div class="page-head-actions">
     <button id="btn-crawler-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="crawler-container">
 
@@ -2390,8 +2608,8 @@
           </div>
         </div>
 
-        <div class="tool-form-row">
-          <button id="btn-crawl-start" class="btn-primary tool-btn-primary">开始抓取</button>
+        <div class="toolbar-row">
+          <button id="btn-crawl-start" class="btn-primary">开始抓取</button>
           <button id="btn-crawl-cancel" class="btn-secondary" disabled>取消</button>
           <span id="crawl-status" class="tool-import-status"></span>
         </div>
@@ -2415,10 +2633,11 @@
           营业状态变化只覆盖原有内容。
         </p>
 
-        <div class="tool-form-row">
-          <button id="btn-compare-start" class="btn-primary tool-btn-primary">开始对比</button>
+        <div class="toolbar-row">
+          <button id="btn-compare-start" class="btn-primary">开始对比</button>
           <button id="btn-compare-apply" class="btn-secondary" disabled>确认更新 base</button>
           <button id="btn-compare-view-report" class="btn-secondary" disabled>查看上次报告</button>
+          <button id="btn-compare-cleanup" class="btn-secondary" title="清理 output 目录下非当天、非最新的旧报告与旧抓取数据">清理过期文件</button>
           <span id="compare-status" class="tool-import-status"></span>
         </div>
 
@@ -2449,10 +2668,14 @@
             <span class="crawler-summary-label">省份范围</span>
             <span class="crawler-summary-value" id="cross-summary-prov">未限定（自动扫描有数据的省份）</span>
           </div>
+          <div class="crawler-summary-item">
+            <span class="crawler-summary-label">地址补配</span>
+            <span class="crawler-summary-value" id="cross-summary-addr">仅单边开启</span>
+          </div>
         </div>
 
-        <div class="tool-form-row">
-          <button id="btn-cross-start" class="btn-primary tool-btn-primary">开始横向对比</button>
+        <div class="toolbar-row">
+          <button id="btn-cross-start" class="btn-primary">开始横向对比</button>
           <button id="btn-cross-cancel" class="btn-secondary" disabled>取消</button>
           <button id="btn-cross-view-report" class="btn-secondary" disabled>查看上次报告</button>
           <span id="cross-status" class="tool-import-status"></span>
@@ -2485,7 +2708,7 @@
 
       <div class="form-group">
         <label>数据来源</label>
-        <div class="tool-form-row crawler-settings-row">
+        <div class="toolbar-row crawler-settings-row">
           <label class="crawler-check"><input type="checkbox" id="crawl-src-post" checked> 邮政官网（POST）</label>
           <label class="crawler-check"><input type="checkbox" id="crawl-src-spb" checked> 邮管局（SPB）</label>
         </div>
@@ -2505,7 +2728,7 @@
 
       <div class="form-group">
         <label>抓取节奏</label>
-        <div class="tool-form-row crawler-settings-row">
+        <div class="toolbar-row crawler-settings-row">
           <label class="crawler-field-label">源间间隔</label>
           <input type="number" id="crawl-delay" class="form-input" value="1" min="0" max="30" step="0.5">
           <span class="crawler-unit">秒</span>
@@ -2513,7 +2736,7 @@
           <input type="number" id="crawl-inter-delay" class="form-input" value="1" min="0" max="60" step="0.5">
           <span class="crawler-unit">秒</span>
         </div>
-        <div class="tool-form-row crawler-settings-row">
+        <div class="toolbar-row crawler-settings-row">
           <label class="crawler-field-label">邮管局并发</label>
           <input type="number" id="crawl-spb-concurrency" class="form-input" value="2" min="1" max="4" step="1"
                  title="仅作用于邮管局省份任务；1 = 串行，默认 2，上限 4。单个省份内部仍按页串行请求。">
@@ -2548,10 +2771,15 @@
 
       <div class="form-group">
         <label>数据目录</label>
-        <div class="tool-form-row crawler-settings-row">
+        <div class="toolbar-row crawler-settings-row">
           <label class="crawler-check"><input type="radio" name="cross-dir" value="output" checked> output（本次抓取结果）</label>
           <label class="crawler-check"><input type="radio" name="cross-dir" value="base"> base（参考库）</label>
         </div>
+      </div>
+
+      <div class="form-group">
+        <label class="crawler-check"><input type="checkbox" id="cross-addr-match"> 仅单边网点按邮管局详情地址补配</label>
+        <div class="form-group-hint">对「仅单边」的邮管记录打开详情页取「地址」，与邮政官网地址比对，命中的进「地址匹配」。需联网，首次较慢；地址缓存在 .cache/，重复对比不再抓。</div>
       </div>
 
       <div class="form-group">
@@ -2579,9 +2807,11 @@
 
 <!-- ===== 邮件管理（「国际退信」「待发 / 在途 / 妥收」「查询」均已接入） ===== -->
 <div id="mail-page" style="display:none;">
-  <div id="mail-header">
+  <div id="mail-header" class="page-head">
     <h2 id="mail-page-title">邮件管理</h2>
+  <div class="page-head-actions">
     <button id="btn-mail-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="mail-container">
     <!-- 占位卡片：目前所有模块都已开发，保留它作为「未开发模块」的兜底 -->
@@ -2603,10 +2833,10 @@
           输入运单号后查询，结果由 17TRACK 在线服务返回（需联网）。
         </p>
         <!--单号输入框。-->
-        <div class="tool-form-row">
+        <div class="toolbar-row">
           <input type="text" id="YQNum" class="form-input" maxlength="50" placeholder="输入运单号，如 RR123456789CN" autocomplete="off" />
           <!--用于调用脚本方法的按钮。-->
-          <input type="button" class="tool-btn-primary" value="查询" onclick="doTrack()" />
+          <input type="button" class="btn-primary" value="查询" onclick="doTrack()" />
         </div>
         <!--用于显示查询结果的容器。-->
         <div id="mail-query-context" class="mail-query-context" hidden></div>
@@ -2648,13 +2878,13 @@
     <div class="tool-card" id="mail-return-card" style="display:none;">
       <div class="tool-card-header">
         <h3>国际退信</h3>
-        <div class="mail-list-toolbar">
+        <div class="mail-list-toolbar toolbar-row">
           <span id="return-count" class="mail-list-count">共 0 条</span>
           <input type="text" id="f-return-search" class="form-input" placeholder="搜索号码 / 国家 / 互换局 / 邮路 / 备注" autocomplete="off">
           <label class="meter-sort-label" for="f-return-sort">排序</label>
           <select id="f-return-sort" class="form-select" title="选择排序要素"></select>
           <button type="button" id="btn-return-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
-          <button type="button" id="btn-return-add" class="btn-primary tool-btn-primary">+ 新增</button>
+          <button type="button" id="btn-return-add" class="btn-primary">+ 新增</button>
           <button type="button" id="btn-return-export" class="btn-small" title="导出为 JSON">导出</button>
           <button type="button" id="btn-return-export-excel" class="btn-small" title="导出为 Excel">导出 Excel</button>
           <button type="button" id="btn-return-import" class="btn-small" title="从 JSON 导入">导入</button>
@@ -2663,7 +2893,7 @@
       </div>
       <div class="tool-card-body">
         <div id="return-table-wrap">
-          <table class="return-table">
+          <table class="return-table data-table">
             <colgroup>
               <col style="width:170px;">
               <col style="width:88px;">
@@ -2697,23 +2927,36 @@
       </div>
     </div>
 
-    <!-- 列表卡片：待发 / 在途 / 妥收 共用一张表，按状态过滤 -->
+    <!-- 列表卡片：待发 / 在途 / 妥收 合成一页，用卡片头部的标签页切换状态 -->
     <div class="tool-card" id="mail-list-card" style="display:none;">
       <div class="tool-card-header">
-        <h3 id="mail-list-card-title">待发</h3>
-        <div class="mail-list-toolbar">
+        <div class="mail-tabs" id="mail-tabs" role="tablist" aria-label="邮件状态">
+          <button type="button" class="mail-tab is-active" data-mail-tab="pending" role="tab"
+                  aria-selected="true" aria-controls="mail-list-panel">
+            待发<span class="mail-tab-count" hidden>0</span>
+          </button>
+          <button type="button" class="mail-tab" data-mail-tab="transit" role="tab"
+                  aria-selected="false" aria-controls="mail-list-panel">
+            在途<span class="mail-tab-count" hidden>0</span>
+          </button>
+          <button type="button" class="mail-tab" data-mail-tab="delivered" role="tab"
+                  aria-selected="false" aria-controls="mail-list-panel">
+            妥收<span class="mail-tab-count" hidden>0</span>
+          </button>
+        </div>
+        <div class="mail-list-toolbar toolbar-row">
           <span id="mail-list-count" class="mail-list-count">共 0 条</span>
           <input type="text" id="mail-list-search" class="form-input" placeholder="搜索号码 / 种类 / 寄出寄达 / 内容" autocomplete="off">
-          <button type="button" id="btn-mail-add" class="btn-primary tool-btn-primary" style="display:none;">+ 新增</button>
+          <button type="button" id="btn-mail-add" class="btn-primary" style="display:none;">+ 新增</button>
           <button type="button" id="btn-mail-overdue" class="btn-small" title="只看超期的待发 / 在途邮件">超期 0</button>
           <button type="button" id="btn-mail-batch-query" class="btn-small" title="依次查询当前列表里的挂号信号码">批量查询</button>
           <button type="button" id="btn-mail-export-json" class="btn-small" title="导出当前状态的邮件为 JSON">导出 JSON</button>
           <button type="button" id="btn-mail-export-excel" class="btn-small" title="导出当前状态的邮件为 Excel">导出 Excel</button>
         </div>
       </div>
-      <div class="tool-card-body">
+      <div class="tool-card-body" id="mail-list-panel" role="tabpanel" aria-label="邮件列表">
         <div id="mail-table-wrap">
-          <table class="mail-table">
+          <table class="mail-table data-table">
             <colgroup>
               <col style="width:106px;">
               <col style="width:106px;">
@@ -2736,7 +2979,7 @@
             </thead>
           </table>
           <div id="mail-tbody-scroll">
-            <table class="mail-table">
+            <table class="mail-table data-table">
               <colgroup>
                 <col style="width:106px;">
                 <col style="width:106px;">
@@ -2748,6 +2991,15 @@
               </colgroup>
               <tbody id="mail-tbody"></tbody>
             </table>
+          </div>
+        </div>
+        <div id="mail-pager" class="records-pager mail-pager" hidden>
+          <span class="records-pager-meta">
+            <span id="mail-pager-info"></span>
+          </span>
+          <div class="records-pager-actions">
+            <button type="button" id="btn-mail-prev" class="btn-small" title="上一页">← 上一页</button>
+            <button type="button" id="btn-mail-next" class="btn-small" title="下一页">下一页 →</button>
           </div>
         </div>
         <div id="mail-list-empty" class="mail-list-empty" style="display:none;"></div>
@@ -2816,6 +3068,8 @@
         <label>内容</label>
         <input type="text" id="m-content" class="form-input" placeholder="邮寄内容（选填）" autocomplete="off">
       </div>
+      <input type="hidden" id="m-wish-id">
+      <div id="m-wish-hint" class="form-hint" style="display:none;"></div>
 
       <div class="form-actions">
         <button type="button" id="m-cancel" class="btn-cancel">取消</button>
@@ -2987,15 +3241,17 @@
 
 <!-- ===== 愿望清单：要去信求戳的邮局 ===== -->
 <div id="wishlist-page" style="display:none;">
-  <div id="wishlist-header">
+  <div id="wishlist-header" class="page-head">
     <h2>愿望清单</h2>
+  <div class="page-head-actions">
     <button type="button" id="btn-wishlist-back" class="btn-secondary">← 返回</button>
+  </div>
   </div>
   <div id="wishlist-container">
     <div class="tool-card">
       <div class="tool-card-header">
         <h3>要去信求戳的邮局</h3>
-        <div class="mail-list-toolbar">
+        <div class="mail-list-toolbar toolbar-row">
           <span id="wish-count" class="mail-list-count">共 0 条</span>
           <input type="text" id="f-wish-search" class="form-input" placeholder="搜索邮局 / 地址 / 邮编 / 内容 / 备注" autocomplete="off">
           <label class="meter-sort-label" for="f-wish-status-filter">状态</label>
@@ -3009,24 +3265,36 @@
           <label class="meter-sort-label" for="f-wish-sort">排序</label>
           <select id="f-wish-sort" class="form-select" title="选择排序要素"></select>
           <button type="button" id="btn-wish-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
-          <button type="button" id="btn-wish-add" class="btn-primary tool-btn-primary">+ 新增</button>
+          <button type="button" id="btn-wish-overdue" class="btn-small" title="只看待寄超过 30 天 / 已寄超过 60 天的愿望">超期 0</button>
+          <button type="button" id="btn-wish-export" class="btn-small" title="把当前筛选或已勾选的愿望导出为地址标签">导出地址标签</button>
+          <button type="button" id="btn-wish-add" class="btn-primary">+ 新增</button>
         </div>
       </div>
       <div class="tool-card-body">
+        <div id="wish-batch-bar" class="wish-batch-bar toolbar-row" hidden>
+          <span id="wish-batch-count" class="wish-batch-count">已选 0 条</span>
+          <button type="button" class="btn-small" data-wish-batch="sent" title="把已选愿望标记为已寄；寄出日期为空时补当天">标记已寄</button>
+          <button type="button" class="btn-small" data-wish-batch="replied" title="把已选愿望标记为已回；收到日期为空时补当天">标记已回</button>
+          <button type="button" class="btn-small" data-wish-batch="abandoned" title="把已选愿望标记为放弃">标记放弃</button>
+          <button type="button" class="btn-small wish-danger" data-wish-batch="delete" title="删除已选愿望（不可恢复）">删除</button>
+          <button type="button" class="btn-small" id="wish-batch-clear">取消选择</button>
+        </div>
         <div id="wish-table-wrap">
-          <table class="wish-table">
+          <table class="wish-table data-table">
             <colgroup>
+              <col style="width:36px;">
               <col style="width:170px;">
-              <col style="width:260px;">
+              <col style="width:250px;">
+              <col style="width:80px;">
+              <col style="width:220px;">
               <col style="width:84px;">
-              <col style="width:260px;">
-              <col style="width:84px;">
-              <col style="width:104px;">
-              <col style="width:104px;">
-              <col style="width:230px;">
+              <col style="width:100px;">
+              <col style="width:100px;">
+              <col style="width:320px;">
             </colgroup>
             <thead>
               <tr>
+                <th class="wish-check-col"><input type="checkbox" id="wish-check-all" title="全选当前筛选结果"></th>
                 <th>邮局名称</th>
                 <th>地址</th>
                 <th>邮编</th>
@@ -3181,6 +3449,14 @@
         <span class="wish-detail-value" id="wish-detail-postal"></span>
       </div>
       <div class="wish-detail-line">
+        <span class="wish-detail-label">关联邮件</span>
+        <span class="wish-detail-value" id="wish-detail-mail">—</span>
+      </div>
+      <div class="wish-detail-line">
+        <span class="wish-detail-label">关联日戳</span>
+        <span class="wish-detail-value" id="wish-detail-record">—</span>
+      </div>
+      <div class="wish-detail-line">
         <span class="wish-detail-label">寄出日期</span>
         <span class="wish-detail-value" id="wish-detail-send"></span>
       </div>
@@ -3198,6 +3474,8 @@
       </div>
       <div class="wish-detail-meta" id="wish-detail-meta"></div>
       <div class="form-actions">
+        <button type="button" id="wish-detail-mail-btn" class="btn-secondary">生成待发邮件</button>
+        <button type="button" id="wish-detail-record-btn" class="btn-secondary">录入日戳</button>
         <button type="button" id="wish-detail-edit" class="btn-secondary">编辑</button>
         <button type="button" id="wish-detail-ok" class="btn-primary">关闭</button>
       </div>
@@ -3207,9 +3485,9 @@
 
 <!-- ===== 成就：徽章墙 / 点亮地图 / 年度总结 ===== -->
 <section id="achievements-page" class="achievements-page" hidden aria-label="成就">
-  <div class="achievements-header">
+  <div class="page-head">
     <h2>成就</h2>
-    <div class="achievements-actions">
+    <div class="page-head-actions">
       <span class="achievements-hint" id="ach-summary">正在评估…</span>
       <button type="button" id="btn-achievements-reeval" class="btn-small" title="按当前数据重新评估一次（只补不删）">重新评估</button>
       <button type="button" id="btn-achievements-back" class="btn-secondary">← 返回</button>
@@ -3269,10 +3547,13 @@
 
 <!-- ===== 关于：版本 / 运行环境 / 数据目录 / 外观 ===== -->
 <section id="about-page" class="about-page" hidden aria-label="关于本应用">
-  <div class="about-header">
+  <div class="page-head">
+    <div class="page-head-main">
+      <h2>关于</h2>
+    </div>
+    <div class="page-head-actions">
     <button type="button" id="btn-about-back" class="btn-secondary">← 返回</button>
-    <h2>关于</h2>
-    <span class="about-header-spacer"></span>
+    </div>
   </div>
 
   <div class="about-body">
@@ -3294,6 +3575,7 @@
           <dt>Node.js</dt><dd id="about-node">—</dd>
           <dt>平台</dt><dd id="about-platform">—</dd>
         </dl>
+        <p class="about-hint about-update-time" id="update-time" title="参考库最后一次刷新的时间">数据更新: —</p>
       </div>
 
       <div class="about-card">
@@ -3336,6 +3618,7 @@
 <script src="js/photo-kind.js"></script>
 <script src="js/idb.js"></script>
 <script src="js/store.js"></script>
+<script src="js/trash.js"></script>
 <script src="js/theme.js"></script>
 <script src="js/export-utils.js"></script>
 <script src="js/markdown.js"></script>
@@ -3485,6 +3768,7 @@ const Dialog = {
 <script src="js/image-editor.js"></script>
 <script src="js/form.js"></script>
 <script src="js/maintenance.js"></script>
+<script src="js/data-health.js"></script>
 <script src="js/record-detail.js"></script>
 <script src="js/coord-dialog.js"></script>
 <script src="js/coord-datum.js"></script>
@@ -3493,6 +3777,7 @@ const Dialog = {
 <script src="js/office-refs.js"></script>
 <script src="js/office-ref-dialog.js"></script>
 <script src="js/office-map.js"></script>
+<script src="js/trip-plan.js"></script>
 <script src="js/app.js"></script>
 <script src="js/global-search.js"></script>
 <script src="js/about.js"></script>

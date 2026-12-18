@@ -12,7 +12,7 @@
  * 地图会聚焦到该行政区（有边界数据时），只在这个范围内看点位的分布。
  * 选到区县后还可以打开「含未收集网点」：把参考库里该区县尚未收集的网点
  * 也画到地图上（坐标按 11185 名称查询补，查不到的弹窗手动匹配，见 js/office-refs.js）。
- * 点位构建统一走 js/geo-points.js（与统计页同一份口径）。
+ * 点位构建统一走 js/geo-points.js。
  *
  * 三种底图共用同一套筛选 / 选中 / 未定位记录逻辑：
  *   - builtin：内置 ECharts geo + DataV GeoJSON（GCJ-02）
@@ -377,15 +377,14 @@ const OfficeMapPage = (function () {
   /**
    * 异步补「未收集网点」点位：先画记录点位，查完再重画一次。
    * @param {number} token renderToken
-   * @param {Array} records 当前筛选后的记录（重绘统计用）
    */
-  async function loadRefPoints(token, records) {
+  async function loadRefPoints(token) {
     const scope = refScope();
     if (!scope || !refOn) return;
 
     if (typeof OfficeRefs === 'undefined') {
       refStatus = '参考网点模块未加载';
-      renderSummary(records);
+      renderSummary();
       return;
     }
 
@@ -395,7 +394,7 @@ const OfficeMapPage = (function () {
     let progressTimer = setTimeout(() => {
       if (token !== renderToken || !visible) return;
       refStatus = '正在匹配未收集网点…';
-      renderSummary(records);
+      renderSummary();
     }, 250);
 
     let result = null;
@@ -406,13 +405,13 @@ const OfficeMapPage = (function () {
         onProgress: (done, total) => {
           if (token !== renderToken || !visible) return;
           refStatus = `正在匹配未收集网点 ${done} / ${total}…`;
-          renderSummary(records);
+          renderSummary();
         },
       });
     } catch (e) {
       console.warn('[OfficeMap] 未收集网点匹配失败:', e);
       refStatus = '匹配失败，可稍后重试';
-      renderSummary(records);
+      renderSummary();
       return;
     } finally {
       clearTimeout(progressTimer);
@@ -439,7 +438,7 @@ const OfficeMapPage = (function () {
     } else {
       drawChart();
     }
-    renderSummary(records);
+    renderSummary();
     renderPointList();
 
     // 接口整体不可用时不要弹一堆待匹配，避免把断网当成「都没匹配到」
@@ -900,20 +899,16 @@ const OfficeMapPage = (function () {
   // ============================================================
   // 右侧面板
   // ============================================================
-  function renderSummary(records) {
+  /**
+   * 右侧面板顶部：只在勾选「含未收集网点」时显示参考库统计。
+   * 记录数 / 假邮局 / 真实点位 / 城市中心 / 已上图 那一行已去掉，
+   * 没有参考库内容时整块隐藏，把高度让给下面的点位列表。
+   */
+  function renderSummary() {
     const el = $('omap-summary');
     if (!el) return;
-    const real = points.filter((p) => !p.approx).length;
-    const approx = points.filter((p) => p.approx).length;
-    const mapped = points.reduce((sum, p) => sum + (Number(p.value[2]) || 0), 0);
-    const bits = [`<b>${records.length}</b> 条记录`];
-    const fake = records.filter((r) => r && r.status === 'fake').length;
-    if (fake > 0) bits.push(`假邮局 <b>${fake}</b>`);
-    bits.push(`真实点位 <b>${real}</b>`);
-    if (approx > 0) bits.push(`城市中心 <b>${approx}</b>`);
-    bits.push(`已上图 <b>${mapped}</b> 条`);
 
-    let html = bits.join(' · ');
+    let html = '';
 
     if (refOn && refScope()) {
       const refBits = [];
@@ -926,10 +921,11 @@ const OfficeMapPage = (function () {
       const link = refUnmatched.length > 0
         ? ' · <button type="button" class="omap-link" data-ref-open="1">手动匹配</button>'
         : '';
-      html += `<div class="omap-summary-ref">${refBits.join(' · ')}${link}</div>`;
+      html = `<div class="omap-summary-ref">${refBits.join(' · ')}${link}</div>`;
     }
 
     el.innerHTML = html;
+    el.hidden = html === '';
   }
 
   /**
@@ -1245,14 +1241,14 @@ const OfficeMapPage = (function () {
       drawChart();
     }
 
-    renderSummary(records);
+    renderSummary();
     renderPointList();
     renderPointPhoto();
     renderMissing(records);
 
     // 未收集网点要联网按名称查坐标，放到首屏画完之后再补，不挡地图显示
     if (refOn && scope) {
-      loadRefPoints(token, records).catch((e) => {
+      loadRefPoints(token).catch((e) => {
         console.warn('[OfficeMap] 未收集网点加载失败:', e);
       });
     }

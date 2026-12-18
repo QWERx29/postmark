@@ -4,13 +4,15 @@
  * 为什么在服务端
  * -------------
  * 记录存在 localStorage（渲染层），图片存在磁盘（服务端）。要把两者打成**一个**
- * 备份包，只能由服务端把图片读出来、把渲染层发来的四张表写进去；恢复时同理，
+ * 备份包，只能由服务端把图片读出来、把渲染层发来的六张表写进去；恢复时同理，
  * 图片必须由服务端落盘，渲染层只负责把表写回 localStorage。
  *
  * 备份包结构（zip）
  * -----------------
- *   manifest.json       格式标识 / 版本 / 创建时间 / 四表条数 / 图片数量与大小 / base 签名
- *   tables.json         { records, meters, mails, returns, trash }
+ *   manifest.json       格式标识 / 版本 / 创建时间 / 六表条数 / 图片数量与大小 / base 签名
+ *   tables.json         { records, meters, mails, returns, wishes, achievements, trash }
+ *                       achievements 是成就状态对象（结构同 localStorage 的
+ *                       postmark_achievements），缺字段时置 null；wishes 是愿望清单数组。
  *   base.json           base 目录签名（可选，用来提示"参考库需要重新导入"）
  *   images/<相对路径>    图片，路径与记录里的 photos 字段一一对应
  *
@@ -25,7 +27,7 @@
  *
  * 自动快照
  * --------
- *   writeSnapshot() 把四表写成 output/backup/autosnapshot-YYYYMMDD-HHMMSS.json，
+ *   writeSnapshot() 把六表写成 output/backup/autosnapshot-YYYYMMDD-HHMMSS.json，
  *   并按 keep 份数清理旧快照。手动备份包（.zip）不参与自动清理。
  *
  * 安全约定
@@ -61,7 +63,7 @@ const DEFAULT_MAX_UPLOAD = 2 * 1024 * 1024 * 1024;   // 2 GiB
 /** manifest / base.json 读取上限 */
 const MANIFEST_MAX_BYTES = 2 * 1024 * 1024;
 
-/** tables.json 读取上限（四表纯文本，足够大） */
+/** tables.json 读取上限（六表纯文本，足够大） */
 const TABLES_MAX_BYTES = 512 * 1024 * 1024;
 
 /** 备份包内图片数量上限（防御异常包） */
@@ -190,17 +192,42 @@ function stamp(date) {
     + `-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 }
 
-/** 把四张表归一成数组，脏数据不至于让备份流程崩掉 */
+/**
+ * 把六张表归一：数组表统一成数组、成就状态统一成对象，
+ * 旧备份包缺 wishes / achievements 时按空处理，脏数据不至于让备份流程崩掉
+ */
 function normalizeTables(input) {
   const src = (input && typeof input === 'object') ? input : {};
   const arr = (v) => (Array.isArray(v) ? v : []);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   return {
     records: arr(src.records),
     meters: arr(src.meters),
     mails: arr(src.mails),
     returns: arr(src.returns),
+    wishes: arr(src.wishes),
+    achievements: obj(src.achievements),
     trash: arr(src.trash),
+    // 其余四张表的回收站（邮资机戳 / 邮件 / 国际退信 / 愿望清单）。
+    // 旧备份包没有这些字段，按空数组处理；恢复时不会误清空现有回收站。
+    trashMeters: arr(src.trashMeters),
+    trashMails: arr(src.trashMails),
+    trashReturns: arr(src.trashReturns),
+    trashWishes: arr(src.trashWishes),
+    // 旧备份包没有这两个字段：恢复时据此决定「覆盖」要不要清空现有愿望 / 成就，
+    // 避免拿一个改造前生成的包恢复时把新数据抹掉。
+    hasWishes: Object.prototype.hasOwnProperty.call(src, 'wishes'),
+    hasAchievements: Object.prototype.hasOwnProperty.call(src, 'achievements'),
   };
+}
+
+/** 成就解锁数：unlocked 的键数（缺字段 / 脏数据按 0） */
+function achievementsUnlockedCount(achievements) {
+  const a = (achievements && typeof achievements === 'object' && !Array.isArray(achievements))
+    ? achievements.unlocked
+    : null;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return 0;
+  return Object.keys(a).length;
 }
 
 function countsOf(tables) {
@@ -210,7 +237,13 @@ function countsOf(tables) {
     meters: t.meters.length,
     mails: t.mails.length,
     returns: t.returns.length,
+    wishes: t.wishes.length,
+    achievements: achievementsUnlockedCount(t.achievements),
     trash: t.trash.length,
+    trashMeters: t.trashMeters.length,
+    trashMails: t.trashMails.length,
+    trashReturns: t.trashReturns.length,
+    trashWishes: t.trashWishes.length,
   };
 }
 
@@ -280,7 +313,7 @@ function safeJoin(rootDir, relPath) {
 // ============================================================
 
 /**
- * 写一份四表快照（JSON），并按 keep 清理旧快照。
+ * 写一份六表快照（JSON），并按 keep 清理旧快照。
  * @param {object} tables
  * @param {{reason?:string, keep?:number}} [opts]
  * @returns {{name:string, size:number, createdAt:string, counts:object, kept:number}}
@@ -386,7 +419,7 @@ function collectImages() {
 
 /**
  * 打一个完整备份包。
- * @param {object} tables 四表数据
+ * @param {object} tables 六表数据
  * @param {{base?:object, note?:string}} [opts]
  * @returns {{name:string, size:number, createdAt:string, counts:object,
  *            images:object, downloadUrl:string}}
@@ -397,7 +430,9 @@ function createPackage(tables, opts) {
   const counts = countsOf(t);
   const images = collectImages();
 
-  if (counts.records + counts.meters + counts.mails + counts.returns === 0 && images.length === 0) {
+  // 成就状态本身不算「有数据」：只有徽章标记、没有记录 / 愿望时不凭空生成备份包
+  const tableTotal = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes;
+  if (tableTotal === 0 && images.length === 0) {
     throw badRequest('当前没有可备份的数据');
   }
 

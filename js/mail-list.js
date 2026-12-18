@@ -3,10 +3,10 @@
  * =====================================================
  * 依赖: MailStore（数据）、Dialog（提示）、17TRACK 查询组件（index.html，可选）
  *
- * 三个模块是同一张表的三个状态视图：
- *   - 列表按当前模块的状态过滤；
+ * 三个状态收在同一个页面里，用卡片头部的标签页切换（不再各占一个侧边栏入口）：
+ *   - 列表按当前标签的状态过滤；
  *   - **只有「待发」出现「+ 新增」**（业务约定：条目一律先落到待发）；
- *   - 状态流转按钮把条目推向下一个模块，也可退回，便于纠错。
+ *   - 状态流转按钮把条目推向下一个状态标签，也可退回，便于纠错。
  *
  * 对外接口（app.js 使用）: window.MailList
  */
@@ -14,7 +14,7 @@
 
   const $ = (id) => document.getElementById(id);
 
-  /** 当前模块状态 */
+  /** 当前标签状态 */
   let currentStatus = 'pending';
   let formOpen = false;
   /** 只看超期（待发 > 7 天 / 在途 > 30 天） */
@@ -25,17 +25,27 @@
   /** 超期阈值（天）：待发迟迟没发出、在途迟迟没妥收 */
   const OVERDUE_DAYS = { pending: 7, transit: 30 };
 
+  /** 每页展示的邮件条数（分页渲染，避免一次插入大量行） */
+  const MAIL_PAGE_SIZE = 20;
+
+  /** 当前页码（1 起）；切换标签 / 搜索 / 只看超期变化时回到第 1 页 */
+  let pageNo = 1;
+
   let els = null;
 
   function cacheEls() {
     els = {
       card: $('mail-list-card'),
-      cardTitle: $('mail-list-card-title'),
+      tabs: Array.from(document.querySelectorAll('#mail-tabs [data-mail-tab]')),
       count: $('mail-list-count'),
       search: $('mail-list-search'),
       addBtn: $('btn-mail-add'),
       tbody: $('mail-tbody'),
       empty: $('mail-list-empty'),
+      pager: $('mail-pager'),
+      pagerInfo: $('mail-pager-info'),
+      pagerPrev: $('btn-mail-prev'),
+      pagerNext: $('btn-mail-next'),
       overlay: $('mail-form-overlay'),
       form: $('mail-form'),
       formTitle: $('mail-form-title'),
@@ -54,6 +64,8 @@
       fFrom: $('m-from'),
       fTo: $('m-to'),
       fContent: $('m-content'),
+      fWishId: $('m-wish-id'),
+      wishHint: $('m-wish-hint'),
       exportJsonBtn: $('btn-mail-export-json'),
       exportExcelBtn: $('btn-mail-export-excel'),
       overdueBtn: $('btn-mail-overdue'),
@@ -114,6 +126,11 @@
     const d = document.createElement('div');
     d.textContent = s == null ? '' : String(s);
     return d.innerHTML;
+  }
+
+  /** 属性值转义：esc() 不转引号，塞进 data-* / title 时必须再转一次 */
+  function escAttr(s) {
+    return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   /** 距今多少天（按本地日期，忽略时分秒）；日期无效返回 null */
@@ -185,18 +202,38 @@
   // ============================================================
   // 渲染
   // ============================================================
+  /** 标签栏：高亮当前状态，并刷新各状态的条数（0 条时不显示角标） */
+  function syncTabs() {
+    if (!els || !els.tabs) return;
+    els.tabs.forEach((tab) => {
+      const status = tab.dataset.mailTab;
+      const active = status === currentStatus;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+      const badge = tab.querySelector('.mail-tab-count');
+      if (!badge) return;
+      const n = MailStore.count(status);
+      badge.textContent = String(n);
+      badge.hidden = n === 0;
+    });
+  }
+
   function render() {
     if (!els) cacheEls();
+    // 每次进入 / 刷新列表前先清理过期妥收邮件（幂等，没有可清理项时不通知）
+    MailStore.purgeExpiredDelivered();
     const list = currentList();
     const total = MailStore.count(currentStatus);
     const term = (searchTerms[currentStatus] || '').trim();
     const overdue = overdueTotal();
+    const archived = MailStore.archivedCount();
 
-    els.cardTitle.textContent = MailStore.STATUS_LABEL[currentStatus];
+    syncTabs();
     let countText = (term || overdueOnly)
       ? `筛选出 ${list.length} / 共 ${total} 条`
       : `共 ${total} 条`;
     if (overdue > 0) countText += ` · 超期 ${overdue} 条`;
+    if (archived > 0) countText += ` · 已自动清理 ${archived} 条`;
     els.count.textContent = countText;
     // 业务约定：只有「待发」能新增
     els.addBtn.style.display = currentStatus === 'pending' ? '' : 'none';
@@ -223,12 +260,23 @@
       els.empty.textContent = total === 0
         ? `暂无${MailStore.STATUS_LABEL[currentStatus]}邮件`
         : (overdueOnly ? '当前没有超期邮件' : '没有匹配的记录');
+      renderPager(1, 1, 0);
       return;
     }
     els.empty.style.display = 'none';
 
-    els.tbody.innerHTML = list.map(r => {
+    const totalPages = Math.max(1, Math.ceil(list.length / MAIL_PAGE_SIZE));
+    if (pageNo > totalPages) pageNo = totalPages;
+    if (pageNo < 1) pageNo = 1;
+    const start = (pageNo - 1) * MAIL_PAGE_SIZE;
+    const pageRows = list.slice(start, start + MAIL_PAGE_SIZE);
+
+    els.tbody.innerHTML = pageRows.map(r => {
       const days = overdueDays(r);
+      const wish = r.wishId && typeof WishStore !== 'undefined' ? WishStore.getById(r.wishId) : null;
+      const wishChip = wish
+        ? `<button type="button" class="mail-wish-chip" data-wish="${escAttr(wish.id)}" title="查看关联愿望：${escAttr(wish.name || '未命名邮局')} · ${escAttr(WishStore.STATUS_LABEL[wish.status] || wish.status)}">✉ 求戳</button>`
+        : '';
       return `
       <tr${days > 0 ? ' class="is-overdue"' : ''}>
         <td style="width:110px;">${esc(r.sendDate) || '-'}</td>
@@ -236,12 +284,30 @@
         <td style="width:170px;" class="mail-no-cell">${esc(r.mailNo) || '-'}${days > 0 ? `<span class="mail-overdue-badge" title="已超过 ${OVERDUE_DAYS[r.status]} 天">超期 ${days} 天</span>` : ''}</td>
         <td style="width:130px;">${esc(r.fromPlace) || '-'}</td>
         <td style="width:130px;">${esc(r.toPlace) || '-'}</td>
-        <td class="mail-content-cell" title="${esc(r.content)}">${esc(r.content) || '-'}</td>
+        <td class="mail-content-cell" title="${escAttr(r.content)}">${wishChip}${esc(r.content) || (wishChip ? '' : '-')}</td>
         <td style="width:290px;" class="mail-actions">${rowActions(r)}</td>
       </tr>`;
     }).join('');
 
     bindRowEvents();
+    renderPager(pageNo, totalPages, list.length);
+    const scrollEl = $('mail-tbody-scroll');
+    if (scrollEl) scrollEl.scrollTop = 0;
+  }
+
+  /** 底部分页信息与上一页 / 下一页按钮 */
+  function renderPager(page, totalPages, total) {
+    if (!els || !els.pager) return;
+    if (!total) {
+      els.pager.hidden = true;
+      return;
+    }
+    els.pager.hidden = false;
+    if (els.pagerInfo) {
+      els.pagerInfo.textContent = `第 ${page} / ${totalPages} 页 · 共 ${total} 条`;
+    }
+    if (els.pagerPrev) els.pagerPrev.disabled = page <= 1;
+    if (els.pagerNext) els.pagerNext.disabled = page >= totalPages;
   }
 
   /** 行内操作按钮：编辑 / 查询 / 状态流转 / 删除 */
@@ -266,6 +332,11 @@
     els.tbody.querySelectorAll('button[data-act]').forEach(btn => {
       btn.addEventListener('click', () => handleAction(btn.dataset.act, btn.dataset.id, btn.dataset.to));
     });
+    els.tbody.querySelectorAll('.mail-wish-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('postmark-open-wish', { detail: { id: btn.dataset.wish } }));
+      });
+    });
   }
 
   async function handleAction(act, id, to) {
@@ -284,12 +355,17 @@
       } else {
         if (!(await Dialog.confirm(`把「${rec.mailNo || '该邮件'}」退回「${label}」？`))) return;
       }
-      MailStore.setStatus(id, to);
+      const updated = MailStore.setStatus(id, to);
+      // 求戳信进入在途 / 妥收后，把关联愿望从「待寄」推进到「已寄」
+      if (updated && typeof WishStore !== 'undefined' && WishStore.applyMailStatus) {
+        WishStore.applyMailStatus(updated);
+      }
       return;
     }
 
     if (act === 'del') {
-      if (!(await Dialog.confirm(`确定删除「${rec.mailNo || '该邮件'}」？此操作不可恢复！`))) return;
+      if (!(await Dialog.confirm(`确定删除「${rec.mailNo || '该邮件'}」？\n\n会先移入回收站，30 天内可在「数据安全 → 回收站」恢复。`))) return;
+      if (typeof WishStore !== 'undefined' && WishStore.unlinkMail) WishStore.unlinkMail(id);
       MailStore.remove(id);
     }
   }
@@ -425,8 +501,32 @@
       .join('');
   }
 
-  function openForm(rec) {
+  /** 表单顶部的「关联愿望」提示（没有关联时隐藏） */
+  function syncWishHint() {
+    if (!els || !els.wishHint) return;
+    const id = els.fWishId ? els.fWishId.value.trim() : '';
+    const wish = id && typeof WishStore !== 'undefined' ? WishStore.getById(id) : null;
+    if (!wish) {
+      els.wishHint.style.display = 'none';
+      els.wishHint.textContent = '';
+      return;
+    }
+    els.wishHint.style.display = 'block';
+    els.wishHint.textContent = `关联愿望：${wish.name || '未命名邮局'}`
+      + ` · ${WishStore.STATUS_LABEL[wish.status] || wish.status}`
+      + (wish.address ? ` · ${wish.address}` : '');
+  }
+
+  /**
+   * 打开新增 / 编辑表单。
+   * @param {object|null} rec
+   * @param {{wish?:object, wishId?:string}} [options] 从愿望清单生成时预填
+   */
+  function openForm(rec, options) {
     if (!els) cacheEls();
+    const opts = options || {};
+    const presetWish = opts.wish
+      || (opts.wishId && typeof WishStore !== 'undefined' ? WishStore.getById(opts.wishId) : null);
     const isEdit = !!rec;
     els.formTitle.textContent = isEdit ? '编辑邮件记录' : '新增邮件记录（待发）';
     els.fId.value = isEdit ? rec.id : '';
@@ -438,15 +538,36 @@
     els.fType.value = isEdit && rec.mailType ? rec.mailType : MailStore.DEFAULT_MAIL_TYPE;
     els.fNo.value = isEdit ? rec.mailNo : '';
     els.fFrom.value = isEdit ? rec.fromPlace : '';
-    els.fTo.value = isEdit ? rec.toPlace : '';
-    els.fContent.value = isEdit ? rec.content : '';
+    if (isEdit) {
+      els.fTo.value = rec.toPlace;
+      els.fContent.value = rec.content;
+      els.fWishId.value = rec.wishId || '';
+    } else if (presetWish) {
+      // 求戳信：寄达地填邮局地址，内容带上网点与求戳要求
+      els.fTo.value = presetWish.address || presetWish.name || '';
+      els.fContent.value = presetWish.content
+        ? `求戳：${presetWish.name || ''}｜${presetWish.content}`
+        : `求戳：${presetWish.name || ''}`;
+      els.fWishId.value = presetWish.id;
+    } else {
+      els.fTo.value = '';
+      els.fContent.value = '';
+      els.fWishId.value = '';
+    }
     syncTypeUI();
+    syncWishHint();
 
     formOpen = true;
     els.overlay.classList.add('active');
     document.body.style.overflow = 'hidden';
     // 挂号信先聚焦号码框；平信没有号码可填，落到寄出地
     setTimeout(() => (MailStore.requiresMailNo(els.fType.value) ? els.fNo : els.fFrom).focus(), 50);
+  }
+
+  /** 从愿望清单生成待发邮件（app.js 切页后调用） */
+  function openFromWish(wish) {
+    if (!wish) return;
+    openForm(null, { wish });
   }
 
   /** @returns {boolean} 是否真的关掉了一个打开中的表单（供 Esc 处理判断） */
@@ -492,7 +613,12 @@
       fromPlace: els.fFrom.value.trim(),
       toPlace: els.fTo.value.trim(),
       content: els.fContent.value.trim(),
+      wishId: els.fWishId ? els.fWishId.value.trim() : '',
     };
+    // 愿望可能已在别处删除：不要写入指向不存在愿望的 id
+    if (data.wishId && (typeof WishStore === 'undefined' || !WishStore.getById(data.wishId))) {
+      data.wishId = '';
+    }
 
     const id = els.fId.value;
     if (id) {
@@ -501,7 +627,15 @@
       MailStore.update(id, data);
     } else {
       // 新增一律落到「待发」
-      MailStore.add({ ...data, status: 'pending' });
+      const saved = MailStore.add({ ...data, status: 'pending' });
+      // 从愿望生成的邮件：把邮件 id 写回愿望，愿望侧就能显示「邮件」入口
+      if (saved && data.wishId && typeof WishStore !== 'undefined'
+          && WishStore.getById(data.wishId) && WishStore.linkMail) {
+        WishStore.linkMail(data.wishId, saved.id);
+        if (typeof window.showToast === 'function') {
+          window.showToast('已生成待发邮件并关联愿望', 'success');
+        }
+      }
     }
     closeForm();
   }
@@ -525,8 +659,14 @@
     }
 
     els.addBtn.addEventListener('click', () => openForm(null));
+    if (els.tabs && els.tabs.length) {
+      els.tabs.forEach((tab) => {
+        tab.addEventListener('click', () => show(tab.dataset.mailTab));
+      });
+    }
     els.search.addEventListener('input', () => {
       searchTerms[currentStatus] = els.search.value;
+      pageNo = 1;
       render();
     });
     els.form.addEventListener('submit', submitForm);
@@ -549,10 +689,28 @@
     if (els.overdueBtn) {
       els.overdueBtn.addEventListener('click', () => {
         overdueOnly = !overdueOnly;
+        pageNo = 1;
         render();
       });
     }
     if (els.batchQueryBtn) els.batchQueryBtn.addEventListener('click', batchQuery);
+
+    // 底部分页：上一页 / 下一页
+    if (els.pagerPrev) {
+      els.pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        render();
+      });
+    }
+    if (els.pagerNext) {
+      els.pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(currentList().length / MAIL_PAGE_SIZE));
+        if (pageNo >= totalPages) return;
+        pageNo++;
+        render();
+      });
+    }
 
     // 发出日期：日历弹窗（统一组件，含年历切换）
     els.dateInput.addEventListener('click', toggleCalendar);
@@ -568,21 +726,25 @@
   }
 
   /**
-   * 切到某个模块的状态视图。
+   * 切到某个状态标签。
    * @param {'pending'|'transit'|'delivered'} status
    */
   function show(status) {
     if (!els) cacheEls();
     currentStatus = MailStore.STATUSES.includes(status) ? status : 'pending';
     overdueOnly = false;
+    pageNo = 1;
     els.search.value = searchTerms[currentStatus] || '';
     render();
   }
 
   window.MailList = {
     show: (status) => show(status),
+    /** 回到本页时沿用上次停留的标签（首次进入即「待发」） */
+    showLast: () => show(currentStatus),
     render: () => render(),
-    openForm: (rec) => openForm(rec || null),
+    openForm: (rec, options) => openForm(rec || null, options || null),
+    openFromWish: (wish) => openFromWish(wish),
     closeForm: () => closeForm(),
   };
 

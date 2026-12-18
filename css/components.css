@@ -1,0 +1,358 @@
+/* ============================================================
+   组件层：表单控件 / 按钮 / 页面骨架 / 工具栏 / 数据表
+   ------------------------------------------------------------
+   只放「多个页面共用、且只该有一种实现」的样式。单个页面特有的
+   东西仍写在 style.css 的页面段里，不要往这里堆。
+
+   本文件必须在 style.css 之后引入（依赖 :root 里的令牌）。
+
+   迁移进度：全部主页面的页头、工具栏、数据表都已迁到这里的
+   .page-head / .toolbar-row / .data-table；style.css 里不再保留
+   `#{page}-header` 一类的旧写法。新增页面直接复用这几组类，
+   需要更窄的宽度只在页面段改 width，不要再覆盖颜色 / 边框 / 高度。
+   ============================================================ */
+
+/* ---- 表单控件：输入框 / 下拉框 / 文本域共用一套外观 ----
+   边框、圆角、内边距、焦点环与 hover / disabled / readonly 状态
+   只在这里定义一次。高度固定 34px，文本域由 min-height 控制。
+   页面段只允许改宽度，紧凑密度由 .toolbar-row 统一收窄。 */
+.form-input,
+.form-select,
+.form-textarea {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  transition: border-color .2s, box-shadow .2s;
+  outline: none;
+}
+.form-textarea {
+  height: auto;
+  min-height: 60px;
+  padding: 7px 10px;
+  resize: vertical;
+}
+/* hover / focus：只对可编辑的控件生效；禁用与只读不跟着变绿 */
+.form-input:hover:not(:disabled):not(:read-only),
+.form-select:hover:not(:disabled),
+.form-textarea:hover:not(:disabled):not(:read-only) { border-color: var(--accent); }
+.form-input:focus,
+.form-select:focus,
+.form-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+/* 只读态：--text-4；禁用态：--text-5。两条规则都写在 hover 之后，
+   悬停时也不会被 hover 的边框色盖掉。 */
+.form-input:read-only:not(:disabled),
+.form-textarea:read-only:not(:disabled) {
+  background-color: var(--surface-3);
+  color: var(--text-4);
+  cursor: default;
+}
+.form-input:disabled,
+.form-select:disabled,
+.form-textarea:disabled {
+  background-color: var(--surface-2);
+  color: var(--text-5);
+  cursor: not-allowed;
+}
+/* 下拉框：去掉系统箭头，换成内联 SVG 折线箭头（颜色随主题变量走）。
+   右侧 26px 是箭头 + 间隙的固定占位，页面级规则改 padding 时要保留右侧空间。 */
+.form-select {
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  padding: 0 26px 0 10px;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 日期框 / 小时下拉 ----
+   它们不是原生表单控件，但边框、圆角、底色、hover 与焦点环
+   和上面的 .form-input 共用同一组令牌；页面段只保留宽度、字号与内部排布。 */
+.date-input,
+.hour-select {
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-1);
+  background-color: var(--surface);
+  transition: border-color .2s, box-shadow .2s;
+}
+.date-input:hover,
+.hour-select:hover:not(:disabled) { border-color: var(--accent); }
+.date-input:focus-within,
+.date-input.active,
+.hour-select:focus {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.hour-select:disabled {
+  background-color: var(--surface-2);
+  color: var(--text-5);
+  cursor: not-allowed;
+}
+
+/* ---- 按钮：两档固定高度 ----
+   普通 34px（.btn-primary / .btn-secondary / .btn-cancel），
+   紧凑 28px（.btn-small，工具栏里再收到 30px，见 .toolbar-row）。
+   高度不再由 padding 撑，和同行的 34px 下拉框 / 30px 工具栏控件对齐。 */
+.btn-primary,
+.btn-secondary,
+.btn-cancel,
+.btn-small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--r-1);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.btn-secondary { background: var(--surface); border-color: var(--accent); color: var(--accent); }
+.btn-cancel { background: var(--surface); border-color: var(--border); color: var(--text); }
+.btn-small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-sm);
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+/* hover 规则放在所有尺寸规则之后：.btn-primary.btn-small 这类组合
+   要保留主按钮的底色与文字色，不能被 .btn-small:hover 的绿色文字盖掉。 */
+.btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+.btn-secondary:hover { background: var(--accent-soft); }
+.btn-cancel:hover { background: var(--surface-2); }
+.btn-small:hover { border-color: var(--accent); color: var(--accent); }
+/* 主按钮落在紧凑位置（表格、卡片头等）时同样收成 28px */
+.btn-primary.btn-small { height: 28px; padding: 0 10px; font-size: var(--fs-sm); }
+.btn-primary.btn-small:hover { color: var(--on-accent); border-color: var(--accent-strong); }
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-cancel:focus-visible,
+.btn-small:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* 禁用态写在所有 hover 之后：禁用按钮悬停时不再变色 */
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-cancel:disabled,
+.btn-small:disabled {
+  background: var(--surface-4);
+  border-color: var(--border);
+  color: var(--text-4);
+  cursor: not-allowed;
+}
+.btn-danger { color: var(--accent-strong); }
+.btn-danger:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: var(--accent-strong);
+}
+
+/* ---- 表格 / 列表行尾的行内小按钮 ----
+   外观在这里定义一次；各页只保留 hover 时的语义色（编辑蓝 / 删除绿等）。
+   表格「操作」栏按钮取 .btn-small（28px）的 2/3，行更紧凑；
+   列表行（.maint-row-actions）不跟表格走，保持 28px。 */
+.rec-actions button,
+.mail-actions button,
+.maint-row-actions button {
+  height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s, color .15s, background-color .15s;
+}
+/* 表格「操作」栏里的按钮：高度取 .btn-small（28px）的 2/3。
+   记录表、邮资机戳表的 .rec-actions 与邮件 / 退信 / 愿望清单的 .mail-actions
+   都在表格的操作列里，统一在这里收高；列表行（.maint-row-actions）不跟表格走。 */
+.data-table .rec-actions button,
+.data-table .mail-actions button {
+  height: calc(28px * 2 / 3);
+}
+/* 邮件 / 退信 / 愿望清单的操作按钮是拼成一个字符串塞进单元格的，靠 margin 留缝 */
+.mail-actions button { margin-right: 4px; }
+
+/* ---- 页头：标题 + 说明在左，操作在右 ---- */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.page-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.page-head h2 {
+  font-size: var(--fs-4xl);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.page-head-desc {
+  font-size: var(--fs-sm);
+  color: var(--text-4);
+  white-space: nowrap;
+}
+.page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---- 区块 / 卡片标题行：标题在左，说明与操作在右 ----
+   首页统计卡与统计页图卡共用这一套；窄屏改为上下两行。 */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 24px;
+  margin-bottom: 4px;
+}
+.section-head h3 {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .section-head { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .section-head .stat-card-note { text-align: left; }
+}
+
+/* ---- 工具栏：一行一组控件，窄窗口折行 ---- */
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+/* 卡片头里的工具栏本身就是标题行的一部分，不要再叠一段下外边距 */
+.tool-card-header .toolbar-row,
+.maint-card-head .toolbar-row { margin-bottom: 0; }
+/* 一行内的控件统一 30px 高，否则下拉、输入框和按钮基线对不齐。
+   min-width 归零：数字输入框靠内联 width 收窄到 70–80px，不能被 100px 下限撑开。
+   这里用 :where() 把选择器权重压到单个类：页面段里 `.xxx-toolbar .form-input { width: 220px }`
+   这类两三个类的宽度规则（写在先加载的 style.css 里）才能继续生效。 */
+:where(.toolbar-row) :is(.form-select, .form-input) {
+  height: 30px;
+  font-size: var(--fs-sm);
+  padding: 0 8px;
+  width: auto;
+  min-width: 0;
+}
+/* 下拉框右侧要给箭头留位（全局 .form-select 已按 26px 预留，这里收窄到 24px） */
+:where(.toolbar-row) .form-select { padding-right: 24px; }
+.toolbar-row .btn-primary,
+.toolbar-row .btn-secondary,
+.toolbar-row .btn-cancel,
+.toolbar-row .btn-small {
+  height: 30px;
+  padding: 0 12px;
+  font-size: var(--fs-sm);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* 单行工具栏：永不折行。筛选控件按需收缩，搜索框吃掉剩余宽度，
+   右侧操作区由 margin-left:auto 顶到最右。这些覆盖必须写在上面
+   的基础规则之后，同权重下后写者生效。
+   窗口窄到控件都缩不动时改为横向滚动，避免最右的按钮被页面裁掉。 */
+.toolbar-row-single {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.toolbar-row-single > .form-select {
+  flex: 0 1 auto;
+  min-width: 84px;
+}
+.toolbar-row-single > .form-input {
+  flex: 1 1 160px;
+  /* 勾选记录时批量操作条会挤进来，搜索框允许缩到很窄，先让位再考虑别的 */
+  min-width: 72px;
+  max-width: 460px;
+}
+/* 紧凑下拉：卡片标题行这类矮标题栏用。必须写在 .toolbar-row 的 30px
+   规则之后，同权重靠后生效。 */
+.form-select--xs {
+  width: auto;
+  height: 28px;
+  padding: 0 24px 0 8px;
+  font-size: var(--fs-sm);
+}
+
+/* ---- 数据表：表头表体合成一张表，列宽只在 <colgroup> 定义一次 ----
+   吸顶表头的下边线用 box-shadow 画：border-collapse 下 sticky 元素的
+   border 在滚动时会丢线。 */
+.data-table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+/* 只有写了 <colgroup> 的表才锁列宽（记录表 / 邮件 / 退信 / 愿望清单 / 机戳表体）；
+   统计表、网点表这类列多、没写列宽的表继续按内容自适应，不能被均分成等宽。 */
+.data-table:has(> colgroup) { table-layout: fixed; }
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: 8px 6px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--surface-2);
+  box-shadow: inset 0 -2px 0 var(--border-2);
+}
+.data-table tbody td {
+  padding: 6px;
+  border-bottom: 1px solid var(--border-4);
+  vertical-align: top;
+}
+.data-table tbody tr:hover td { background: var(--surface-2); }
