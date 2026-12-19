@@ -25,6 +25,12 @@ src-tauri/resources/
 # Claude
 .claude/
 
+# 本地协作说明、待办和 agent 临时脚本
+/[Aa][Gg][Ee][Nn][Tt][Ss].md
+/[Tt][Oo][Dd][Oo].md
+/scripts/_ui_*.js
+/scripts/agent/
+
 # 爬虫产出与回归验证临时文件
 output/
 .cache/
