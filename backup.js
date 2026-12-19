@@ -19,15 +19,15 @@
  * 恢复流程
  * --------
  *   1. inspect(zip, token)  解出 manifest / tables，并把图片解到
- *                           output/backup/_staging/<token>/images/（不动正式目录）
+ *                           data/cache/tmp/_staging/<token>/images/（不动正式目录）
  *   2. 前端展示清单，用户选「合并 / 覆盖」
  *   3. applyRestore(token)  把暂存图片搬进正式图片目录，返回图片处理统计
- *   4. 前端把 tables 写回 localStorage，然后刷新页面
+ *   4. 前端通过存储模块恢复 tables，然后刷新页面
  *   5. 用户取消时 discard(token) 清掉暂存目录
  *
  * 自动快照
  * --------
- *   writeSnapshot() 把六表写成 output/backup/autosnapshot-YYYYMMDD-HHMMSS.json，
+ *   writeSnapshot() 把六表写成 data/backups/autosnapshot-YYYYMMDD-HHMMSS.json，
  *   并按 keep 份数清理旧快照。手动备份包（.zip）不参与自动清理。
  *
  * 安全约定
@@ -96,6 +96,8 @@ function configure(opts) {
   const o = opts || {};
   _cfg = {
     rootDir: o.rootDir ? path.resolve(o.rootDir) : '',
+    backupDir: o.backupDir,
+    tmpDir: o.tmpDir,
     outputDir: o.outputDir ? path.resolve(o.outputDir) : '',
     imagesDir: o.imagesDir ? path.resolve(o.imagesDir) : '',
     legacyImagesDir: o.legacyImagesDir ? path.resolve(o.legacyImagesDir) : '',
@@ -124,12 +126,13 @@ function maxUploadBytes() {
 }
 
 function backupDir() {
+  if (_cfg.backupDir) return _cfg.backupDir;
   if (!_cfg.outputDir) throw new Error('备份目录尚未配置');
   return path.join(_cfg.outputDir, 'backup');
 }
 
 function stagingRoot() {
-  return path.join(backupDir(), '_staging');
+  return path.join(_cfg.tmpDir || backupDir(), '_staging');
 }
 
 /** 新恢复会话的 token（16 位十六进制） */
@@ -214,6 +217,7 @@ function normalizeTables(input) {
     trashMails: arr(src.trashMails),
     trashReturns: arr(src.trashReturns),
     trashWishes: arr(src.trashWishes),
+    history: obj(src.history?.entries) ? { v: 1, entries: src.history.entries } : null,
     // 旧备份包没有这两个字段：恢复时据此决定「覆盖」要不要清空现有愿望 / 成就，
     // 避免拿一个改造前生成的包恢复时把新数据抹掉。
     hasWishes: Object.prototype.hasOwnProperty.call(src, 'wishes'),
@@ -482,7 +486,7 @@ function createPackage(tables, opts) {
     createdAt,
     counts,
     images: { count: images.length, bytes: imageBytes },
-    downloadUrl: `/output/backup/${encodeURIComponent(name)}`,
+    downloadUrl: `/data/backups/${encodeURIComponent(name)}`,
   };
 }
 
@@ -687,7 +691,7 @@ function pruneStaging() {
 // ============================================================
 
 /**
- * 列出 output/backup 下的备份包与快照（新的在前）。
+ * 列出 data/backups 下的备份包与快照（新的在前）。
  * @returns {{backupDir:string, files:Array<object>}}
  */
 function listBackups() {
@@ -718,7 +722,7 @@ function listBackups() {
       size: st.size,
       mtime: st.mtimeMs,
       kind: isZip ? 'package' : 'snapshot',
-      downloadUrl: `/output/backup/${encodeURIComponent(name)}`,
+      downloadUrl: `/data/backups/${encodeURIComponent(name)}`,
     });
   }
 

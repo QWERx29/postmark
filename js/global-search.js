@@ -2189,7 +2189,7 @@
 
   function loadRecent() {
     try {
-      const raw = localStorage.getItem(RECENT_KEY);
+      const raw = window.PostmarkDB.getPref(RECENT_KEY);
       if (!raw) return [];
       const list = JSON.parse(raw);
       if (!Array.isArray(list)) return [];
@@ -2201,7 +2201,7 @@
 
   function saveRecent(list) {
     try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify((list || []).slice(0, RECENT_MAX)));
+      window.PostmarkDB.setPref(RECENT_KEY, JSON.stringify((list || []).slice(0, RECENT_MAX)));
     } catch (e) {
       // 隐私模式 / 配额已满：最近搜索不是关键数据，忽略
     }
@@ -2459,12 +2459,6 @@
     if (typeof MailStore !== 'undefined' && typeof MailStore.onChange === 'function') MailStore.onChange(bump);
     if (typeof ReturnStore !== 'undefined' && typeof ReturnStore.onChange === 'function') ReturnStore.onChange(bump);
     if (typeof WishStore !== 'undefined' && typeof WishStore.onChange === 'function') WishStore.onChange(bump);
-
-    window.addEventListener('storage', (event) => {
-      if (!event || event.key === null || /^postmark_(records|trash_records|meter_records|mail_items|return_items|wish_items)/.test(event.key)) {
-        bump();
-      }
-    });
 
     window.addEventListener('postal-data-changed', () => {
       poCache = null;

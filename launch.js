@@ -15,7 +15,7 @@
  * 1. **端口固定 19876，绝不随机**。Local Storage 按 origin 隔离，端口一变
  *    就等于换了一份数据。因此发现端口已被占用时，不是换端口，而是认为
  *    "应用已经在跑"，直接把窗口指过去。
- * 2. **专属 profile**（<项目>/data/browser-chrome）。既保证 origin 上的记录
+ * 2. **专属 profile**（<项目>/data/cache/webview/browser-chrome）。既保证 origin 上的记录
  *    只有这一份、不会被日常浏览器的清理动作带走，也避免把应用数据混进
  *    你平时用的 Chrome 里。
  * 3. **单个实例**。第二次双击不会起第二个服务器，只会再开一个窗口。
@@ -47,8 +47,8 @@ const HOST = Server.DEFAULT_HOST;
 const DEFAULT_PORT = Server.DEFAULT_PORT;
 
 /** 专属浏览器 profile 的落点（与 Electron 的 .userdata 区分开） */
-const DATA_DIR = path.join(ROOT, 'data');
-const PROFILE_DIR = path.join(DATA_DIR, 'browser-chrome');
+const storage = require('./data-paths').directories();
+const PROFILE_DIR = storage.browser;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,7 +74,7 @@ async function probeExistingApp(port) {
     const res = await fetch(`http://${HOST}:${port}/api/crawl/provinces`, {
       signal: controller.signal,
     });
-    if (!res.ok) return false;
+    if (!res.ok || res.headers.get('X-Postmark-Root') !== Buffer.from(storage.root).toString('hex')) return false;
     const data = await res.json();
     return Array.isArray(data) && data.length > 0;
   } catch (e) {

@@ -1382,7 +1382,6 @@ const AchievementPage = (function () {
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         done(new Blob([bytes], { type: 'image/png' }));
       }
-      if (window.showToast) window.showToast('海报已生成，请查看下载。', 'success');
     } catch (e) {
       console.error('[Achievements] 海报生成失败:', e);
       if (window.showToast) window.showToast('海报生成失败，请稍后再试。', 'error');

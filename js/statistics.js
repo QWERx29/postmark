@@ -487,7 +487,7 @@ const StatisticsPage = (function () {
 
   function loadGoals() {
     try {
-      const raw = localStorage.getItem(GOALS_KEY);
+      const raw = window.PostmarkDB.getPref(GOALS_KEY);
       if (!raw) return;
       const obj = JSON.parse(raw);
       goals.annual = Math.max(0, Math.floor(Number(obj && obj.annual) || 0));
@@ -500,7 +500,7 @@ const StatisticsPage = (function () {
 
   function saveGoals() {
     try {
-      localStorage.setItem(GOALS_KEY, JSON.stringify({ annual: goals.annual, monthly: goals.monthly }));
+      window.PostmarkDB.setPref(GOALS_KEY, JSON.stringify({ annual: goals.annual, monthly: goals.monthly }));
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
@@ -557,7 +557,7 @@ const StatisticsPage = (function () {
   // ============================================================
   // 图表 PNG 导出
   // ============================================================
-  function exportActiveCharts() {
+  async function exportActiveCharts() {
     const keys = PANEL_CHART_KEYS[activeStatTab] || [];
     const list = keys
       .map((key) => ({ key, chart: charts[key] }))
@@ -570,34 +570,22 @@ const StatisticsPage = (function () {
 
     const now = new Date();
     const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
-    list.forEach((item, index) => {
-      setTimeout(() => {
-        try {
-          const url = item.chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
-          const filename = `统计-${activeStatTab}-${stamp}-${item.key}.png`;
+    const destination = await ExportUtils.chooseDestination(list.length + ' 张图表');
+    if (!['save', 'download'].includes(destination)) return;
+    let saved = 0;
+    for (const item of list) {
+      try {
+        const url = item.chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
+        const filename = `统计-${activeStatTab}-${stamp}-${item.key}.png`;
 
-          if (typeof ExportUtils !== 'undefined' && typeof ExportUtils.downloadBlob === 'function') {
-            const comma = url.indexOf(',');
-            const meta = url.slice(0, comma);
-            const mime = (/:(.*?);/.exec(meta) || [])[1] || 'image/png';
-            const binary = atob(url.slice(comma + 1));
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            ExportUtils.downloadBlob(new Blob([bytes], { type: mime }), filename);
-            return;
-          }
-
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-        } catch (e) {
-          console.warn('[Statistics] 导出图表失败:', e);
-        }
-      }, index * 350);
-    });
+        const blob = await (await fetch(url)).blob();
+        if (await ExportUtils.downloadBlob(blob, filename, destination)) saved++;
+        if (destination === 'download') await new Promise(resolve => setTimeout(resolve, 350));
+      } catch (e) {
+        console.warn('[Statistics] 导出图表失败:', e);
+      }
+    }
+    if (destination === 'save') await Dialog.alert(`已保存 ${saved}/${list.length} 张图表到数据目录的 exports 文件夹。`);
   }
 
   // ============================================================

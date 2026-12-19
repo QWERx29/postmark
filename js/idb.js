@@ -85,11 +85,23 @@ const IdbKV = (function () {
   // 读
   // ================================================================
 
-  /**
-   * 读取单个键。
-   * @returns {Promise<any|null>} 不存在时返回 null
-   */
+  // 地图和坐标放在独立缓存目录。参考库分片仍随 WebView 的 IndexedDB 清理。
+  function diskCache(key) {
+    return key === 'oref_coords' || key.startsWith('geojson_cache_');
+  }
+
+  async function cacheFile(key, value) {
+    const res = await fetch('/api/cache/file?key=' + encodeURIComponent(key),
+      value === undefined ? { cache: 'no-store' } : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }),
+      });
+    if (!res.ok) throw new Error('缓存读写失败');
+    return (await res.json()).value;
+  }
+
+  /** 读取单个键，不存在时返回 null。 */
   async function get(key) {
+    if (diskCache(key)) return cacheFile(key);
     const db = await open();
     return new Promise((resolve, reject) => {
       const t = db.transaction(STORE, 'readonly');
@@ -151,6 +163,7 @@ const IdbKV = (function () {
 
   /** 写入单个键 */
   function set(key, value) {
+    if (diskCache(key)) return cacheFile(key, value);
     return write({ puts: [[key, value]] });
   }
 

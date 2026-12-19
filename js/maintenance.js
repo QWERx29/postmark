@@ -12,7 +12,7 @@
  *   - 备份：本模块把六表交给服务端，由服务端连同图片打成一个 zip；
  *   - 恢复：服务端先解到暂存目录并回传清单，用户确认「合并 / 覆盖」后，
  *           服务端把图片搬进正式目录，本模块负责把六表写回 localStorage；
- *   - 自动快照：每次启动把六表写一份 JSON 到 output/backup/（保留最近 N 份）。
+ *   - 自动快照：每次启动把六表写一份 JSON 到 data/backups/（保留最近 N 份）。
  *
  * 页面结构
  * --------
@@ -211,6 +211,7 @@
       trashMails: trashOf(mails),
       trashReturns: trashOf(returns),
       trashWishes: trashOf(wishes),
+      history: records?._loadHistory?.() || null,
     };
   }
 
@@ -266,7 +267,7 @@
   }
 
   /**
-   * 把备份里的六表写回 localStorage。
+   * 通过存储模块恢复六表与编辑历史。
    * @param {object} tables
    * @param {'merge'|'replace'} mode
    * @returns {{records:object, meters:object, mails:object, returns:object, trash:object,
@@ -278,6 +279,7 @@
     const report = {};
 
     const records = getStore('records');
+    const previousHistory = records?._loadHistory?.();
     if (records) {
       report.records = replace
         ? { written: records.replaceAll(t.records) }
@@ -340,6 +342,15 @@
           ? { written: store.replaceTrash(t[trashKey]) }
           : store.mergeTrash(t[trashKey]);
       });
+
+    if (previousHistory && records?._saveHistory) {
+      const incoming = t.history?.entries;
+      if (incoming || replace) {
+        // 旧包没有历史。合并时同一记录优先保留本机版本。
+        const entries = replace && incoming ? incoming : { ...incoming, ...previousHistory.entries };
+        records._saveHistory({ v: 1, entries });
+      }
+    }
 
     // 恢复后清掉指向已删除邮件 / 记录的悬空关联（失败不影响已写入的数据）
     try {
@@ -407,7 +418,7 @@
     if (els.backupDir) {
       els.backupDir.textContent = state.backupDir
         ? `备份目录：${state.backupDir}`
-        : '备份目录：output/backup（服务端自动创建）';
+        : '备份目录：data/backups（服务端自动创建）';
     }
   }
 
@@ -512,6 +523,67 @@
     }
   }
 
+  const MIGRATION_TABLE_LABELS = {
+    records: '日戳记录',
+    meters: '邮资机戳',
+    mails: '邮件',
+    returns: '国际退信',
+    wishes: '愿望清单',
+    trash_records: '回收站 · 日戳',
+    trash_meters: '回收站 · 机戳',
+    trash_mails: '回收站 · 邮件',
+    trash_returns: '回收站 · 退信',
+    trash_wishes: '回收站 · 愿望',
+    record_history: '编辑历史',
+    achievements: '成就状态',
+    settings: '设置与偏好',
+  };
+
+  /** 数据库 / 迁移报告（A4）：只读展示最近一次迁移的逐表条数与校验和 */
+  function renderMigrationReport() {
+    if (!els || !els.dbInfo || !els.migrationReport) return;
+    const db = window.PostmarkDB;
+    if (!db) {
+      els.dbInfo.textContent = '数据库模块未加载。';
+      els.migrationReport.innerHTML = '';
+      return;
+    }
+    if (typeof db.isDb !== 'function' || !db.isDb()) {
+      els.dbInfo.textContent = '当前使用 localStorage 回退模式（数据库不可用或回退开关已打开），数据不会写入 data/postmark.db。';
+      els.migrationReport.innerHTML = '';
+      return;
+    }
+    const migration = db.getMigration ? db.getMigration() : null;
+    els.dbInfo.textContent = `数据库模式 · schema v${db.userVersion || 0}`
+      + (migration && migration.done ? ` · 迁移完成于 ${fmtDateTime(migration.at)}` : ' · 尚未迁移');
+    const report = migration && migration.report;
+    const tables = report && report.tables ? report.tables : null;
+    if (!tables) {
+      els.migrationReport.innerHTML = '<div class="maint-empty">暂无迁移报告（全新安装，或数据不是从旧版 localStorage 迁移来的）。</div>';
+      return;
+    }
+    const names = Object.keys(MIGRATION_TABLE_LABELS).filter((key) => tables[key]);
+    if (names.length === 0) {
+      els.migrationReport.innerHTML = '<div class="maint-empty">迁移报告里没有逐表记录。</div>';
+      return;
+    }
+    els.migrationReport.innerHTML = names.map((key) => {
+      const t = tables[key] || {};
+      const before = t.before || {};
+      const after = t.after || {};
+      const ok = t.ok === true;
+      const checksum = (v) => (v ? String(v).slice(0, 12) : '—');
+      return `
+        <div class="maint-row">
+          <span class="maint-row-main">
+            <span class="maint-row-name">${esc(MIGRATION_TABLE_LABELS[key])} · ${ok ? '一致' : '不一致'}</span>
+            <span class="maint-row-meta">迁移前 ${esc(before.count != null ? before.count : '—')} 条 → 迁移后 ${esc(after.count != null ? after.count : '—')} 条 · 校验和 ${esc(checksum(before.checksum))} → ${esc(checksum(after.checksum))}</span>
+          </span>
+        </div>
+      `;
+    }).join('');
+  }
+
   async function refreshBackupPanel() {
     try {
       await loadImages();
@@ -519,6 +591,7 @@
       console.warn('[Maintenance] 读取图片目录失败:', e);
     }
     renderSummary();
+    renderMigrationReport();
 
     try {
       const data = await fetchJson(API.backupFiles);
@@ -768,6 +841,8 @@
       }
       lines.push('', '页面即将刷新以加载恢复后的数据。');
       await Dialog.alert(lines.join('\n'));
+      // P0-A：等数据库写队列落盘再刷新，避免刚恢复的数据丢在内存里
+      try { if (window.PostmarkDB && PostmarkDB.flush) await PostmarkDB.flush(); } catch (e) { /* ignore */ }
       window.location.reload();
     } catch (e) {
       await Dialog.alert('恢复失败：' + e.message);
@@ -811,6 +886,8 @@
       }
       lines.push('', '页面即将刷新以加载恢复后的数据。');
       await Dialog.alert(lines.join('\n'));
+      // P0-A：等数据库写队列落盘再刷新
+      try { if (window.PostmarkDB && PostmarkDB.flush) await PostmarkDB.flush(); } catch (e) { /* ignore */ }
       window.location.reload();
     } catch (e) {
       await Dialog.alert('恢复快照失败：' + e.message);
@@ -1337,6 +1414,8 @@
         health: $('maint-panel-health'),
       },
       summary: $('maint-summary'),
+      dbInfo: $('maint-db-info'),
+      migrationReport: $('maint-migration-report'),
       backupDir: $('maint-backup-dir'),
       backupList: $('maint-backup-list'),
       snapshotList: $('maint-snapshot-list'),
@@ -1407,6 +1486,14 @@
       btn.addEventListener('click', () => setTab(btn.dataset.maintTab));
     });
 
+    $('btn-clear-cache')?.addEventListener('click', async () => {
+      if (!window.PostmarkDB?.isDb()) return Dialog.alert('正在使用旧版存储，请先完成数据库迁移。');
+      if (!await Dialog.confirm('下次完整退出并重启时清空缓存？地图、坐标、参考库缓存及临时文件会被删除，WebView 中的 localStorage 回退数据也会丢失。请先备份并确认迁移无误。数据库、图片、备份和导出不受影响。')) return;
+      try {
+        await postJson('/api/cache/clear', {});
+        await Dialog.alert('已安排在下次启动时清空缓存，请完整退出应用后重新打开。');
+      } catch (e) { await Dialog.alert(e.message); }
+    });
     if (els.btnBackupCreate) els.btnBackupCreate.addEventListener('click', createPackage);
     if (els.btnBackupSnapshot) els.btnBackupSnapshot.addEventListener('click', saveSnapshot);
 
@@ -1543,14 +1630,14 @@
         : tables;
       const sig = quickSig(JSON.stringify(sigTables));
       let meta = null;
-      try { meta = JSON.parse(localStorage.getItem(AUTOSNAPSHOT_META_KEY) || 'null'); } catch (e) { meta = null; }
+      try { meta = JSON.parse(window.PostmarkDB.getPref(AUTOSNAPSHOT_META_KEY) || 'null'); } catch (e) { meta = null; }
       if (meta && meta.sig === sig && Date.now() - Number(meta.at || 0) < AUTOSNAPSHOT_INTERVAL_MS) {
         return null;
       }
 
       const res = await postJson(API.backupSnapshot, { tables, reason: 'startup' });
       try {
-        localStorage.setItem(AUTOSNAPSHOT_META_KEY, JSON.stringify({ sig, at: Date.now(), name: res.name }));
+        window.PostmarkDB.setPref(AUTOSNAPSHOT_META_KEY, JSON.stringify({ sig, at: Date.now(), name: res.name }));
       } catch (e) { /* 隐私模式忽略 */ }
       return res;
     } catch (e) {

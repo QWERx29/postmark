@@ -648,10 +648,15 @@ const Achievements = (function () {
   function loadState() {
     if (state) return state;
     let raw = null;
-    try {
-      raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    } catch (e) {
-      raw = null;
+    if (typeof window !== 'undefined' && window.PostmarkDB && window.PostmarkDB.isDb()) {
+      // P0-A：成就状态存在 SQLite（单行 state）
+      try { raw = window.PostmarkDB.loadAchievements(); } catch (e) { raw = null; }
+    } else {
+      try {
+        raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      } catch (e) {
+        raw = null;
+      }
     }
     state = sanitizeState(raw);
     return state;
@@ -724,6 +729,15 @@ const Achievements = (function () {
   }
 
   function saveState() {
+    if (typeof window !== 'undefined' && window.PostmarkDB && window.PostmarkDB.isDb()) {
+      try {
+        window.PostmarkDB.saveAchievements(state);
+        return;
+      } catch (e) {
+        console.warn('[Achievements] 成就状态保存失败:', e);
+        return;
+      }
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {

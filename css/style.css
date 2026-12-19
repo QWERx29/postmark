@@ -1170,7 +1170,7 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   display: block; font-size: var(--fs-md); font-weight: 500; color: var(--text-2);
   margin-bottom: 4px;
 }
-.form-group .required { color: var(--accent); }
+.form-group .required { color: var(--danger); }
 /* 表单控件（输入框 / 下拉框 / 文本域）的外观与状态统一在
    css/components.css 里定义，页面段只改宽度。 */
 
@@ -1263,8 +1263,8 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 
 /* 条件区域 */
 .form-section {
-  padding: 12px; background: var(--surface-2); border-radius: var(--r-1);
-  margin-bottom: 14px; border: 1px solid var(--border-3);
+  padding: 16px; background: var(--surface-2); border-radius: var(--r-2);
+  margin-bottom: 14px; border: 1px solid var(--border-2);
 }
 .checkbox-label {
   display: flex; align-items: center; gap: 6px;
@@ -6919,4 +6919,266 @@ html[data-theme="dark"] .gs-panel { box-shadow: var(--shadow-3); }
   .trip-columns { flex-direction: column; }
   .trip-candidates { flex: 1 1 auto; width: 100%; }
   .trip-cand-list { max-height: 320px; }
+}
+
+/* ============================================================
+   ===== 录入日戳表单：分组卡片式重排 =====
+   字段、选项、id 与交互全部沿用原表单；这里只负责录入弹窗
+   自己的宽度、分组、留白与窄屏排布，其它弹窗共用样式不受影响。
+   ============================================================ */
+#form-overlay .modal-container {
+  max-width: 960px;
+  max-height: 92vh;
+  border-radius: var(--r-3);
+}
+#form-overlay .modal-header {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--border-2);
+}
+#form-overlay .modal-header h2 { font-size: var(--fs-4xl); }
+.form-subtitle {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-4);
+}
+.form-subtitle .required { color: var(--danger); }
+
+#entry-form.modal-body { padding: 16px 24px 0; }
+
+/* 快捷填充条：说明文字靠左，按钮靠右 */
+#entry-form .form-quick-actions {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 6px 8px 6px 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-2);
+}
+.quick-actions-label {
+  margin-right: auto;
+  font-size: var(--fs-sm);
+  color: var(--text-4);
+}
+#entry-form .form-quick-actions .btn-small { background: var(--surface); }
+
+/* 每个分组的标题：左侧绿色短竖条 + 小号字距标题 */
+.form-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: .08em;
+  color: var(--text-3);
+}
+.form-section-title::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+#entry-form label.form-section-title { cursor: pointer; }
+.form-section-title .photo-count {
+  margin-left: 0;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* 分组内：行距统一由 .form-row 控制，最后一行贴底不留空 */
+#entry-form .form-row { margin-bottom: 16px; }
+#entry-form .form-section > :last-child { margin-bottom: 0; }
+#entry-form .form-section > .form-row:last-child,
+#entry-form .form-section > .form-group:last-child { margin-bottom: 0; }
+#entry-form .form-group { margin-bottom: 0; }
+#entry-form .form-group label {
+  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+/* 网点：邮局名称最宽，邮编最窄，机构号居中 */
+#entry-form .postoffice-group { flex: 1.6 1 0; }
+#entry-form .postalcode-group { flex: 0.8 1 0; }
+#entry-form .instcode-group { flex: 1.3 1 0; }
+#entry-form .form-row.status-row { align-items: flex-end; }
+#entry-form .form-row.status-row > .form-group { flex: 0 0 220px; }
+#entry-form .form-row.status-row > .status-hint { margin-bottom: 8px; }
+
+/* 盖销日期：日期框 320px，小时下拉紧随其后 */
+#entry-form .date-row .date-input { flex: 0 0 320px; width: 320px; }
+
+/* 戳号 / 材质：列宽固定，删除按钮收成一列，新增按钮留在分组标题右侧 */
+#entry-form .stamp-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+#entry-form .stamp-group-head label { margin-bottom: 0; }
+#entry-form #f-add-stamp.stamp-add-btn,
+#entry-form #f-add-scenic {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-sm);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-1);
+  background: var(--accent-soft-3);
+  color: var(--accent);
+}
+#entry-form #f-add-stamp.stamp-add-btn { flex: 0 0 auto; width: auto; }
+#entry-form #f-add-stamp.stamp-add-btn:hover,
+#entry-form #f-add-scenic:hover { background: var(--accent-soft); }
+#f-stamp-list { display: flex; flex-direction: column; gap: 8px; }
+#entry-form .stamp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px 28px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 0;
+}
+#entry-form .stamp-row .stamp-input,
+#entry-form .stamp-row .stamp-material {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  min-height: 0;
+  padding: 0 10px;
+}
+#entry-form .stamp-row .stamp-material { padding: 0 26px 0 10px; }
+#entry-form .btn-remove {
+  width: 28px;
+  height: 28px;
+  margin-left: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-4);
+}
+#entry-form .btn-remove:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+#entry-form .btn-remove:disabled {
+  opacity: .5;
+  background: var(--surface-3);
+  border-color: var(--border-2);
+  color: var(--text-6);
+  cursor: not-allowed;
+}
+
+/* 其他戳种：两个勾选项同卡，分隔线区分；展开后的字段与勾选项对齐 */
+#entry-form .entry-option-divider {
+  margin: 16px 0 12px;
+  border-top: 1px solid var(--border-2);
+}
+#entry-form .checkbox-label {
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  transition: border-color .15s, background .15s;
+}
+#entry-form .checkbox-label:hover { border-color: var(--accent-border); }
+#entry-form .checkbox-label:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft-3);
+}
+#entry-form .checkbox-label input[type="checkbox"] { accent-color: var(--accent); }
+#entry-form #f-meter-fields {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+#entry-form #f-meter-fields > .form-group { margin-bottom: 12px; }
+#entry-form #f-meter-fields > .form-group:last-child { margin-bottom: 0; }
+#entry-form #f-scenic-fields { margin-top: 12px; }
+#f-scenic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+#f-scenic-list:empty { display: none; }
+#entry-form #f-scenic-list .dynamic-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 0;
+}
+#entry-form #f-scenic-list .form-input { flex: 1; min-width: 0; }
+
+/* 图片区：虚线拖拽框与卡片内边距统一 */
+#entry-form #f-photo-area {
+  margin-top: 0;
+  padding: 12px;
+  border-radius: var(--r-2);
+  background: var(--surface);
+}
+#entry-form #f-photo-add {
+  border-color: var(--accent-border);
+  background: var(--accent-soft-3);
+  color: var(--accent);
+}
+#entry-form #f-photo-add:hover { background: var(--accent-soft); }
+#entry-form .photo-hint { line-height: 1.5; }
+
+/* 备注 */
+#entry-form #f-notes { min-height: 76px; }
+
+/* 底部操作条：吸底、通栏、与弹窗圆角贴合；「取消」或「保存」关闭弹窗 */
+#entry-form .form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-raised);
+  align-items: center;
+  gap: 8px;
+  margin: 20px -24px 0;
+  padding: 14px 24px;
+  border-top: 1px solid var(--border-2);
+  border-radius: 0 0 var(--r-3) var(--r-3);
+  background: var(--surface);
+}
+#entry-form .form-actions-hint {
+  margin-right: auto;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-4);
+}
+
+@media (max-width: 720px) {
+  #form-overlay .modal-container { width: 96%; }
+  #form-overlay .modal-header { padding: 16px 16px 12px; }
+  #entry-form.modal-body { padding: 12px 16px 0; }
+  #entry-form .form-row.triple { flex-wrap: wrap; }
+  #entry-form .form-row.triple > .form-group { flex: 1 1 160px; }
+  #entry-form .form-row.status-row { flex-wrap: wrap; gap: 8px; }
+  #entry-form .form-row.status-row > .form-group { flex: 1 1 160px; }
+  #entry-form .form-row.status-row > .status-hint {
+    flex-basis: 100%;
+    margin-bottom: 0;
+  }
+  #entry-form .date-row > .date-group { flex: 1 1 100%; min-width: 0; }
+  #entry-form .date-row .date-wrap { width: 100%; }
+  #entry-form .date-row .date-input { flex: 1 1 auto; width: auto; min-width: 0; }
+  #entry-form .stamp-row { grid-template-columns: minmax(0, 1fr) 28px; }
+  #entry-form .stamp-row .stamp-input { grid-column: 1; grid-row: 1; }
+  #entry-form .stamp-row .stamp-material { grid-column: 1; grid-row: 2; }
+  #entry-form .stamp-row .btn-remove { grid-column: 2; grid-row: 1 / span 2; }
+  #entry-form .form-actions {
+    margin: 16px -16px 0;
+    padding: 12px 16px;
+  }
+}
+@media (max-width: 520px) {
+  #entry-form .form-actions-hint,
+  .quick-actions-label { display: none; }
 }

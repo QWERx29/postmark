@@ -37,10 +37,23 @@ const METER_SEED_KEY = 'postmark_meter_seeded';
 
 const MeterStore = {
 
+  /** P0-A：数据库可用时读写 SQLite（PostmarkDB），否则继续走 localStorage */
+  _dbMode() {
+    return typeof window !== 'undefined' && window.PostmarkDB
+      && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+  },
+
   // ==========================================================
   // 内部方法
   // ==========================================================
   _load() {
+    if (this._dbMode()) {
+      try {
+        return window.PostmarkDB.load('meters').map(r => this._normalize(r));
+      } catch (e) {
+        return [];
+      }
+    }
     try {
       const raw = localStorage.getItem(METER_STORE_KEY);
       if (!raw) return [];
@@ -53,6 +66,10 @@ const MeterStore = {
   },
 
   _save(list) {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('meters', list);
+      return;
+    }
     localStorage.setItem(METER_STORE_KEY, JSON.stringify(list));
   },
 
@@ -203,6 +220,11 @@ const MeterStore = {
   },
 
   clear() {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('meters', []);
+      this._notifyChange();
+      return;
+    }
     localStorage.removeItem(METER_STORE_KEY);
     this._notifyChange();
   },
@@ -298,10 +320,17 @@ const MeterStore = {
   },
 
   _seeded() {
+    if (this._dbMode()) {
+      try { return window.PostmarkDB.getSetting(METER_SEED_KEY) === '1'; } catch (e) { return true; }
+    }
     try { return localStorage.getItem(METER_SEED_KEY) === '1'; } catch (e) { return true; }
   },
 
   _markSeeded() {
+    if (this._dbMode()) {
+      try { window.PostmarkDB.setSetting(METER_SEED_KEY, '1'); } catch (e) { /* 忽略 */ }
+      return;
+    }
     try { localStorage.setItem(METER_SEED_KEY, '1'); } catch (e) { /* 隐私模式忽略 */ }
   },
 

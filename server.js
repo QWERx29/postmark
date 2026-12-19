@@ -42,6 +42,7 @@ const PostalBase = require('./postal/base-updater');
 const Uprins = require('./uprins');
 const OrgCode = require('./orgcode');
 const OutputClean = require('./output-clean');
+const Db = require('./db');
 
 // ---- 常量 ----
 const DEFAULT_HOST = '127.0.0.1';
@@ -53,6 +54,7 @@ const DEFAULT_PORT = 19876;
  * 编码好的图片只能通过它交给服务端写盘。
  */
 const POST_ROUTES = [
+  '/api/cache/clear', '/api/cache/file', '/api/export',
   '/api/crawl/start', '/api/crawl/cancel', '/api/crawl/output-cleanup',
   '/api/postal/crawl/start',
   '/api/postal/apply-base',
@@ -65,6 +67,9 @@ const POST_ROUTES = [
   '/api/orgcode/status',
   '/api/orgcode/theme-by-postal',
 ];
+
+/** 数据库接口前缀：只接受本机同源请求（见 isLocalDbRequest） */
+const DB_ROUTE_PREFIX = '/api/db/';
 
 /** 请求体大小上限，防止异常客户端撑爆内存 */
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -137,8 +142,7 @@ function setupConsoleEncoding() {
 
 // ---- 目录解析 ----
 // root 是应用根目录（静态文件与 base/ 的所在处）。
-// packagedExeDir 仅在 Electron 打包版传入：便携版/安装版允许把 base/ 与 output/
-// 放在 exe 同级，用户替换 CSV 即可更新参考数据，无需重新打包。
+// packagedExeDir 供 Electron 便携版确定数据根。
 
 /**
  * 创建一份目录解析器。返回的函数都绑定到同一个 root，
@@ -146,104 +150,29 @@ function setupConsoleEncoding() {
  */
 function createPaths(opts) {
   const root = path.resolve(opts.root);
-  const packagedExeDir = opts.packagedExeDir || '';
-  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR || '';
-  // 外壳（Tauri / Electron）可以显式指定产出目录。打包安装后应用目录是只读的，
-  // 产出必须落到用户可写的数据目录，否则爬取作业会因目录不可写而静默失败。
-  const envOutputDir = process.env.POSTMARK_OUTPUT_DIR || '';
 
-  /**
-   * base 网点数据目录（只读参考数据）。
-   * 查找顺序：便携版 exe 同级 → 安装版 exe 同级 → 打包内置的兜底副本。
-   * 外部目录优先，因此用户换掉 exe 旁的 CSV 就能更新数据。
-   */
-  function resolveBaseDir() {
-    const candidates = [];
-    if (portableDir) candidates.push(path.join(portableDir, 'base'));
-    if (packagedExeDir) candidates.push(path.join(packagedExeDir, 'base'));
-    candidates.push(path.join(root, 'base'));
-
-    for (const dir of candidates) {
-      try {
-        if (fs.existsSync(dir)) return dir;
-      } catch (e) {
-        // 该候选不可访问，继续下一个
-      }
+  const storage = require('./data-paths');
+  const dirs = storage.prepare(process.env.PORTABLE_EXECUTABLE_DIR || opts.packagedExeDir || root);
+  const bundled = path.join(root, 'base');
+  const resolveBaseDir = () => fs.existsSync(dirs.base) ? dirs.base : bundled;
+  // 用户第一次确认更新时才生成工作副本，随包参考库始终只读。
+  function writableBase() {
+    if (!fs.existsSync(dirs.base)) {
+      const stage = path.join(dirs.tmp, 'base-copy-' + require('crypto').randomUUID());
+      storage.copyVerified(bundled, stage);
+      fs.renameSync(stage, dirs.base);
+      CrawlerEngine.configure({ baseDir: dirs.base });
     }
-    return path.join(root, 'base');
+    return dirs.base;
   }
-
-  /**
-   * 爬虫产出目录（必须可写）。
-   * base/ 是只读参考数据，爬取结果必须写到可写目录。
-   * 查找顺序：外壳显式指定 → 便携版 exe 同级 → 安装版 exe 同级 → 项目目录。
-   * 前两个是"用户能直接取到 CSV"的位置，后者是开发期兜底。
-   */
-  function resolveOutputDir() {
-    const candidates = [];
-    if (envOutputDir) candidates.push(envOutputDir);
-    if (portableDir) candidates.push(path.join(portableDir, 'output'));
-    if (packagedExeDir) candidates.push(path.join(packagedExeDir, 'output'));
-    candidates.push(path.join(root, 'output'));
-
-    for (const dir of candidates) {
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.accessSync(dir, fs.constants.W_OK);
-        return dir;
-      } catch (e) {
-        // 不可创建或不可写，继续下一个
-      }
-    }
-    return path.join(root, 'output');
-  }
-
-  /**
-   * 图片保存目录（必须可写）。
-   * 默认落在**应用根目录下的 images/**（不再是 output/images/）：图片是用户的
-   * 长期数据，和爬虫产出（可随时重新抓取）分开放更好理解，也便于整目录备份。
-   *
-   * 查找顺序：POSTMARK_IMAGES_DIR → <imagesRoot>/images → <outputDir>/images
-   *   - 开发运行 / 浏览器模式：imagesRoot = 项目根；
-   *   - Electron 便携版 / 安装版：imagesRoot = exe 所在目录（用户能直接看到）；
-   *   - Tauri：产出目录由 POSTMARK_OUTPUT_DIR 指定为 <用户数据>/output，
-   *     imagesRoot 取其父目录，于是图片落在 <用户数据>/images。
-   * 后一个候选兜底「程序目录只读」，也兼容旧版把图片放在 output/images 的情况。
-   */
-  function resolveImagesRoot() {
-    if (portableDir) return path.resolve(portableDir);
-    if (packagedExeDir) return path.resolve(packagedExeDir);
-    if (envOutputDir) {
-      const out = path.resolve(envOutputDir);
-      if (path.basename(out).toLowerCase() === 'output') return path.dirname(out);
-    }
-    return root;
-  }
-
-  let imagesDirCache = '';
-  function resolveImagesDir() {
-    if (imagesDirCache) return imagesDirCache;
-    const outputDir = resolveOutputDir();
-    imagesDirCache = ImgExport.configure({
-      rootDir: resolveImagesRoot(),
-      outputDir,
-      legacyDir: path.join(outputDir, 'images'),
-    }).imagesDir;
-    return imagesDirCache;
-  }
-
-  /** 旧版图片目录（output/images）；与当前目录相同时为空串 */
-  function resolveLegacyImagesDir() {
-    resolveImagesDir();
-    return ImgExport.getLegacyDir();
-  }
-
+  ImgExport.configure({ imagesDir: dirs.images });
   return {
-    root,
-    resolveBaseDir,
-    resolveOutputDir,
-    resolveImagesDir,
-    resolveLegacyImagesDir,
+    root, dirs, resolveBaseDir, writableBase,
+    resolveOutputDir: () => dirs.exports,
+    resolveImagesDir: () => dirs.images,
+    resolveLegacyImagesDir: () => '',
+    resolveDataDir: () => dirs.root,
+    resolveDbPath: () => dirs.db,
   };
 }
 
@@ -265,6 +194,61 @@ function sendFile(res, filePath) {
     });
     res.end(data);
   });
+}
+
+/**
+ * 发送 index.html，并把首屏设置（主题、侧栏等）同步注入页面。
+ * 这样页面第一次绘制前就能拿到数据库里的设置，避免先亮后暗的闪烁；
+ * 注入失败时占位符保持 null，页面回退到 localStorage。
+ */
+function sendIndexHtml(res, filePath) {
+  fs.readFile(filePath, 'utf8', (err, html) => {
+    if (err) {
+      res.writeHead(404);
+      return res.end('Not Found');
+    }
+    let settings = {};
+    try {
+      if (Db.isOpen()) settings = Db.readSettings();
+    } catch (e) { /* 读不到设置就按空对象，页面回退 localStorage */ }
+    let json = JSON.stringify(settings || {});
+    json = json.replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    const marker = '/*__POSTMARK_SETTINGS__*/null';
+    const out = html.indexOf(marker) >= 0 ? html.replace(marker, json) : html;
+    res.writeHead(200, {
+      'Content-Type': MIME['.html'],
+      'Cache-Control': 'no-cache',
+    });
+    res.end(out);
+  });
+}
+
+/**
+ * 数据库接口只接受本机同源请求：
+ *   - Host 必须是 localhost / 127.0.0.1 / [::1]（防 DNS rebinding）；
+ *   - 带了 Origin / Referer 的，必须与 Host 同源（防其它网站跨域写数据）。
+ */
+function isLocalDbRequest(req) {
+  const host = String((req.headers && req.headers.host) || '');
+  const hostName = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (hostName !== '127.0.0.1' && hostName !== 'localhost' && hostName !== '::1') return false;
+  const origin = req.headers && req.headers.origin;
+  if (origin) {
+    try {
+      return new URL(origin).host === host;
+    } catch (e) {
+      return false;
+    }
+  }
+  const referer = req.headers && req.headers.referer;
+  if (referer) {
+    try {
+      return new URL(referer).host === host;
+    } catch (e) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -643,7 +627,7 @@ function applyPostalBase(jobId, baseDir) {
 const postalJobs = new Map();
 let postalRunningJob = null;
 
-function startPostalJob(body, outputDir) {
+function startPostalJob(body, outputDir, logDir) {
   if (postalRunningJob) {
     const err = new Error('已有港澳台采集作业正在运行，请等待其结束');
     err.statusCode = 409;
@@ -679,6 +663,7 @@ function startPostalJob(body, outputDir) {
   }
 
   Postal.runAll({
+    logDir,
     outputDir,
     only,
     delayMs: Number.isFinite(delay) ? Math.max(0, delay) * 1000 : 400,
@@ -729,6 +714,14 @@ function getPostalStatus(jobId, cursor) {
 function createRequestHandler(paths) {
   const { root, resolveBaseDir, resolveOutputDir, resolveImagesDir, resolveLegacyImagesDir } = paths;
 
+  /**
+   * 备份 / 快照的数据来源：数据库启用且已完成首次迁移时用数据库导出，
+   * 否则（回退开关 / 数据库不可用）仍用前端传来的 localStorage 表。
+   */
+  function dbTablesForBackup() {
+    return Db.exportBackupTables();
+  }
+
   return async function handleRequest(req, res) {
     // 解析路径 (去掉 query string + URL 解码)
     const qIndex = req.url.indexOf('?');
@@ -736,11 +729,57 @@ function createRequestHandler(paths) {
     let urlPath = qIndex >= 0 ? req.url.slice(0, qIndex) : req.url;
     try { urlPath = decodeURIComponent(urlPath); } catch (e) { /* 保留原始路径 */ }
 
-    // 方法的限制：作业与图片接口放行 POST，其余一律 GET
-    const allowPost = POST_ROUTES.includes(urlPath);
+    const dbBacked = Db.isOpen() && Db.getMigration().done;
+
+    // 方法的限制：作业与图片接口放行 POST，其余一律 GET；数据库接口前缀放行 POST
+    const allowPost = POST_ROUTES.includes(urlPath) || urlPath.startsWith(DB_ROUTE_PREFIX);
     if (req.method !== 'GET' && !(allowPost && req.method === 'POST')) {
       res.writeHead(405);
       return res.end('Method Not Allowed');
+    }
+
+    if (['/api/cache/clear', '/api/cache/file', '/api/export'].includes(urlPath)) {
+      if (!isLocalDbRequest(req) || req.headers['sec-fetch-site'] === 'cross-site')
+        return sendJson(res, 403, { error: '仅允许本机请求' });
+      const { dirs } = paths;
+      try {
+        if (urlPath === '/api/cache/file') {
+          const key = query.get('key') || '';
+          if (key !== 'oref_coords' && !/^geojson_cache_\d{6}$/.test(key))
+            return sendJson(res, 400, { error: '未知缓存项' });
+          const file = path.join(key === 'oref_coords' ? dirs.coords : dirs.maps, key + '.json');
+          if (req.method === 'GET') {
+            if (!fs.existsSync(file)) return sendJson(res, 200, { value: null });
+            return sendJson(res, 200, { value: JSON.parse(fs.readFileSync(file, 'utf8')) });
+          }
+          const body = await readJsonBody(req, 64 * 1024 * 1024);
+          fs.writeFileSync(file + '.part', JSON.stringify(body.value));
+          fs.renameSync(file + '.part', file);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method !== 'POST') return sendJson(res, 405, { error: '需要 POST' });
+        if (urlPath === '/api/cache/clear') {
+          if (!dbBacked) return sendJson(res, 409, { error: '请先完成数据库迁移' });
+          fs.writeFileSync(dirs.clear, '1');
+          return sendJson(res, 200, { ok: true });
+        }
+        const name = query.get('name') || '';
+        if (!/^[^<>:"/\\|?*\x00-\x1f]+\.(json|csv|xlsx|png|jpg|jpeg|webp|svg)$/i.test(name)
+            || /^(con|prn|aux|nul|com\d|lpt\d)\./i.test(name))
+          return sendJson(res, 400, { error: '不支持的导出文件名' });
+        const { name: stem, ext } = path.parse(name);
+        const tmp = path.join(dirs.tmp, require('crypto').randomUUID() + '.part');
+        await receiveToFile(req, tmp, 256 * 1024 * 1024);
+        try {
+          for (let i = 0; ; i++) {
+            const file = path.join(dirs.exports, i ? stem + '-' + i + ext : name);
+            try {
+              fs.copyFileSync(tmp, file, fs.constants.COPYFILE_EXCL);
+              return sendJson(res, 200, { file });
+            } catch (e) { if (e.code !== 'EEXIST') throw e; }
+          }
+        } finally { try { fs.unlinkSync(tmp); } catch { /* 缓存清理时回收 */ } }
+      } catch (e) { return sendJson(res, 400, { error: e.message }); }
     }
 
     // ---------- 工具箱 · 机戳查询 ----------
@@ -802,7 +841,7 @@ function createRequestHandler(paths) {
       try {
         if (urlPath === '/api/postal/crawl/start') {
           const body = await readJsonBody(req);
-          const job = startPostalJob(body || {}, resolveOutputDir());
+          const job = startPostalJob(body || {}, resolveOutputDir(), paths.dirs.logs);
           return sendJson(res, 200, { jobId: job.id });
         }
 
@@ -816,7 +855,7 @@ function createRequestHandler(paths) {
 
         if (urlPath === '/api/postal/apply-base') {
           const body = await readJsonBody(req);
-          const result = applyPostalBase(body && body.jobId, resolveBaseDir());
+          const result = applyPostalBase(body && body.jobId, paths.writableBase());
           return sendJson(res, 200, result);
         }
 
@@ -838,6 +877,7 @@ function createRequestHandler(paths) {
       try {
         // 省份表（供 UI 多选）
         if (urlPath === '/api/crawl/provinces') {
+          res.setHeader('X-Postmark-Root', Buffer.from(paths.dirs.root).toString('hex'));
           return sendJson(res, 200, CrawlerEngine.PROVINCES);
         }
 
@@ -881,6 +921,7 @@ function createRequestHandler(paths) {
           } else if (kind === 'compare') {
             job = CrawlerEngine.startCompare();
           } else if (kind === 'apply-base') {
+            paths.writableBase();
             job = CrawlerEngine.applyBase();
           } else if (kind === 'cross') {
             job = CrawlerEngine.startCrossCompare(body);
@@ -916,12 +957,66 @@ function createRequestHandler(paths) {
       }
     }
 
+    // ---------- 数据库接口（P0-A：SQLite 是业务数据的唯一权威来源） ----------
+    // 所有接口都要求本机同源。GET 只读；写操作一律 POST /api/db/tx，整批一个事务。
+    if (urlPath.startsWith(DB_ROUTE_PREFIX)) {
+      try {
+        if (!isLocalDbRequest(req)) {
+          return sendJson(res, 403, { ok: false, error: '数据库接口只接受本机同源请求' });
+        }
+        if (!Db.isOpen()) {
+          return sendJson(res, 503, {
+            ok: false,
+            error: Db.getLastError() || '数据库未启用',
+          });
+        }
+
+        if (urlPath === '/api/db/bootstrap' && req.method === 'GET') {
+          return sendJson(res, 200, Db.bootstrap());
+        }
+
+        if (urlPath === '/api/db/migration' && req.method === 'GET') {
+          return sendJson(res, 200, { ok: true, migration: Db.getMigration(), userVersion: Db.schemaVersion() });
+        }
+
+        if (urlPath.startsWith('/api/db/table/') && req.method === 'GET') {
+          const name = urlPath.slice('/api/db/table/'.length);
+          if (Db.DATA_TABLES.includes(name)) {
+            return sendJson(res, 200, { ok: true, table: name, rows: Db.listRows(name) });
+          }
+          const trashMatch = /^trash_(records|meters|mails|returns|wishes)$/.exec(name);
+          if (trashMatch) {
+            return sendJson(res, 200, { ok: true, table: name, rows: Db.listTrash(trashMatch[1]) });
+          }
+          return sendJson(res, 404, { ok: false, error: '未知的数据表: ' + name });
+        }
+
+        if (urlPath === '/api/db/tx' && req.method === 'POST') {
+          const body = await readJsonBody(req, 64 * 1024 * 1024);
+          const result = Db.applyTx(body && body.ops);
+          return sendJson(res, 200, { ok: true, ...result });
+        }
+
+        if (urlPath === '/api/db/migrate' && req.method === 'POST') {
+          const body = await readJsonBody(req, 128 * 1024 * 1024);
+          const result = Db.migrate(body);
+          return sendJson(res, 200, { ok: true, ...result });
+        }
+
+        return sendJson(res, 404, { ok: false, error: '未知的数据库接口: ' + urlPath });
+      } catch (e) {
+        const status = e.statusCode || 500;
+        if (status >= 500) console.error('[Postmark] 数据库接口异常:', e);
+        return sendJson(res, status, { ok: false, error: e.message || String(e) });
+      }
+    }
+
     // ---------- 备份 / 恢复 / 自动快照 ----------
     // 记录在 localStorage（渲染层），图片在磁盘（服务端）。整包备份必须由服务端
     // 把两者合到一个 zip 里；恢复时图片也由服务端落盘，前端只负责写回六张表。
     if (urlPath.startsWith('/api/backup/')) {
       try {
-        // 备份文件列表（output/backup 下的 .zip 与 .json）
+        // 备份文件列表（data/backups 下的 .zip 与 .json）
         if (urlPath === '/api/backup/files') {
           return sendJson(res, 200, Backup.listBackups());
         }
@@ -929,7 +1024,9 @@ function createRequestHandler(paths) {
         // 自动快照：只写数据表 JSON，体积小、可以每次启动都跑
         if (urlPath === '/api/backup/snapshot') {
           const body = await readJsonBody(req, 128 * 1024 * 1024);
-          const tables = Backup.normalizeTables(body.tables);
+          // 数据库启用且已迁移时，快照直接由数据库导出（不信任前端传来的表）；
+          // 旧模式（回退开关 / 数据库不可用）仍用前端传上来的 localStorage 表。
+          const tables = Backup.normalizeTables(dbBacked ? dbTablesForBackup() : body.tables);
           const counts = Backup.countsOf(tables);
           if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes === 0) {
             return sendJson(res, 400, { error: '当前没有可保存的数据' });
@@ -944,7 +1041,7 @@ function createRequestHandler(paths) {
         // 完整备份包：六表 + 图片（当前目录 + 旧目录）
         if (urlPath === '/api/backup/create') {
           const body = await readJsonBody(req, 128 * 1024 * 1024);
-          const result = Backup.createPackage(body.tables, {
+          const result = Backup.createPackage(dbBacked ? dbTablesForBackup() : body.tables, {
             base: body.base,
             note: body.note,
           });
@@ -1118,6 +1215,8 @@ function createRequestHandler(paths) {
           base: resolveBaseDir(),
           output: resolveOutputDir(),
           images: resolveImagesDir(),
+          data: paths.resolveDataDir(),
+          db: Db.getDbPath() || paths.resolveDbPath(),
         },
       });
     }
@@ -1129,18 +1228,20 @@ function createRequestHandler(paths) {
 
     // 爬取产出 CSV: /output/* 映射到解析后的可写目录
     if (urlPath.startsWith('/output/')) {
-      const outDir = path.resolve(resolveOutputDir());
-      const target = path.resolve(outDir, urlPath.slice('/output/'.length));
+      const rel = urlPath.slice('/output/'.length);
+      const [prefix, outDir] = rel.startsWith('backup/') ? ['backup/', paths.dirs.backups]
+        : rel.startsWith('_refstage/') ? ['_refstage/', path.join(paths.dirs.tmp, '_refstage')]
+        : ['', resolveOutputDir()];
+      const target = path.resolve(outDir, rel.slice(prefix.length));
       if (!target.startsWith(outDir + path.sep)) {
         res.writeHead(403);
         return res.end('Forbidden');
       }
+      if (/\.svg$/i.test(target)) res.setHeader('Content-Disposition', 'attachment');
       return sendFileStream(res, target);
     }
 
     // 已保存图片: /images/<子目录>/<文件名> 映射到解析后的图片目录
-    // 升级后图片默认在 <root>/images；旧版留在 output/images 的文件在这里回退读取，
-    // 记录里的相对路径无需迁移就能继续显示（迁移入口在「数据安全 → 图片管理」）。
     if (urlPath.startsWith('/images/')) {
       const imgDir = path.resolve(resolveImagesDir());
       const target = path.resolve(imgDir, urlPath.slice('/images/'.length));
@@ -1169,7 +1270,7 @@ function createRequestHandler(paths) {
       return sendJson(res, 200, listCsv(resolveBaseDir()));
     }
 
-    // 网点 CSV: /base/* 映射到解析后的 base 目录 (可能位于 exe 同级，而非项目目录内)
+    // 网点 CSV: /base/* 映射到解析后的 base 目录（可写副本优先）
     if (urlPath.startsWith('/base/')) {
       const baseDir = path.resolve(resolveBaseDir());
       const target = path.resolve(baseDir, urlPath.slice('/base/'.length));
@@ -1181,14 +1282,15 @@ function createRequestHandler(paths) {
     }
 
     const safePath = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, '');
-    let filePath = path.join(root, safePath === '/' ? 'index.html' : safePath);
+    // Windows 会把首页的 / 规范化为反斜杠，先映射到具体文件再做目录校验。
+    let filePath = path.join(root, safePath === path.sep ? 'index.html' : safePath);
 
-    // 检查文件是否在项目目录内
-    // 注意：这里沿用 main.js 原有的 startsWith 判断，不做更严格的收紧 ——
-    // 绝对路径（/foo）与 `..`（normalize 后为 /<root>/..，已不在 root 之下）都已被拦，
-    // 改动这段只会引入行为漂移，不会增加实际安全性。
+    // 静态文件不能绕过业务接口直接读取数据库、密钥或会话。
     const resolved = path.resolve(filePath);
-    if (!resolved.startsWith(path.resolve(root))) {
+    const relative = path.relative(paths.dirs.root, resolved);
+    const topDir = path.relative(root, resolved).split(path.sep)[0].toLowerCase();
+    if (['data', 'images', 'output', '.userdata'].includes(topDir) || !resolved.startsWith(path.resolve(root) + path.sep) ||
+        (!relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
       res.writeHead(403);
       return res.end('Forbidden');
     }
@@ -1196,6 +1298,10 @@ function createRequestHandler(paths) {
     // 如果是目录，尝试 index.html
     if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
       filePath = path.join(resolved, 'index.html');
+    }
+
+    if (path.basename(filePath).toLowerCase() === 'index.html') {
+      return sendIndexHtml(res, filePath);
     }
 
     sendFile(res, filePath);
@@ -1215,6 +1321,10 @@ function createServer(opts) {
   CrawlerEngine.configure({
     outputDir: paths.resolveOutputDir(),
     baseDir: paths.resolveBaseDir(),
+    cacheDir: paths.dirs.coords,
+    tmpDir: paths.dirs.tmp,
+    sessionsDir: paths.dirs.sessions,
+    logDir: paths.dirs.logs,
   });
 
   // 图片目录配置（必须在任何 /api/images/* 被调用前注入）
@@ -1223,6 +1333,8 @@ function createServer(opts) {
   // 备份目录配置（必须在任何 /api/backup/* 被调用前注入）
   Backup.configure({
     rootDir: paths.root,
+    backupDir: paths.dirs.backups,
+    tmpDir: paths.dirs.tmp,
     outputDir: paths.resolveOutputDir(),
     imagesDir,
     legacyImagesDir: paths.resolveLegacyImagesDir(),
@@ -1231,8 +1343,20 @@ function createServer(opts) {
   // 上次异常退出可能留下半截暂存目录：启动时清一遍
   try { Backup.pruneStaging(); } catch (e) { /* 清理失败不影响启动 */ }
 
+  // 数据库配置：启动时打开 data/postmark.db 并跑 schema 迁移。
+  // 数据库打不开（例如 Node 缺少 node:sqlite）不阻止启动：前端会回退 localStorage，
+  // 原数据不丢；错误留给 /api/db/* 与关于页显示。
+  try {
+    Db.configure({ dbPath: options.dbPath || paths.resolveDbPath() });
+  } catch (e) {
+    console.error('[Postmark] 数据库初始化失败，将回退浏览器本地数据:', e && e.message ? e.message : e);
+  }
+
   const server = http.createServer(createRequestHandler(paths));
   server.__postmarkPaths = paths;              // 供测试脚本检查解析结果
+  server.on('close', () => {
+    try { Db.close(); } catch (e) { /* ignore */ }
+  });
   return server;
 }
 

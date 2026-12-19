@@ -737,7 +737,7 @@ const Profile = (function () {
   // ============================================================
   function readGoals() {
     try {
-      const raw = localStorage.getItem(GOALS_KEY);
+      const raw = window.PostmarkDB.getPref(GOALS_KEY);
       if (!raw) return { annual: 0, monthly: 0 };
       const obj = JSON.parse(raw) || {};
       return {
@@ -751,9 +751,14 @@ const Profile = (function () {
 
   function readFlags() {
     try {
-      const raw = localStorage.getItem(ACH_KEY);
-      if (!raw) return {};
-      const obj = JSON.parse(raw);
+      let obj;
+      if (window.PostmarkDB && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb()) {
+        obj = window.PostmarkDB.loadAchievements();
+      } else {
+        const raw = localStorage.getItem(ACH_KEY);
+        if (!raw) return {};
+        obj = JSON.parse(raw);
+      }
       return (obj && typeof obj.flags === 'object' && obj.flags) ? obj.flags : {};
     } catch (e) {
       return {};

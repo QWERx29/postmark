@@ -807,9 +807,6 @@
       } else {
         ExportUtils.downloadXlsx(`${name}.xlsx`, '求戳地址标签', headers, rows);
       }
-      if (typeof window.showToast === 'function') {
-        window.showToast(`已导出 ${list.length} 条愿望`, 'success');
-      }
     } catch (e) {
       Dialog.alert('导出失败：' + (e && e.message ? e.message : e));
     }
@@ -878,7 +875,7 @@
   // ============================================================
   function loadSortPref() {
     try {
-      const raw = localStorage.getItem(SORT_PREF_KEY);
+      const raw = window.PostmarkDB.getPref(SORT_PREF_KEY);
       if (!raw) return;
       const p = JSON.parse(raw);
       if (p && WishStore.SORT_OPTIONS.some(o => o.key === p.key)) sortKey = p.key;
@@ -887,7 +884,7 @@
   }
 
   function saveSortPref() {
-    try { localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
+    try { window.PostmarkDB.setPref(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
     catch (e) { /* 隐私模式忽略 */ }
   }
 

@@ -143,12 +143,26 @@
   border-color: var(--border);
   color: var(--text);
 }
+/* 危险操作和主按钮分开：--danger 描边 + 浅红底。
+   尺寸仍由 .btn-small 等尺寸类决定，这里只定颜色。 */
+.btn-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
 /* hover 规则放在所有尺寸规则之后：.btn-primary.btn-small 这类组合
    要保留主按钮的底色与文字色，不能被 .btn-small:hover 的绿色文字盖掉。 */
 .btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
 .btn-secondary:hover { background: var(--accent-soft); }
 .btn-cancel:hover { background: var(--surface-2); }
 .btn-small:hover { border-color: var(--accent); color: var(--accent); }
+/* 危险按钮的悬停必须排在 .btn-small:hover 之后，并同时写回底色、描边和文字色，
+   否则会被 .btn-small:hover 的 accent 描边 / 文字盖回主色。 */
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-soft-2);
+  border-color: var(--danger);
+  color: var(--danger);
+}
 /* 主按钮落在紧凑位置（表格、卡片头等）时同样收成 28px */
 .btn-primary.btn-small { height: 28px; padding: 0 10px; font-size: var(--fs-sm); }
 .btn-primary.btn-small:hover { color: var(--on-accent); border-color: var(--accent-strong); }
@@ -168,12 +182,6 @@
   border-color: var(--border);
   color: var(--text-4);
   cursor: not-allowed;
-}
-.btn-danger { color: var(--accent-strong); }
-.btn-danger:hover:not(:disabled) {
-  background: var(--accent-soft);
-  border-color: var(--accent-strong);
-  color: var(--accent-strong);
 }
 
 /* ---- 表格 / 列表行尾的行内小按钮 ----

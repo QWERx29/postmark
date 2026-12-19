@@ -1172,12 +1172,7 @@
 				svgEl.outerHTML;
 
 			const blob = new Blob([svgFull], { type: 'image/svg+xml' });
-			const url = URL.createObjectURL(blob);
-			const a = document.createElement('a');
-			a.href = url;
-			a.download = 'barcode-' + (textEl.textContent || 'output') + '.svg';
-			a.click();
-			URL.revokeObjectURL(url);
+			ExportUtils.downloadBlob(blob, 'barcode-' + (textEl.textContent || 'output') + '.svg');
 		});
 	}
 

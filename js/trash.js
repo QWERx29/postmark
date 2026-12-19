@@ -22,6 +22,20 @@
   const RETENTION_DAYS = 30;
   const DAY_MS = 24 * 60 * 60 * 1000;
 
+  /** localStorage 键 → 数据库回收站 kind（P0-A） */
+  const TRASH_KINDS = {
+    postmark_trash_records: 'records',
+    postmark_trash_meters: 'meters',
+    postmark_trash_mails: 'mails',
+    postmark_trash_returns: 'returns',
+    postmark_trash_wishes: 'wishes',
+  };
+
+  function dbMode() {
+    return typeof window !== 'undefined' && window.PostmarkDB
+      && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+  }
+
   /**
    * 建一个回收站实例（一个 localStorage 键一份）。
    * @param {string} key localStorage 键
@@ -30,16 +44,20 @@
   function createTrashBin(key) {
     if (!key) throw new Error('createTrashBin: 缺少 localStorage 键');
     let cache = null;
+    const dbKind = TRASH_KINDS[key] || '';
 
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('storage', (event) => {
-        // key === null 表示 localStorage.clear()
-        if (!event || event.key === null || event.key === key) cache = null;
-      });
+    // 数据库模式下写失败会回滚缓存：丢掉本地引用，下次从 PostmarkDB 重新取
+    if (dbKind && typeof window !== 'undefined' && window.PostmarkDB
+        && typeof window.PostmarkDB.on === 'function') {
+      window.PostmarkDB.on('trash_' + dbKind, () => { cache = null; });
     }
 
     function load() {
       if (cache) return cache;
+      if (dbKind && dbMode()) {
+        cache = window.PostmarkDB.loadTrash(dbKind);
+        return cache;
+      }
       try {
         const raw = localStorage.getItem(key);
         if (!raw) { cache = []; return cache; }
@@ -52,6 +70,11 @@
     }
 
     function save(list) {
+      if (dbKind && dbMode()) {
+        cache = list;
+        window.PostmarkDB.saveTrash(dbKind, list);
+        return;
+      }
       try {
         localStorage.setItem(key, JSON.stringify(list));
       } catch (e) {
@@ -123,6 +146,11 @@
       /** 清空回收站，返回清掉的条数 */
       empty() {
         const n = load().length;
+        if (dbKind && dbMode()) {
+          cache = [];
+          window.PostmarkDB.saveTrash(dbKind, []);
+          return n;
+        }
         localStorage.removeItem(key);
         cache = [];
         return n;

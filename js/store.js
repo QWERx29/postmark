@@ -58,8 +58,9 @@ const CORRUPT_AT_KEY = 'postmark_records_corrupt_at';
 // ------------------------------------------------------------
 // localStorage 里存的是整包 JSON。以前每次 getAll / count 都重新 parse 一遍，
 // 记录上千条后，列表翻页、统计刷新会反复卡在 JSON.parse 上。
-// 这里在模块内缓存解析结果，所有写入都经过 _save / _saveTrash，
-// 跨标签页的写入用 storage 事件让缓存失效。
+// 这里在模块内缓存解析结果，所有写入都经过 _save / _saveTrash。
+// P0-A 起业务数据的权威来源是 SQLite（PostmarkDB）：数据库模式下 _load / _save
+// 直接走 PostmarkDB 的内存缓存 + 写队列；localStorage 只作回退。
 // ============================================================
 let _recordsCache = null;
 let _trashCache = null;
@@ -67,12 +68,18 @@ let _trashCache = null;
 /** 当前这次会话里检测到的损坏；null 表示数据正常 */
 let _corruption = null;
 
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('storage', (event) => {
-    // key === null 表示 localStorage.clear()
-    if (!event || event.key === null || event.key === STORE_KEY) _recordsCache = null;
-    if (!event || event.key === null || event.key === TRASH_KEY) _trashCache = null;
-  });
+/** 是否处于数据库模式（P0-A）；数据库不可用 / 回退开关打开时为 false，继续走 localStorage */
+function recordDbMode() {
+  return typeof window !== 'undefined' && window.PostmarkDB
+    && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+}
+
+// 数据库模式下写失败会回滚内存缓存：通知一次，下一次 _load 重新取缓存数组
+let _recordsDbNormalized = false;
+if (typeof window !== 'undefined' && window.PostmarkDB && typeof window.PostmarkDB.on === 'function') {
+  window.PostmarkDB.on('records', () => { _recordsCache = null; _recordsDbNormalized = false; });
+  window.PostmarkDB.on('trash_records', () => { _trashCache = null; });
+  window.PostmarkDB.on('history', () => { /* 历史直接从 PostmarkDB 读取，无本地缓存 */ });
 }
 
 /**
@@ -312,6 +319,34 @@ const RecordStore = {
   _load() {
     if (_recordsCache) return _recordsCache;
 
+    if (recordDbMode()) {
+      // 数据库模式：数据在启动时已从库读进 PostmarkDB 缓存；这里只做一次旧字段归一化，
+      // 之后所有读取共享同一数组（对象身份稳定，写入按 id + JSON 比较 diff）。
+      const records = window.PostmarkDB.load('records');
+      if (!_recordsDbNormalized) {
+        let migrated = false;
+        for (const r of records) {
+          if (!r || typeof r !== 'object') continue;
+          if (r.status == null) {
+            r.status = r.isClosed ? 'closed' : 'open';
+            delete r.isClosed;
+            migrated = true;
+          }
+          if (!Array.isArray(r.stamps)) {
+            r.stamps = normalizeStamps(r);
+            syncLegacyStampFields(r);
+            migrated = true;
+          }
+        }
+        _recordsDbNormalized = true;
+        if (migrated) {
+          try { this._save(records); } catch (e) { console.warn('[RecordStore] 旧数据迁移写回失败:', e); }
+        }
+      }
+      _recordsCache = records;
+      return _recordsCache;
+    }
+
     let raw = '';
     try {
       raw = localStorage.getItem(STORE_KEY) || '';
@@ -376,6 +411,11 @@ const RecordStore = {
       _recordsCache = null;
       throw new Error('检测到记录数据损坏，已阻止写入。请先导出原始数据或从备份恢复。');
     }
+    if (recordDbMode()) {
+      _recordsCache = records;
+      window.PostmarkDB.save('records', records);
+      return;
+    }
     let raw;
     try {
       raw = JSON.stringify(records);
@@ -417,6 +457,16 @@ const RecordStore = {
   // 历史不参与备份：恢复备份会清空历史，避免版本指向另一份数据。
   // ==========================================================
   _loadHistory() {
+    if (recordDbMode()) {
+      try {
+        const h = window.PostmarkDB.loadHistory();
+        const entries = (h && h.entries && typeof h.entries === 'object' && !Array.isArray(h.entries))
+          ? h.entries : {};
+        return { v: 1, entries };
+      } catch (e) {
+        return { v: 1, entries: {} };
+      }
+    }
     try {
       const raw = localStorage.getItem(HISTORY_KEY);
       if (!raw) return { v: 1, entries: {} };
@@ -434,6 +484,15 @@ const RecordStore = {
   /** 写历史；配额满时先丢最旧的一半再试一次，仍失败就静默放弃（不阻断编辑） */
   _saveHistory(history) {
     const h = history || { v: 1, entries: {} };
+    if (recordDbMode()) {
+      try {
+        window.PostmarkDB.saveHistory(h);
+        return true;
+      } catch (e) {
+        console.warn('[RecordStore] 编辑历史写入失败，已跳过本次记录:', e);
+        return false;
+      }
+    }
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
       return true;
@@ -554,6 +613,10 @@ const RecordStore = {
 
   /** 清空全部历史（恢复备份 / 清空记录时用） */
   _clearAllHistory() {
+    if (recordDbMode()) {
+      try { window.PostmarkDB.saveHistory({ v: 1, entries: {} }); } catch (e) { /* ignore */ }
+      return;
+    }
     try {
       localStorage.removeItem(HISTORY_KEY);
     } catch (e) { /* 隐私模式忽略 */ }
@@ -567,6 +630,10 @@ const RecordStore = {
   // ==========================================================
   _loadTrash() {
     if (_trashCache) return _trashCache;
+    if (recordDbMode()) {
+      _trashCache = window.PostmarkDB.loadTrash('records');
+      return _trashCache;
+    }
     try {
       const raw = localStorage.getItem(TRASH_KEY);
       if (!raw) {
@@ -583,6 +650,11 @@ const RecordStore = {
   },
 
   _saveTrash(list) {
+    if (recordDbMode()) {
+      _trashCache = list;
+      window.PostmarkDB.saveTrash('records', list);
+      return;
+    }
     try {
       localStorage.setItem(TRASH_KEY, JSON.stringify(list));
     } catch (e) {
@@ -647,6 +719,12 @@ const RecordStore = {
     const list = this._loadTrash();
     const n = list.length;
     list.forEach((r) => { if (r && r.id) this.clearHistory(r.id); });
+    if (recordDbMode()) {
+      _trashCache = [];
+      window.PostmarkDB.saveTrash('records', []);
+      if (n > 0) this._notifyChange();
+      return n;
+    }
     localStorage.removeItem(TRASH_KEY);
     _trashCache = [];
     if (n > 0) this._notifyChange();
@@ -1075,6 +1153,12 @@ const RecordStore = {
 
   /** 清空所有记录 */
   clear() {
+    if (recordDbMode()) {
+      _recordsCache = [];
+      window.PostmarkDB.save('records', []);
+      this._clearAllHistory();
+      return;
+    }
     localStorage.removeItem(STORE_KEY);
     _recordsCache = [];
     this._clearAllHistory();

@@ -152,7 +152,20 @@ const ReturnStore = {
   // ==========================================================
   // 内部方法
   // ==========================================================
+  /** P0-A：数据库可用时读写 SQLite（PostmarkDB），否则继续走 localStorage */
+  _dbMode() {
+    return typeof window !== 'undefined' && window.PostmarkDB
+      && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+  },
+
   _load() {
+    if (this._dbMode()) {
+      try {
+        return window.PostmarkDB.load('returns').map(r => this._normalize(r));
+      } catch (e) {
+        return [];
+      }
+    }
     try {
       const raw = localStorage.getItem(RETURN_STORE_KEY);
       if (!raw) return [];
@@ -165,6 +178,10 @@ const ReturnStore = {
   },
 
   _save(list) {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('returns', list);
+      return;
+    }
     localStorage.setItem(RETURN_STORE_KEY, JSON.stringify(list));
   },
 
@@ -351,6 +368,11 @@ const ReturnStore = {
   },
 
   clear() {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('returns', []);
+      this._notifyChange();
+      return;
+    }
     localStorage.removeItem(RETURN_STORE_KEY);
     this._notifyChange();
   },

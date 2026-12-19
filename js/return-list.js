@@ -297,7 +297,7 @@
   // ============================================================
   function loadSortPref() {
     try {
-      const raw = localStorage.getItem(SORT_PREF_KEY);
+      const raw = window.PostmarkDB.getPref(SORT_PREF_KEY);
       if (!raw) return;
       const p = JSON.parse(raw);
       if (p && ReturnStore.SORT_OPTIONS.some(o => o.key === p.key)) sortKey = p.key;
@@ -306,7 +306,7 @@
   }
 
   function saveSortPref() {
-    try { localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
+    try { window.PostmarkDB.setPref(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
     catch (e) { /* 隐私模式忽略 */ }
   }
 
@@ -630,12 +630,7 @@
     const data = ReturnStore.getAll();
     if (data.length === 0) { Dialog.alert('暂无数据可导出'); return; }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `postmark-return-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    return ExportUtils.downloadBlob(blob, `postmark-return-${new Date().toISOString().slice(0, 10)}.json`);
   }
 
   /** Excel 导出：与邮件列表同一套 ExportUtils，列名用中文，邮路合并成一句话 */

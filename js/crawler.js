@@ -8,7 +8,7 @@
  * 状态与日志通过 GET /api/crawl/status?job=&cursor= 轮询增量拉取。
  *
  * 参考库（PODatabase）**只在「对比」环节刷新**：抓取结束只是把数据写进 output，
- * 不动参考库。对比作业会顺带产出一份「应用后的 base 快照」（output/_refstage/，
+ * 不动参考库。对比作业会顺带产出一份「应用后的 base 快照」（data/cache/tmp/_refstage/，
  * 当前库已剔除带（撤销）标记的记录）加 base_old.csv 归档，这里把它们拉回来整份替换
  * 参考库 —— 于是「当前网点 + 历史归档」在确认更新 base 之前就能检索到。
  */
@@ -439,7 +439,8 @@
     if (settings) return settings;
     let raw = null;
     try {
-      raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+      // P0-A：数据库模式下设置存 settings 表（PostmarkDB.getPref 自动区分回退模式）
+      raw = JSON.parse(window.PostmarkDB.getPref(SETTINGS_KEY) || 'null');
     } catch (e) { raw = null; }   // 隐私模式 / 脏数据：按出厂设置走
     settings = normalizeSettings(raw);
     return settings;
@@ -447,7 +448,7 @@
 
   function persistSettings() {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      window.PostmarkDB.setPref(SETTINGS_KEY, JSON.stringify(settings));
     } catch (e) { /* 隐私模式写不进去，本次会话内仍然生效 */ }
   }
 
@@ -859,7 +860,7 @@
   /**
    * 对比完成后刷新应用内参考库（爬取结束时不再做这一步）。
    *
-   * 数据是主进程在对比时算好的：output/_refstage/ 下是「应用后的 base 快照」
+   * 数据是主进程在对比时算好的：data/cache/tmp/_refstage/ 下是「应用后的 base 快照」
    * （当前库，已剔除带（撤销）标记的记录）+ base_old.csv（历史归档）。
    * 这里把它们拉回渲染进程，整份替换 PODatabase。
    *
@@ -1026,7 +1027,7 @@
           const preview = await requestOutputCleanup(false);
           if (preview.total === 0) {
             await Dialog.alert(
-              'output 目录下没有过期文件。\n\n' +
+              'data/exports 目录下没有过期文件。\n\n' +
               '当前保留：今天的报告与抓取数据，以及每类、每个来源最新的一份。'
             );
             return;
@@ -1041,7 +1042,7 @@
             : '';
           appendLog(logEl, [
             '',
-            `[清理] 已删除 output 下的 ${result.total} 个过期文件（${fmtBytes(result.bytes)}）。`,
+            `[清理] 已删除 data/exports 下的 ${result.total} 个过期文件（${fmtBytes(result.bytes)}）。`,
             ...Object.keys(result.categories || {}).map((k) =>
               `[清理] ${result.categories[k].label} ${result.categories[k].count} 个`),
           ]);
@@ -1142,11 +1143,11 @@
     const lines = order
       .filter((k) => cats[k] && cats[k].count)
       .map((k) => `  ${cats[k].label}：${cats[k].count} 个（${fmtBytes(cats[k].bytes)}）`);
-    return `output 目录下有 ${preview.total} 个过期文件，共 ${fmtBytes(preview.bytes)}：\n` +
+    return `data/exports 目录下有 ${preview.total} 个过期文件，共 ${fmtBytes(preview.bytes)}：\n` +
       lines.join('\n') +
       `\n\n将保留：今天（${preview.today}）的全部文件，以及每类、每个来源最新的一份` +
       `（今天 ${preview.keptToday} 个 / 各来源最新 ${preview.keptLatest} 个）。` +
-      `\n子目录（backup、_refstage 等）与其他文件不会动。` +
+      `\n子目录（如 reference）与其他文件不会动。` +
       `\n\n删除后不可恢复，确定清理？`;
   }
 
@@ -1634,9 +1635,13 @@
    * 构建后留在 DOM 里，切换只是显隐 —— 来回切不会丢展开状态、也不会重建表格。
    *
    * @param {Array<{key:string, label:string, build:function():HTMLElement}>} tabs
+   * @param {{activeKey?:string, onChange?:function(string):void}} [options]
+   *   activeKey：初始选中的标签（不存在时退回第一个）；
+   *   onChange：用户点标签切换后调用，参数是选中的 key
    * @returns {HTMLElement} 元素上挂 _select(key) / _active()，供程序与测试切换
    */
-  function makeTabs(tabs) {
+  function makeTabs(tabs, options) {
+    const opts = options || {};
     const wrap = document.createElement('div');
     wrap.className = 'rm-tabs';
 
@@ -1646,18 +1651,22 @@
     panels.className = 'rm-tab-panels';
 
     const items = tabs.map((t, i) => {
+      const key = t.key == null ? String(i) : t.key;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'rm-tab';
       btn.textContent = t.label;
-      btn.addEventListener('click', () => select(t.key));
+      btn.addEventListener('click', () => {
+        select(key);
+        if (typeof opts.onChange === 'function') opts.onChange(key);
+      });
       bar.appendChild(btn);
 
       const panel = document.createElement('div');
       panel.className = 'rm-tab-panel';
       panels.appendChild(panel);
 
-      return { key: t.key == null ? String(i) : t.key, build: t.build, btn, panel, built: false };
+      return { key, build: t.build, btn, panel, built: false };
     });
 
     let activeKey = null;
@@ -1686,7 +1695,10 @@
     wrap.appendChild(panels);
     wrap._select = select;
     wrap._active = () => activeKey;
-    select(items.length ? items[0].key : null);
+    const initial = items.some((x) => x.key === opts.activeKey)
+      ? opts.activeKey
+      : (items.length ? items[0].key : null);
+    select(initial);
     return wrap;
   }
 
@@ -2586,7 +2598,8 @@
    * 选中某个省后的详情：该省的「邮政」「邮管」两个文件用标签页切换，
    * 避免两份长表上下堆叠。只有一个文件时直接展开，不套一层标签页。
    */
-  function buildCompareProvinceDetail(abbr, result) {
+  function buildCompareProvinceDetail(abbr, result, opts) {
+    const options = opts || {};
     const prefixes = prefixesOfProvince(abbr, result);
     if (!prefixes.length) {
       const none = document.createElement('p');
@@ -2596,6 +2609,11 @@
     }
     if (prefixes.length === 1) return buildCompareFileDetail(prefixes[0], result);
 
+    // 初始标签沿用外部记录的来源选择（邮政 / 邮管），没有时退回第一个
+    const activePrefix = options.source
+      ? prefixes.filter((prefix) => String(prefix).indexOf(options.source) === 0)[0]
+      : '';
+
     return makeTabs(prefixes.map((prefix) => {
       const m = /^(post|spb)/.exec(String(prefix || ''));
       return {
@@ -2603,7 +2621,13 @@
         label: m ? SOURCE_LABEL[m[1]] : prefix,
         build: () => buildCompareFileDetail(prefix, result, { noHead: true }),
       };
-    }));
+    }), {
+      activeKey: activePrefix || prefixes[0],
+      onChange(key) {
+        const m = /^(post|spb)/.exec(String(key || ''));
+        if (m && typeof options.onSourceChange === 'function') options.onSourceChange(m[1]);
+      },
+    });
   }
 
   /**
@@ -2697,6 +2721,10 @@
     const INTEL_REPORT = '\u0000intel';
     const FULL_REPORT = '\u0000full';
     const cache = new Map();
+    /** 跨省共用的来源选择：切省不改邮政 / 邮管的标签选择 */
+    let activeSource = 'post';
+    /** 有标签页的省份 → 它的标签页元素，再次显示时用它同步到 activeSource */
+    const sourceTabs = new Map();
     let activeBtn = null;
 
     function buildNode(key) {
@@ -2711,7 +2739,12 @@
                                  { path: result.reportPath }));
       } else {
         node.appendChild(makeHeading(provinceName(key)));
-        node.appendChild(buildCompareProvinceDetail(key, result));
+        const detail = buildCompareProvinceDetail(key, result, {
+          source: activeSource,
+          onSourceChange(source) { activeSource = source; },
+        });
+        if (detail && typeof detail._select === 'function') sourceTabs.set(key, detail);
+        node.appendChild(detail);
       }
       return node;
     }
@@ -2727,6 +2760,13 @@
         cache.set(key, node);
       }
       main.appendChild(node);
+      // 之前看过的省份：按当前来源选择切到对应的标签
+      const tabs = sourceTabs.get(key);
+      if (tabs) {
+        const prefix = prefixesOfProvince(key, result)
+          .filter((p) => String(p).indexOf(activeSource) === 0)[0];
+        if (prefix && tabs._active() !== prefix) tabs._select(prefix);
+      }
       main.scrollTop = 0;
     }
 

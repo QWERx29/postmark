@@ -34,6 +34,13 @@
   }
 
   function readStoredMode() {
+    // P0-A：数据库模式优先读数据库设置（首屏值由服务端同步注入 window.__POSTMARK_SETTINGS__）
+    if (window.PostmarkDB && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb()) {
+      try {
+        const dbValue = window.PostmarkDB.getSetting(KEY);
+        if (MODES.includes(dbValue)) return dbValue;
+      } catch (e) { /* 回退 localStorage */ }
+    }
     try {
       const value = localStorage.getItem(KEY);
       return MODES.includes(value) ? value : 'auto';
@@ -57,7 +64,11 @@
     document.documentElement.dataset.themeMode = currentMode;
     document.documentElement.dataset.theme = theme;
     if (persist) {
-      try { localStorage.setItem(KEY, currentMode); } catch (e) { /* 隐私模式忽略 */ }
+      if (window.PostmarkDB && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb()) {
+        try { window.PostmarkDB.setSetting(KEY, currentMode); } catch (e) { /* 忽略 */ }
+      } else {
+        try { localStorage.setItem(KEY, currentMode); } catch (e) { /* 隐私模式忽略 */ }
+      }
     }
     updateToggleButton();
     if (silent) return theme;

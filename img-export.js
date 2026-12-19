@@ -24,7 +24,7 @@
  *
  * 目录结构
  * --------
- *   images/                        ← 默认根目录（项目根下的 images/，可用 POSTMARK_IMAGES_DIR 覆盖）
+ *   images/                        ← 默认根目录（data/images/）
  *   ├── <记录ID>/                  ← 同一条日戳记录的图片
  *   │   ├── 10000123_2026093015_中南海邮政支局_01.jpg
  *   │   └── 10000123_2026093015_中南海邮政支局_02.jpg
@@ -32,13 +32,11 @@
  *
  * 旧目录兼容
  * ----------
- *   1.1 及更早版本把图片放在 output/images/。升级后默认目录变成 <项目根>/images/，
- *   旧文件仍会被读取（exists / list / /images/* 都有回退），并可在「数据安全 →
- *   图片管理」里一键迁移到新目录。备份包同时包含两个目录的图片。
+ *   data-paths.js 启动时复制旧图片并校验。独立调用方仍可传入 legacyDir。
  *
  * 用法
  * ----
- *   const out = ImgExport.configure({ rootDir, outputDir, legacyDir });
+ *   const out = ImgExport.configure({ imagesDir, legacyDir });
  *   ImgExport.exists('10000123_2026093015_中南海邮政支局_01.jpg', recId);
  *   ImgExport.save({ dataUrl, fileName, subdir, conflict: 'error'|'overwrite'|'rename' });
  *   ImgExport.list({ subdir });
@@ -93,48 +91,18 @@ let _legacyDir = '';        // 旧版目录（output/images），只读回退 + 
 let _customDir = false;      // 是否由环境变量显式指定（用于前端提示）
 
 /**
- * 解析并（尝试）创建图片根目录。
- * 查找顺序：环境变量 POSTMARK_IMAGES_DIR → <rootDir>/images → <outputDir>/images
- * @param {{rootDir?:string, outputDir?:string}} opts
- * @returns {string} 最终使用的目录（可能是「创建失败」的候选目录）
- */
-function resolveImagesDir(opts) {
-  const envDir = process.env.POSTMARK_IMAGES_DIR || '';
-  const candidates = [];
-  if (envDir) candidates.push(path.resolve(envDir));
-  if (opts && opts.rootDir) candidates.push(path.join(path.resolve(opts.rootDir), 'images'));
-  if (opts && opts.outputDir) candidates.push(path.join(opts.outputDir, 'images'));
-
-  for (const dir of candidates) {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.accessSync(dir, fs.constants.W_OK);
-      return dir;
-    } catch (e) {
-      // 不可创建或不可写，继续下一个候选
-    }
-  }
-  return candidates[candidates.length - 1] || path.join(process.cwd(), 'images');
-}
-
-/**
  * 注入目录配置。必须在任何图片接口被调用前执行一次。
  * @param {{rootDir?:string, outputDir?:string, imagesDir?:string, legacyDir?:string}} opts
  */
 function configure(opts) {
   const o = opts || {};
-  const envDir = process.env.POSTMARK_IMAGES_DIR || '';
-  const imagesDir = o.imagesDir
-    ? path.resolve(o.imagesDir)
-    : resolveImagesDir({ rootDir: o.rootDir, outputDir: o.outputDir });
-
-  _imagesDir = imagesDir;
-  _customDir = Boolean(envDir || o.imagesDir);
+  _imagesDir = o.imagesDir ? path.resolve(o.imagesDir) : require('./data-paths').directories().images;
+  _customDir = Boolean(process.env.POSTMARK_DATA_DIR);
 
   // 旧目录只在「确实不是当前目录」时才启用，否则会把同一个目录读两遍
   const legacy = o.legacyDir
     ? path.resolve(o.legacyDir)
-    : (o.outputDir ? path.join(path.resolve(o.outputDir), 'images') : '');
+    : '';
   _legacyDir = legacy && path.resolve(legacy) !== path.resolve(_imagesDir) ? legacy : '';
 
   try {

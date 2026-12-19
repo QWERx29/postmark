@@ -138,7 +138,7 @@ const MapView = (function () {
   let currentGeoJson = null;
   /** 防止快速连点时旧的异步结果覆盖新视图 */
   let renderSeq = 0;
-  /** adcode → GeoJSON；市级文件只放内存，不写 IndexedDB */
+  /** adcode → GeoJSON；市级文件只放内存，不写磁盘缓存 */
   const geoMemory = new Map();
 
   // 回调 (由 app.js 注册)
@@ -244,8 +244,8 @@ const MapView = (function () {
   // GeoJSON 加载
   // ============================================================
   /**
-   * 市级文件约 21 MB，只放内存；省级 / 全国继续用 IndexedDB 缓存。
-   * 这样既不会把本地文件再复制一份到 IndexedDB，也能避免重复解析。
+   * 市级文件约 21 MB，只放内存；省级 / 全国使用 cache/maps 缓存。
+   * 这样既不会把本地文件再复制一份到磁盘，也能避免重复解析。
    */
   async function loadGeoJson(adcode, { useIdb = true } = {}) {
     const code = String(adcode);
@@ -415,7 +415,7 @@ const MapView = (function () {
 
     const seq = ++renderSeq;
     try {
-      // 市级文件只读本地、不写 IndexedDB，避免 21 MB 再复制一份。
+      // 市级文件只读本地、不写磁盘缓存，避免 21 MB 再复制一份。
       const geo = await loadGeoJson(ccode, { useIdb: false });
       if (seq !== renderSeq) return true; // 已被更新的下钻取代
 

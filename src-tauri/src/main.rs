@@ -14,55 +14,48 @@
 
 mod server;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn data_root(local: &Path) -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("POSTMARK_DATA_DIR").filter(|p| !p.is_empty()) {
+        let root = std::env::current_dir()?.join(dir);
+        std::fs::create_dir_all(&root)?;
+        return Ok(root.canonicalize()?);
+    }
+    let exe = std::env::current_exe()?;
+    let program = exe.parent().context("无法确定程序目录")?;
+    let portable = program.join("data");
+    // NSIS 安装及开发构建沿用应用数据根，避免旧库被空库遮蔽。
+    if cfg!(debug_assertions) || program.join("uninstall.exe").is_file() {
+        return Ok(local.join("data"));
+    }
+    if std::fs::create_dir_all(&portable).is_ok() {
+        let probe = portable.join(format!(".write-{}", std::process::id()));
+        if std::fs::File::create_new(&probe).is_ok() {
+            std::fs::remove_file(probe)?;
+            return Ok(portable);
+        }
+    }
+    Ok(local.join("data"))
+}
 
 fn main() -> Result<()> {
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle();
 
-            // ---- 路径解析 ----
-            // 必须在创建窗口之前取 app_local_data_dir()：
-            // Tauri 会用它（而非我们自己拼的路径）设置 WebView2 的
-            // user data 目录，所以我们算出来的必须和它将要用的保持一致。
-            let local_data = handle
-                .path()
-                .app_local_data_dir()
-                .context("无法确定应用数据目录")?;
-
-            // WebView2 的 profile 根目录就在 app_local_data_dir() 下，
-            // 显式设置一遍，避免将来 Tauri 改变默认值导致数据"搬家"。
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &local_data);
-
-            let resource_dir = server::normalize_resource_dir(
-                &handle.path().resource_dir().context("无法确定资源目录")?,
-            );
-
-            // 产出目录：随包分发的 app 目录是只读的，所以必须指到可写位置。
-            // 这里只把"打算用哪个目录"告诉 Node，**不自己强行创建**：
-            //   - server.js 的 resolveOutputDir() 本就有多级回退（不可写就换下一个），
-            //     强行 mkdir 失败反而会让整个应用起不来 —— 一个非必需目录
-            //     不该有这样的杀伤力；
-            //   - 由 Node 统一决定，两边的判断逻辑不会分叉。
-            let output_dir: PathBuf = local_data.join("output");
-            if let Err(e) = std::fs::create_dir_all(&output_dir) {
-                // 仅提示：Node 侧还会再试，失败也有回退
-                eprintln!(
-                    "[tauri] 提示: 无法创建产出目录 {}（{}），交由 Node 侧回退处理",
-                    output_dir.display(),
-                    e
-                );
-            }
-
-            println!("[tauri] 数据目录   : {}", local_data.display());
-            println!("[tauri] 资源目录   : {}", resource_dir.display());
-            println!("[tauri] 产出目录   : {}", output_dir.display());
-
-            // ---- 拉起服务器 ----
-            let server = server::start(&resource_dir, &output_dir)?;
+            let local = server::normalize_resource_dir(&handle.path().app_local_data_dir()?);
+            let data = server::normalize_resource_dir(&data_root(&local)?);
+            let resource_dir = server::normalize_resource_dir(&handle.path().resource_dir()?);
+            let profile = include_str!("../../data-layout.conf")
+                .lines().find_map(|line| line.strip_prefix("webview="))
+                .context("缺少 WebView 缓存路径")?;
+            let webview = data.join(profile);
+            let server = server::start(&resource_dir, &data, &local)?;
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview);
             println!(
                 "[tauri] 服务器{}: {}",
                 if server.reused() { "（复用已有实例）" } else { "" },
@@ -72,6 +65,7 @@ fn main() -> Result<()> {
             // ---- 建窗口 ----
             let url = server.url();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+                .data_directory(webview)
                 .title("新一代集邮管理系统")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(1024.0, 700.0)
@@ -79,6 +73,10 @@ fn main() -> Result<()> {
                 .maximized(true)
                 .center()
                 .build()
+                .map_err(|err| {
+                    eprintln!("[tauri] 创建主窗口失败：{err:?}");
+                    err
+                })
                 .context("创建主窗口失败")?;
 
             // 交给 Tauri 托管：应用退出时 ServerHandle::drop 会结束 node 进程。

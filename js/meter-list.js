@@ -424,7 +424,7 @@
   // ============================================================
   function loadSortPref() {
     try {
-      const raw = localStorage.getItem(SORT_PREF_KEY);
+      const raw = window.PostmarkDB.getPref(SORT_PREF_KEY);
       if (!raw) return;
       const o = JSON.parse(raw);
       // 只认当前支持的要素：键被改坏时退回默认，免得下拉框显示空白
@@ -435,7 +435,7 @@
 
   function saveSortPref() {
     try {
-      localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir }));
+      window.PostmarkDB.setPref(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir }));
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
@@ -850,12 +850,7 @@
     const data = MeterStore.getAll();
     if (data.length === 0) { await Dialog.alert('暂无数据可导出'); return; }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `postmark-meter-stamps-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    return ExportUtils.downloadBlob(blob, `postmark-meter-stamps-${new Date().toISOString().slice(0, 10)}.json`);
   }
 
   function handleImportFile(e) {

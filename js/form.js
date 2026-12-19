@@ -724,8 +724,8 @@ const EntryForm = (function () {
   }
 
   /**
-   * 把「新增戳号」按钮放到最后一行，和戳号 / 材质同一行；
-   * 同时控制删除按钮：只剩一行时置灰，不能把列表减到 0。
+   * 「新增戳号」固定在分组标题右侧，这里只管删除按钮：
+   * 只剩一行时置灰，不能把列表减到 0。
    */
   function syncStampRowControls() {
     const rows = Array.from(dom.stampList.querySelectorAll('.stamp-row'));
@@ -737,12 +737,6 @@ const EntryForm = (function () {
       removeBtn.disabled = onlyOne;
       removeBtn.title = onlyOne ? '至少保留一把日戳' : '删除';
     });
-
-    if (dom.addStampBtn && rows.length > 0) {
-      const lastRow = rows[rows.length - 1];
-      // 放在最后一行的末尾：前面各行的删除按钮仍能对齐
-      lastRow.appendChild(dom.addStampBtn);
-    }
   }
 
   /**
@@ -1473,10 +1467,10 @@ const EntryForm = (function () {
     try {
       const state = captureFormState();
       if (!hasDraftContent(state)) {
-        localStorage.removeItem(DRAFT_KEY);
+        window.PostmarkDB.setPref(DRAFT_KEY, null);
         return;
       }
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(state));
+      window.PostmarkDB.setPref(DRAFT_KEY, JSON.stringify(state));
     } catch (e) {
       // 隐私模式 / 配额满：草稿失败不影响正常录入
     }
@@ -1484,7 +1478,7 @@ const EntryForm = (function () {
 
   function loadDraft() {
     try {
-      const raw = localStorage.getItem(DRAFT_KEY);
+      const raw = window.PostmarkDB.getPref(DRAFT_KEY);
       if (!raw) return null;
       const state = JSON.parse(raw);
       return state && typeof state === 'object' ? state : null;
@@ -1494,7 +1488,7 @@ const EntryForm = (function () {
   }
 
   function clearDraft() {
-    try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+    try { window.PostmarkDB.setPref(DRAFT_KEY, null); } catch (e) { /* ignore */ }
   }
 
   function draftTimeText(savedAt) {
@@ -2488,7 +2482,7 @@ const EntryForm = (function () {
       dom.submitContinueBtn.addEventListener('click', () => saveEntry(true));
     }
 
-    // 取消
+    // 取消：关闭弹窗（新建模式下 closeForm 会先留一份草稿）
     dom.cancelBtn.addEventListener('click', closeForm);
 
     // 快捷：复制上一条 / 最近网点
@@ -2505,17 +2499,12 @@ const EntryForm = (function () {
       dom.recentList.hidden = true;
     });
 
-    // 点击遮罩关闭
-    dom.overlay.addEventListener('click', (e) => {
-      if (e.target === dom.overlay) closeForm();
-    });
-
     // 页面刷新 / 关闭窗口前留一份草稿
     window.addEventListener('beforeunload', () => {
       if (!isEditMode && dom.overlay && dom.overlay.classList.contains('active')) saveDraft();
     });
 
-    // 快捷键：Ctrl/Cmd+S 保存；Esc 关闭（对话框优先）
+    // 快捷键：Ctrl/Cmd+S 保存；Esc 只收起浮层，不关闭录入表单
     document.addEventListener('keydown', (e) => {
       if (!dom.overlay.classList.contains('active')) return;
       if (isModalLayerOpen('image-editor-overlay') || isModalLayerOpen('dialog-overlay')) return;
@@ -2528,13 +2517,16 @@ const EntryForm = (function () {
 
       if (e.key !== 'Escape') return;
 
+      // 录入表单只由「取消」「保存」关闭：Esc 收起已展开的浮层
+      // （戳种类菜单 / 日历 / 最近网点列表）后到此为止，不再关闭弹窗。
+      e.preventDefault();
+      closeKindPopover();
+      if (cal && cal.isOpen()) closeCalendar();
+
       // 最近网点列表展开时，Esc 先收起它
       if (dom.recentList && !dom.recentList.hidden) {
         dom.recentList.hidden = true;
-        return;
       }
-
-      closeForm();
     });
   }
 

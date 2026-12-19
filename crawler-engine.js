@@ -2,7 +2,7 @@
  * 爬虫引擎 — crawler.py 的 Node.js 移植（主进程）
  * ================================================
  * 三大功能：
- *   ① 爬取数据   中国邮政官网(POST) / 国家邮政局备案(SPB) → output/*.csv (GBK)
+ *   ① 爬取数据   中国邮政官网(POST) / 国家邮政局备案(SPB) → data/exports/*.csv (GBK)
  *   ② 对比更新    output vs base，用 csv-compare.js 生成差异报告并回写 base
  *   ③ 横向对比    同省 POST vs SPB 多阶名称匹配，生成报告
  *
@@ -69,7 +69,7 @@ const PROVINCES = [
 
 /**
  * 港澳台四份 CSV（postal/ 模块产出）使用各自的字段结构，不属于 POST/SPB
- * 的省级对比数据。它们与省级文件同放在 output/ 根目录，getFilePrefix 按文件名
+ * 的省级对比数据。它们与省级文件同放在 data/exports/ 根目录，getFilePrefix 按文件名
  * 显式排除，避免被当成 posthk / postmo / posttw 前缀参与对比或写入 base。
  */
 // 港澳台网点 CSV 的前缀（含 output 的 -YYYYMMDD 与 base 的 +base 后缀）。
@@ -133,11 +133,13 @@ function normalizeSpbConcurrency(value) {
 // ===================== 运行期配置（由 main.js 注入） =====================
 
 const config = {
-  outputDir: path.join(__dirname, 'output'),
+  outputDir: '',
   baseDir: path.join(__dirname, 'base'),
-  // 抓取结果的缓存（目前只有邮管局详情页地址）：和 output/ 分开，
+  // 抓取结果的缓存（目前只有邮管局详情页地址）：和 data/exports/ 分开，
   // 免得被「清理输出目录」连带删掉，也不污染 base/ 的参考库语义
-  cacheDir: path.join(__dirname, '.cache'),
+  cacheDir: '',
+  tmpDir: '',
+  sessionsDir: '',
 };
 
 /**
@@ -148,6 +150,9 @@ function configure(opts) {
   if (!opts) return;
   if (opts.outputDir) config.outputDir = opts.outputDir;
   if (opts.baseDir) config.baseDir = opts.baseDir;
+  if (opts.tmpDir) config.tmpDir = opts.tmpDir;
+  if (opts.sessionsDir) config.sessionsDir = opts.sessionsDir;
+  if (opts.logDir) config.logger = require('./postal/logger').createLogger({ dir: opts.logDir, prefix: 'crawler', quiet: true });
   if (opts.cacheDir) config.cacheDir = opts.cacheDir;
 }
 
@@ -193,6 +198,7 @@ function log(job, text) {
   job.lines.push(msg);
   job.cursor = job.lines.length;
   console.log('[Crawler] ' + msg);
+  config.logger?.info(msg);
 }
 
 /** 累加作业统计（供收尾时报告重试/放弃次数） */
@@ -314,8 +320,21 @@ function runJob(kind, fn) {
 // ===================== HTTP：手动 cookie jar + 重试 =====================
 
 /** 极简 cookie jar（对应 requests.Session 的 cookie 行为） */
-function createSession() {
-  return { cookies: new Map() };
+function createSession(scope) {
+  const file = scope && config.sessionsDir ? path.join(config.sessionsDir, scope + '.json') : null;
+  const session = { cookies: new Map(), file, expires: {} };
+  if (file) {
+    try {
+      const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [name, value, until] of rows) {
+        if (until > Date.now()) {
+          session.cookies.set(name, value);
+          session.expires[name] = until;
+        }
+      }
+    } catch { /* 无缓存或已损坏，重新获取 */ }
+  }
+  return session;
 }
 
 function cookieHeader(session) {
@@ -340,8 +359,20 @@ function storeCookies(session, res) {
     if (eq > 0) {
       const name = pair.slice(0, eq).trim();
       const value = pair.slice(eq + 1).trim();
-      if (name) session.cookies.set(name, value);
+      if (!name) continue;
+      const age = /;\s*max-age=(-?\d+)/i.exec(line);
+      const expires = /;\s*expires=([^;]+)/i.exec(line);
+      const until = age ? Date.now() + Number(age[1]) * 1000 : Date.parse(expires?.[1]);
+      if (until <= Date.now()) session.cookies.delete(name);
+      else session.cookies.set(name, value);
+      session.expires[name] = until;
     }
+  }
+  if (session.file && list.length) {
+    // 会话 cookie 仅驻内存，只保存明确给出有效期的项。
+    const rows = Array.from(session.cookies, ([k, v]) => [k, v, session.expires[k]])
+      .filter(row => row[2] > Date.now());
+    try { fs.writeFileSync(session.file, JSON.stringify(rows), { mode: 0o600 }); } catch { /* 可重建 */ }
   }
 }
 
@@ -905,7 +936,7 @@ function humanTime(d = new Date()) {
  * 始终串行调度，请求节奏与改造前一致；session 由本任务独占。
  */
 async function crawlPostProvinceTask(job, prov, dateStrVal, outputDir) {
-  const session = createSession();
+  const session = createSession('post-' + prov.abbr);
   try {
     checkCancelled(job);
     log(job, '  >> 抓取邮政官网数据...');
@@ -928,7 +959,7 @@ async function crawlPostProvinceTask(job, prov, dateStrVal, outputDir) {
  * 这是并发池的调度单位：每省一个独立会话，省内分页仍串行。
  */
 async function crawlSpbProvinceTask(job, prov, dateStrVal, outputDir) {
-  const session = createSession();
+  const session = createSession('spb-' + prov.abbr);
   const tag = `[${prov.name}/${prov.abbr}] `;
   try {
     checkCancelled(job);
@@ -1146,7 +1177,7 @@ const ARCHIVE_REASON = {
   removed: '疑似撤下',
 };
 
-/** 对比时生成的「应用后 base 快照」暂存目录名（位于 output/ 下） */
+/** 对比时生成的「应用后 base 快照」暂存目录名（位于 data/cache/tmp/ 下） */
 const REF_STAGE_DIR = '_refstage';
 
 /** base_old.csv 的完整路径 */
@@ -1336,14 +1367,13 @@ function runCsvCompare(file1, file2) {
 
 /**
  * 对比作业：扫描 output 与 base，逐前缀用 csv-compare.js 生成差异，
- * 报告写入 output/compare_report_*.txt。**不修改 base**。
+ * 报告写入 data/exports/compare_report_*.txt。**不修改 base**。
  */
 function startCompare() {
   return runJob('compare', async (job) => {
     const outputDir = config.outputDir;
     const baseDir = config.baseDir;
     fs.mkdirSync(outputDir, { recursive: true });
-    fs.mkdirSync(baseDir, { recursive: true });
 
     const outputMap = scanByPrefix(outputDir);
     const baseMap = scanByPrefix(baseDir);
@@ -1541,7 +1571,7 @@ function startCompare() {
     // ── 应用后的 base 快照（暂存）──
     // 渲染进程按这份快照全量替换应用内参考库；base_old 一起放进去，
     // 于是「当前网点 + 历史归档」在对比完成的那一刻就是可检索的。
-    const stageDir = path.join(outputDir, REF_STAGE_DIR);
+    const stageDir = path.join(config.tmpDir || outputDir, REF_STAGE_DIR);
     let refLibrary = null;
     try {
       fs.rmSync(stageDir, { recursive: true, force: true });
@@ -1794,7 +1824,7 @@ function writeBaseSnapshot(dir, plan, opts) {
 }
 
 /**
- * 把 output/*.csv 覆盖为 base/{prefix}+base.csv（删除 base 中同前缀的旧文件），
+ * 把 data/exports/*.csv 覆盖为 base/{prefix}+base.csv（删除 base 中同前缀的旧文件），
  * 并把涉及名称变化 / 撤销 / 疑似撤下的记录写进 base/base_old.csv。
  * 对应 crawler.py compare_and_update 的后半段（去掉交互确认）。
  */
@@ -2754,22 +2784,14 @@ function startCrossCompare(opts = {}) {
     }
 
     // ── 保存报告 ──
-    // 报告是产出物，统一写进 output/：base/ 在安装版里可能位于只读的 exe 同级目录，
-    // 写在那里会直接抛错让整个横向对比失败。output/ 已由 configure 保证可写。
-    // 万一两处都写不了，也只降级为「没有落盘文件」——报告正文仍在 reportText 里返回。
+    // 报告只写入导出目录，写入失败时仍返回正文。
     const reportText = reportLines.join('\n');
     let reportPath = null;
-    for (const dir of [config.outputDir, dataDir]) {
-      if (!dir) continue;
-      try {
-        const candidate = path.join(dir, `cross_compare_${stampStr()}.txt`);
-        fs.writeFileSync(candidate, reportText, 'utf8');
-        reportPath = candidate;
-        break;
-      } catch (e) {
-        // 该目录不可写，试下一个
-      }
-    }
+    try {
+      const file = path.join(config.outputDir, `cross_compare_${stampStr()}.txt`);
+      fs.writeFileSync(file, reportText, 'utf8');
+      reportPath = file;
+    } catch (e) { log(job, '报告写入失败：' + e.message); }
 
     log(job, '  ' + '-'.repeat(50));
     if (reportPath) log(job, `  横向对比报告已保存: ${reportPath}`);

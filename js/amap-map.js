@@ -20,7 +20,7 @@
  *
  * 坐标：11185 的坐标与高德同为 GCJ-02，这里不做任何基准换算。
  *
- * Key 只存本机 localStorage（postmark_amap_js_key / postmark_amap_security_code），
+ * Key 只存本机设置表（数据库可用时在 settings 表，回退模式在 localStorage；
  * 不写进代码或任何提交文件；设置弹窗复用 index.html 里的 .modal-overlay 样式。
  * 设置入口放在「关于」页的小字链接里，主界面（网点分布工具栏）不常驻按钮；
  * 首次选高德且未配置时仍会自动弹一次。
@@ -110,23 +110,24 @@ const AmapMap = (function () {
     let key = '';
     let security = '';
     try {
-      key = String(localStorage.getItem(KEY_STORAGE) || '').trim();
-      security = String(localStorage.getItem(SECURITY_STORAGE) || '').trim();
+      // P0-A：数据库模式下读 settings 表；密钥只存在本机（PostmarkDB 不会把它传给备份）
+      key = String(window.PostmarkDB.getPref(KEY_STORAGE) || '').trim();
+      security = String(window.PostmarkDB.getPref(SECURITY_STORAGE) || '').trim();
     } catch (e) { /* 隐私模式读不到就当没配置 */ }
     return { key, security };
   }
 
   function saveConfig(key, security) {
     try {
-      localStorage.setItem(KEY_STORAGE, String(key || '').trim());
-      localStorage.setItem(SECURITY_STORAGE, String(security || '').trim());
+      window.PostmarkDB.setPref(KEY_STORAGE, String(key || '').trim());
+      window.PostmarkDB.setPref(SECURITY_STORAGE, String(security || '').trim());
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
   function clearConfig() {
     try {
-      localStorage.removeItem(KEY_STORAGE);
-      localStorage.removeItem(SECURITY_STORAGE);
+      window.PostmarkDB.setPref(KEY_STORAGE, null);
+      window.PostmarkDB.setPref(SECURITY_STORAGE, null);
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
@@ -1377,16 +1378,17 @@ const AmapMap = (function () {
 
     const head = document.createElement('div');
     head.className = 'omap-amap-tip-head';
-    head.textContent = `${point.province ? `${point.province} · ` : ''}${point.name || '未命名网点'}`;
+    // 未收集网点：浮层只给名称，邮编 / 地址 / 来源都在点击后的侧边详情里
+    head.textContent = point.ref
+      ? (point.name || '未命名网点')
+      : `${point.province ? `${point.province} · ` : ''}${point.name || '未命名网点'}`;
 
     const meta = document.createElement('div');
     meta.className = 'omap-amap-tip-meta';
-    meta.textContent = point.ref
-      ? `未收集（参考库）${point.refPostalCode ? ` · 邮编 ${point.refPostalCode}` : ''}（点击查看）`
-      : `收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
+    meta.textContent = `收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
 
     tip.appendChild(head);
-    tip.appendChild(meta);
+    if (!point.ref) tip.appendChild(meta);
 
     let pixel = null;
     try {

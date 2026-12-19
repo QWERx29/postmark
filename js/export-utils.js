@@ -32,7 +32,40 @@
     return '\uFEFF' + lines.join('\r\n') + '\r\n';
   }
 
-  function downloadBlob(blob, filename) {
+  function chooseDestination(label) {
+    return Dialog.choice('导出 ' + label, [
+      { value: 'save', label: '保存到数据目录的 exports 文件夹', primary: true },
+      { value: 'download', label: '另存为…' },
+      { value: 'cancel', label: '取消' },
+    ]);
+  }
+
+  async function downloadBlob(blob, filename, destination) {
+    const choice = destination || await chooseDestination(filename);
+    if (choice === 'save') {
+      try {
+        const response = await fetch('/api/export?name=' + encodeURIComponent(filename), {
+          method: 'POST', body: blob,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || '写入失败');
+        if (!destination) await Dialog.alert('已保存到 ' + result.file);
+        return result.file;
+      } catch (e) { await Dialog.alert('导出失败：' + e.message); return null; }
+    }
+    if (choice !== 'download') return;
+    if (window.showSaveFilePicker && !destination) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: filename });
+        const stream = await handle.createWritable();
+        await stream.write(blob);
+        await stream.close();
+        return;
+      } catch (e) {
+        if (e.name !== 'AbortError') await Dialog.alert('另存失败：' + e.message);
+        return;
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -46,17 +79,17 @@
   }
 
   function downloadText(filename, text, mime) {
-    downloadBlob(new Blob([text], { type: mime || 'text/plain;charset=utf-8' }), filename);
+    return downloadBlob(new Blob([text], { type: mime || 'text/plain;charset=utf-8' }), filename);
   }
 
   /** 下载 CSV；headers 可省略（rows 已含表头时） */
   function downloadCsv(filename, headers, rows) {
-    downloadText(filename, toCsv(headers, rows), 'text/csv;charset=utf-8');
+    return downloadText(filename, toCsv(headers, rows), 'text/csv;charset=utf-8');
   }
 
   /** 下载 JSON（数组 / 对象） */
   function downloadJson(filename, data) {
-    downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
+    return downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
   }
 
   /** 估算列宽：取表头与内容的最大字符数，限制在 8~48 之间 */
@@ -103,9 +136,9 @@
     });
 
     // 不用 XLSX.writeFile：它内部的保存逻辑与其它导出不一致，
-    // 这里统一走 downloadBlob（<a download>），浏览器 / Electron / Tauri 行为一致。
+    // 统一使用数据目录导出与另存为入口。
     const data = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    downloadBlob(
+    return downloadBlob(
       new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       filename
     );
@@ -121,6 +154,7 @@
   window.ExportUtils = {
     csvCell,
     toCsv,
+    chooseDestination,
     downloadBlob,
     downloadText,
     downloadCsv,

@@ -15,7 +15,10 @@
  * 另外提供 ensureRegionMap()：按「省 / 市 + 名称」找某个市或区县的边界，
  * 把所属地图注册好并给出聚焦范围，供网点分布页「只看这个区县」用。
  *
- * 依赖: RecordStore.getCoords（可选）、PostmarkData、echarts、geo/*.json
+ * 另外，OSM 瓦片底图用 WGS84，提供 wgs-* 的 WGS84 版地图（边界逐顶点换算）。
+ *
+ * 依赖: RecordStore.getCoords（可选）、PostmarkData、CoordDatum（WGS84 地图用）、
+ *       echarts、geo/*.json
  */
 
 const GeoPoints = (function () {
@@ -49,8 +52,20 @@ const GeoPoints = (function () {
       .replace(/[省市]$/, '');
   }
 
-  /** 全国地图只注册一次；统计页和网点分布页共用 */
-  async function ensureChinaMap() {
+  /**
+   * 全国地图只注册一次；统计页和网点分布页共用。
+   * @param {string} [datum] 传 'wgs84' 时额外注册 WGS84 版（OSM 瓦片底图用）
+   */
+  async function ensureChinaMap(datum) {
+    if (typeof echarts === 'undefined') return false;
+    const ok = await ensureChinaBase();
+    if (!ok) return false;
+    if (datum !== 'wgs84') return true;
+    return ensureWgsMap(MAP_NAME);
+  }
+
+  /** 全国地图（GCJ-02 原图，内置地图 / 高德 / 统计页共用） */
+  async function ensureChinaBase() {
     if (mapReady) return true;
     if (typeof echarts === 'undefined') return false;
     if (typeof echarts.getMap === 'function' && echarts.getMap(MAP_NAME)) {
@@ -97,6 +112,105 @@ const GeoPoints = (function () {
       geoJsonCache.set(key, null);
       return null;
     }
+  }
+
+  // ============================================================
+  // WGS84 版地图（OSM 瓦片底图用）
+  // ============================================================
+  // DataV 的 GeoJSON 是 GCJ-02，OSM 瓦片是 WGS84：除了点位，行政区边界
+  // 也必须逐顶点换算，否则高亮轮廓会和瓦片上的边界错开约 400~600 米。
+  // 原地图（china / province-* / city-*）保持 GCJ-02 不动，供内置地图、
+  // 统计页等继续使用；这里另外注册一份带 wgs- 前缀的 WGS84 版。
+
+  /** WGS84 版地图名：china → wgs-china */
+  function wgsMapName(name) {
+    return `wgs-${clean(name)}`;
+  }
+
+  /** 按坐标基准取地图名（datum: 'wgs84' | 'gcj02'） */
+  function mapNameForDatum(name, datum) {
+    return datum === 'wgs84' ? wgsMapName(name) : String(name || '');
+  }
+
+  /** 单个 [lng, lat, ...] → WGS84（境外 / 非法值原样返回） */
+  function wgsPair(coord) {
+    const lng = Number(coord[0]);
+    const lat = Number(coord[1]);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return coord.slice();
+    const pair = CoordDatum.gcj02ToWgs84(lng, lat);
+    return coord.length > 2 ? pair.concat(coord.slice(2)) : pair;
+  }
+
+  function wgsCoordinates(coords) {
+    if (!Array.isArray(coords) || coords.length === 0) return coords;
+    if (typeof coords[0] === 'number') return wgsPair(coords);
+    return coords.map(wgsCoordinates);
+  }
+
+  /** 整份 GeoJSON 的 WGS84 副本（不改原对象） */
+  function toWgs84Geo(geo) {
+    if (!geo || !Array.isArray(geo.features)) return geo;
+    return {
+      ...geo,
+      features: geo.features.map((feature) => {
+        if (!feature || !feature.geometry) return feature;
+        const props = feature.properties ? { ...feature.properties } : feature.properties;
+        if (props) {
+          ['center', 'centroid'].forEach((key) => {
+            if (Array.isArray(props[key]) && props[key].length >= 2) {
+              props[key] = wgsPair(props[key]);
+            }
+          });
+        }
+        const geometry = feature.geometry;
+        const converted = Array.isArray(geometry.coordinates)
+          ? { ...geometry, coordinates: wgsCoordinates(geometry.coordinates) }
+          : geometry;
+        return { ...feature, properties: props, geometry: converted };
+      }),
+    };
+  }
+
+  /** 原地图名 → WGS84 版 GeoJSON（按原地图名缓存） */
+  const wgsGeoCache = new Map();
+  const wgsMapPromises = new Map();
+
+  /** 把已注册的原地图换算成 WGS84 并注册为 wgs-<原名> */
+  async function ensureWgsMap(baseName) {
+    if (typeof echarts === 'undefined' || typeof CoordDatum === 'undefined') return false;
+    const name = wgsMapName(baseName);
+    if (typeof echarts.getMap === 'function' && echarts.getMap(name)) {
+      // 已注册（比如页面刷新前就注册过）：把 GeoJSON 补进缓存，聚焦时算范围要用
+      if (!wgsGeoCache.has(baseName)) {
+        const existing = mapGeoJson(name);
+        if (existing) wgsGeoCache.set(baseName, existing);
+      }
+      return true;
+    }
+    if (wgsMapPromises.has(name)) return wgsMapPromises.get(name);
+
+    const promise = Promise.resolve().then(() => {
+      let geo = wgsGeoCache.get(baseName);
+      if (!geo) {
+        const source = mapGeoJson(baseName);
+        if (!source) {
+          wgsMapPromises.delete(name);
+          return false;
+        }
+        geo = toWgs84Geo(source);
+        wgsGeoCache.set(baseName, geo);
+      }
+      if (typeof echarts.getMap !== 'function' || !echarts.getMap(name)) {
+        echarts.registerMap(name, geo);
+      }
+      return true;
+    }).catch((err) => {
+      console.warn(`[GeoPoints] WGS84 地图注册失败: ${baseName}`, err);
+      wgsMapPromises.delete(name);
+      return false;
+    });
+    wgsMapPromises.set(name, promise);
+    return promise;
   }
 
   async function loadProvinceCenters(adcode) {
@@ -171,31 +285,41 @@ const GeoPoints = (function () {
   /** adcode → 省地图注册 Promise（每个省只注册一次） */
   const provinceMapPromises = new Map();
 
-  /** 省级地图：geo/{adcode}_full.json 注册成 province-<adcode> */
-  async function ensureProvinceMap(adcode) {
+  /**
+   * 省级地图：geo/{adcode}_full.json 注册成 province-<adcode>
+   * @param {string|number} adcode
+   * @param {string} [datum] 传 'wgs84' 时额外注册 WGS84 版
+   */
+  async function ensureProvinceMap(adcode, datum) {
     const code = String(adcode || '').trim();
     if (!/^\d{6}$/.test(code)) return false;
     if (typeof echarts === 'undefined') return false;
 
     const name = `province-${code}`;
-    if (typeof echarts.getMap === 'function' && echarts.getMap(name)) return true;
-    if (provinceMapPromises.has(name)) return provinceMapPromises.get(name);
-
-    const promise = loadGeoJson(code).then((geo) => {
-      if (!geo) {
-        console.warn(`[GeoPoints] 省地图加载失败: ${code}`);
-        // 失败不留缓存，下次进入 / 重试时还能再取一次
-        geoJsonCache.delete(code);
-        provinceMapPromises.delete(name);
-        return false;
+    let ready = Boolean(typeof echarts.getMap === 'function' && echarts.getMap(name));
+    if (!ready) {
+      let promise = provinceMapPromises.get(name);
+      if (!promise) {
+        promise = loadGeoJson(code).then((geo) => {
+          if (!geo) {
+            console.warn(`[GeoPoints] 省地图加载失败: ${code}`);
+            // 失败不留缓存，下次进入 / 重试时还能再取一次
+            geoJsonCache.delete(code);
+            provinceMapPromises.delete(name);
+            return false;
+          }
+          if (typeof echarts.getMap !== 'function' || !echarts.getMap(name)) {
+            echarts.registerMap(name, geo);
+          }
+          return true;
+        });
+        provinceMapPromises.set(name, promise);
       }
-      if (typeof echarts.getMap !== 'function' || !echarts.getMap(name)) {
-        echarts.registerMap(name, geo);
-      }
-      return true;
-    });
-    provinceMapPromises.set(name, promise);
-    return promise;
+      ready = await promise;
+    }
+    if (!ready) return false;
+    if (datum !== 'wgs84') return true;
+    return ensureWgsMap(name);
   }
 
   /** 按全国地图里的区域名找省 { name, adcode }（点击省份下钻用） */
@@ -317,10 +441,11 @@ const GeoPoints = (function () {
    * 查找顺序：市级文件（区县边界）→ 省级文件（地市 / 直辖市的区县）。
    *
    * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string}} target
+   * @param {string} [datum] 传 'wgs84' 时返回 WGS84 版地图名与范围（OSM 底图用）
    * @returns {Promise<{mapName:string, featureName:string, adcode:string,
    *   bounds:number[][]|null}|null>}
    */
-  async function ensureRegionMap(target) {
+  async function ensureRegionMap(target, datum) {
     if (typeof echarts === 'undefined') return null;
 
     const provinceAdcode = String((target && target.provinceAdcode) || '').trim();
@@ -345,12 +470,23 @@ const GeoPoints = (function () {
       const registered = typeof echarts.getMap === 'function' && echarts.getMap(candidate.mapName);
       if (!registered) echarts.registerMap(candidate.mapName, geo);
 
+      let mapName = candidate.mapName;
+      let focusFeature = feature;
+      if (datum === 'wgs84') {
+        const ok = await ensureWgsMap(candidate.mapName);
+        if (ok) {
+          mapName = wgsMapName(candidate.mapName);
+          const wgsGeo = wgsGeoCache.get(candidate.mapName) || mapGeoJson(mapName);
+          focusFeature = findFeatureByName(wgsGeo, name) || feature;
+        }
+      }
+
       const props = feature.properties || {};
       return {
-        mapName: candidate.mapName,
+        mapName,
         featureName: clean(props.name),
         adcode: props.adcode == null ? '' : String(props.adcode),
-        bounds: featureBounds(feature),
+        bounds: featureBounds(focusFeature),
       };
     }
     return null;
@@ -459,5 +595,7 @@ const GeoPoints = (function () {
     mapFeatureNames,
     regionByRegionName,
     ensureRegionMap,
+    wgsMapName,
+    mapNameForDatum,
   };
 })();

@@ -48,6 +48,8 @@ const AboutPage = (function () {
     setText('about-path-base', paths.base);
     setText('about-path-output', paths.output);
     setText('about-path-images', paths.images);
+    setText('about-path-data', paths.data);
+    setText('about-path-db', paths.db);
 
     const license = info.license ? `${info.license} License` : '';
     const author = info.author ? `作者：${info.author}` : '';

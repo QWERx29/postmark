@@ -2,10 +2,10 @@
  * 港澳台网点采集 · 入口
  * =================================
  * 四个站点分别采集，输出带日期后缀的四份 CSV：
- *   output/posthk-YYYYMMDD.csv    地区,局名,代号,地址
- *   output/postmo-YYYYMMDD.csv    名称,地址
- *   output/posttw-YYYYMMDD.csv    邮递区号,局名,电脑局名,地址
- *   output/agencytw-YYYYMMDD.csv  邮递区号,局名,地址,管辖邮局
+ *   data/exports/posthk-YYYYMMDD.csv    地区,局名,代号,地址
+ *   data/exports/postmo-YYYYMMDD.csv    名称,地址
+ *   data/exports/posttw-YYYYMMDD.csv    邮递区号,局名,电脑局名,地址
+ *   data/exports/agencytw-YYYYMMDD.csv  邮递区号,局名,地址,管辖邮局
  *
  * 设计要点：
  *   - 接口优先：香港、澳门直接走官网 JSON 接口；台湾两个页面直接解析 HTML。
@@ -104,7 +104,7 @@ const SITES = [
 
 function resolveOutputDir(outputDir) {
   if (outputDir) return path.resolve(outputDir);
-  return path.resolve(__dirname, '..', 'output');
+  return require('../data-paths').directories().exports;
 }
 
 function parseOnly(only) {
@@ -116,7 +116,7 @@ function parseOnly(only) {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
-/** 本地日期 YYYYMMDD，与大陆 output/postxx-YYYYMMDD.csv 保持一致 */
+/** 本地日期 YYYYMMDD，与大陆 data/exports/postxx-YYYYMMDD.csv 保持一致 */
 function dateStr(d = new Date()) {
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
 }
@@ -145,7 +145,7 @@ async function runAll(opts = {}) {
   fs.mkdirSync(outputDir, { recursive: true });
   const runDate = resolveRunDate(opts.date);
 
-  const logger = createLogger({ dir: outputDir, onLine: opts.onLine });
+  const logger = createLogger({ dir: opts.logDir || require('../data-paths').directories().logs, onLine: opts.onLine });
   const http = createHttpClient({
     logger,
     timeoutMs: opts.timeoutMs || 30000,

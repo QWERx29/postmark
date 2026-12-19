@@ -1,0 +1,140 @@
+achievements.js:4: * 依赖: Profile（汇总口径）、localStorage
+achievements.js:652: raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+achievements.js:728: localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+amap-map.js:23: * Key 只存本机 localStorage（postmark_amap_js_key / postmark_amap_security_code），
+amap-map.js:113: key = String(localStorage.getItem(KEY_STORAGE) || '').trim();
+amap-map.js:114: security = String(localStorage.getItem(SECURITY_STORAGE) || '').trim();
+amap-map.js:121: localStorage.setItem(KEY_STORAGE, String(key || '').trim());
+amap-map.js:122: localStorage.setItem(SECURITY_STORAGE, String(security || '').trim());
+amap-map.js:128: localStorage.removeItem(KEY_STORAGE);
+amap-map.js:129: localStorage.removeItem(SECURITY_STORAGE);
+app.js:127: try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式忽略 */ }
+app.js:140: try { stored = localStorage.getItem(SIDEBAR_KEY); } catch (e) { /* ignore */ }
+app.js:151: * 侧边栏分组：点标题展开 / 收起，展开状态写进 localStorage。
+app.js:166: try { saved = JSON.parse(localStorage.getItem(NAV_GROUP_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+app.js:185: try { localStorage.setItem(NAV_GROUP_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
+app.js:797: const raw = localStorage.getItem(RECORDS_SORT_PREF_KEY);
+app.js:807: localStorage.setItem(RECORDS_SORT_PREF_KEY, JSON.stringify({ key: recordsSortKey, dir: recordsSortDir }));
+app.js:3181: localStorage.removeItem(BASE_SIG_KEY);
+app.js:3190: //    刚从旧版 localStorage 方案升级上来时 IndexedDB 是空的，此时不能信任
+app.js:3194: const prevSig = localStorage.getItem(BASE_SIG_KEY);
+app.js:3236: localStorage.setItem(BASE_SIG_KEY, sig);
+crawler.js:365: // 点「保存」才写 localStorage，下次打开「数据抓取」页自动恢复。
+crawler.js:367: /** localStorage 键 */
+crawler.js:416: /** 把 localStorage 里的内容（可能是旧版本 / 脏数据）规整成完整设置 */
+crawler.js:442: raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+crawler.js:450: localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+form.js:1470: localStorage.removeItem(DRAFT_KEY);
+form.js:1473: localStorage.setItem(DRAFT_KEY, JSON.stringify(state));
+form.js:1481: const raw = localStorage.getItem(DRAFT_KEY);
+form.js:1491: try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+form.js:2075: // 多为 localStorage 配额已满，或记录数据损坏时的写入保护
+gallery.js:771: const raw = localStorage.getItem(SORT_PREF_KEY);
+gallery.js:780: localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey }));
+global-search.js:24: *   - 只读业务数据，不写入任何记录；最近搜索单独存 localStorage；
+global-search.js:2192: const raw = localStorage.getItem(RECENT_KEY);
+global-search.js:2204: localStorage.setItem(RECENT_KEY, JSON.stringify((list || []).slice(0, RECENT_MAX)));
+idb.js:4: * 为什么不用 localStorage
+idb.js:6: *   Chromium 对 localStorage 是**每 origin 5 MiB** 的硬配额。本应用的 PO 参考库
+mailstore.js:2: * 邮件收发记录存储 — localStorage 持久化 CRUD
+mailstore.js:65: const raw = localStorage.getItem(MAIL_STORE_KEY);
+mailstore.js:76: localStorage.setItem(MAIL_STORE_KEY, JSON.stringify(list));
+mailstore.js:83: /** 补齐缺省字段、纠正非法状态（兼容手工改过的 localStorage） */
+mailstore.js:209: localStorage.removeItem(MAIL_STORE_KEY);
+mailstore.js:222: const n = Number(localStorage.getItem(MAIL_ARCHIVE_KEY));
+mailstore.js:260: localStorage.setItem(MAIL_ARCHIVE_KEY, String(this.archivedCount() + removedIds.length));
+maintenance.js:5: *       Achievements（成就状态，单条 localStorage 记录）
+maintenance.js:11: *   六张表在 localStorage（渲染层），图片在磁盘（服务端）。
+maintenance.js:14: *           服务端把图片搬进正式目录，本模块负责把六表写回 localStorage；
+maintenance.js:36: /** 记录启动快照元信息的 localStorage 键 */
+maintenance.js:236: const sig = localStorage.getItem(BASE_SIG_KEY);
+maintenance.js:269: * 把备份里的六表写回 localStorage。
+maintenance.js:764: try { current = localStorage.getItem(BASE_SIG_KEY) || ''; } catch (e) { /* ignore */ }
+maintenance.js:1546: try { meta = JSON.parse(localStorage.getItem(AUTOSNAPSHOT_META_KEY) || 'null'); } catch (e) { meta = null; }
+maintenance.js:1553: localStorage.setItem(AUTOSNAPSHOT_META_KEY, JSON.stringify({ sig, at: Date.now(), name: res.name }));
+map.js:299: * 清掉旧版本留在 localStorage 里的 GeoJSON 缓存。
+map.js:304: if (typeof localStorage === 'undefined') return 0;
+map.js:307: for (let i = 0; i < localStorage.length; i++) {
+map.js:308: const k = localStorage.key(i);
+map.js:311: for (const k of doomed) localStorage.removeItem(k);
+map.js:313: if (doomed.length > 0) console.log(`[Map] 已清理 localStorage 里的 ${doomed.length} 个旧 GeoJSON 缓存`);
+map.js:513: // 旧版本把 GeoJSON 缓存在 localStorage，先清掉腾出配额
+meter-list.js:16: * 列表支持按不同要素升降序排序（选择记在 localStorage，下次打开保持）。
+meter-list.js:427: const raw = localStorage.getItem(SORT_PREF_KEY);
+meter-list.js:438: localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir }));
+meterstore.js:2: * 邮资机戳存储 — localStorage 持久化 CRUD
+meterstore.js:45: const raw = localStorage.getItem(METER_STORE_KEY);
+meterstore.js:56: localStorage.setItem(METER_STORE_KEY, JSON.stringify(list));
+meterstore.js:63: /** 补齐缺省字段（兼容手工改过的 localStorage / 早期导入的 JSON） */
+meterstore.js:206: localStorage.removeItem(METER_STORE_KEY);
+meterstore.js:301: try { return localStorage.getItem(METER_SEED_KEY) === '1'; } catch (e) { return true; }
+meterstore.js:305: try { localStorage.setItem(METER_SEED_KEY, '1'); } catch (e) { /* 隐私模式忽略 */ }
+office-map.js:78: /** 「含未收集网点」开关是否打开（本机偏好，不进 localStorage） */
+office-map.js:96: const savedBasemap = localStorage.getItem(BASEMAP_KEY);
+office-map.js:245: try { localStorage.setItem(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
+postodb.js:20: * 为什么不在 localStorage
+postodb.js:23: *   字符，是 Chromium「每 origin 5 MiB」localStorage 配额的 4 倍以上。旧实现
+postodb.js:26: *   现在参考库落在 IndexedDB，localStorage 只留日戳记录（store.js，约 0.4M 字符）。
+postodb.js:34: *   - 旧版本的 localStorage 副本在 ready() 里一次性搬走并清掉，腾出配额。
+postodb.js:66: * localStorage 方案升级上来。此时 base/ 必须强制重新导入一次，
+postodb.js:102: * 把旧版放在 localStorage 里的参考库副本搬进 IndexedDB 并清掉。
+postodb.js:108: async function _absorbLegacyLocalStorage(idbReadable, idbHadData) {
+postodb.js:109: if (typeof localStorage === 'undefined') return;
+postodb.js:114: legacyMetaRaw = localStorage.getItem(META_KEY);
+postodb.js:115: for (let i = 0; i < localStorage.length; i++) {
+postodb.js:116: const k = localStorage.key(i);
+postodb.js:120: return;                                   // localStorage 不可读就不用管了
+postodb.js:129: const records = JSON.parse(localStorage.getItem(k));
+postodb.js:145: console.log(`[PODB] 已把 localStorage 里的 ${legacyKeys.length} 个省份分片搬入 IndexedDB`);
+postodb.js:147: console.warn('[PODB] 迁移旧 localStorage 数据失败:', e && e.message);
+postodb.js:154: console.warn('[PODB] IndexedDB 不可读，保留 localStorage 里的旧副本不动');
+postodb.js:158: for (const k of legacyKeys) localStorage.removeItem(k);
+postodb.js:159: localStorage.removeItem(META_KEY);
+postodb.js:192: await _absorbLegacyLocalStorage(readable, hadData);
+profile.js:740: const raw = localStorage.getItem(GOALS_KEY);
+profile.js:754: const raw = localStorage.getItem(ACH_KEY);
+return-list.js:300: const raw = localStorage.getItem(SORT_PREF_KEY);
+return-list.js:309: try { localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
+returnstore.js:2: * 国际退信存储 — localStorage 持久化 CRUD
+returnstore.js:157: const raw = localStorage.getItem(RETURN_STORE_KEY);
+returnstore.js:168: localStorage.setItem(RETURN_STORE_KEY, JSON.stringify(list));
+returnstore.js:210: /** 补齐缺省字段、纠正非法取值（兼容手工改过的 localStorage / 早期导入的 JSON） */
+returnstore.js:354: localStorage.removeItem(RETURN_STORE_KEY);
+statistics.js:490: const raw = localStorage.getItem(GOALS_KEY);
+statistics.js:503: localStorage.setItem(GOALS_KEY, JSON.stringify({ annual: goals.annual, monthly: goals.monthly }));
+store.js:2: * 记录存储 — localStorage 持久化 CRUD
+store.js:48: /** 编辑历史：每条记录最近 5 个版本（localStorage，按记录 id 分组） */
+store.js:59: // localStorage 里存的是整包 JSON。以前每次 getAll / count 都重新 parse 一遍，
+store.js:72: // key === null 表示 localStorage.clear()
+store.js:87: localStorage.setItem(CORRUPT_KEY, raw);
+store.js:88: localStorage.setItem(CORRUPT_AT_KEY, at);
+store.js:317: raw = localStorage.getItem(STORE_KEY) || '';
+store.js:382: localStorage.setItem(STORE_KEY, raw);
+store.js:421: const raw = localStorage.getItem(HISTORY_KEY);
+store.js:438: localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+store.js:443: localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+store.js:558: localStorage.removeItem(HISTORY_KEY);
+store.js:571: const raw = localStorage.getItem(TRASH_KEY);
+store.js:587: localStorage.setItem(TRASH_KEY, JSON.stringify(list));
+store.js:650: localStorage.removeItem(TRASH_KEY);
+store.js:1078: localStorage.removeItem(STORE_KEY);
+store.js:1097: /** 外部直接改过 localStorage 时，让下一次读取重新解析 */
+theme.js:8: * 1. 模式存在 localStorage.postmark_theme，取值 auto | light | dark；
+theme.js:38: const value = localStorage.getItem(KEY);
+theme.js:60: try { localStorage.setItem(KEY, currentMode); } catch (e) { /* 隐私模式忽略 */ }
+trash.js:4: * 依赖: 无（只用 localStorage / window）
+trash.js:26: * 建一个回收站实例（一个 localStorage 键一份）。
+trash.js:27: * @param {string} key localStorage 键
+trash.js:31: if (!key) throw new Error('createTrashBin: 缺少 localStorage 键');
+trash.js:36: // key === null 表示 localStorage.clear()
+trash.js:44: const raw = localStorage.getItem(key);
+trash.js:56: localStorage.setItem(key, JSON.stringify(list));
+trash.js:126: localStorage.removeItem(key);
+wish-list.js:881: const raw = localStorage.getItem(SORT_PREF_KEY);
+wish-list.js:890: try { localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey, dir: sortDir })); }
+wish-list.js:1262: // 恢复备份 / 手工改过 localStorage 后，先清掉指向已删邮件或记录的悬空关联
+wishstore.js:2: * 愿望清单存储 — localStorage 持久化 CRUD
+wishstore.js:127: const raw = localStorage.getItem(WISH_STORE_KEY);
+wishstore.js:138: localStorage.setItem(WISH_STORE_KEY, JSON.stringify(list));
+wishstore.js:151: /** 补齐缺省字段、纠正非法取值（兼容手工改过的 localStorage） */
+wishstore.js:604: * 对给定列表做同一套汇总（Profile 已经取到列表时避免重复读 localStorage）。

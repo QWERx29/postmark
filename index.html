@@ -8,11 +8,17 @@
 <meta name="referrer" content="no-referrer">
 <title>新一代集邮管理系统</title>
 <link rel="icon" type="image/png" href="icon.png">
+<!-- P0-A：数据库设置同步注入点（服务端返回 index.html 时把 null 换成设置 JSON） -->
+<script>window.__POSTMARK_SETTINGS__ = /*__POSTMARK_SETTINGS__*/null;</script>
 <!-- 主题：在样式表之前定下 data-theme，避免深色模式启动时闪白 -->
 <script>
 (function () {
   try {
-    var mode = localStorage.getItem('postmark_theme') || 'auto';
+    // P0-A：数据库模式下服务端把设置同步注入到这里，首屏直接读到库里的主题；
+    // 注入缺失 / 回退模式下再读 localStorage。
+    var injected = window.__POSTMARK_SETTINGS__;
+    var mode = (injected && typeof injected === 'object' && injected.postmark_theme)
+      || localStorage.getItem('postmark_theme') || 'auto';
     var dark = mode === 'dark'
       || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.themeMode = mode;
@@ -59,7 +65,7 @@
 
 <div id="app-body">
   <!-- ===== 侧边栏导航：纯文字，分组可折叠 =====
-       点分组标题展开 / 收起，展开状态记在 localStorage 里，切换页面不会
+       点分组标题展开 / 收起，展开状态记在设置里（数据库可用时存 SQLite），切换页面不会
        把子项收回去。新增页面放进对应分组，不要再加分组层级。 -->
   <aside id="sidebar" aria-label="主导航">
     <nav class="side-nav">
@@ -283,111 +289,124 @@
 <div id="form-overlay" class="modal-overlay">
   <div class="modal-container">
     <div class="modal-header">
-      <h2 id="form-title">录入日戳记录</h2>
-      <button type="button" class="modal-close" id="f-cancel-top">&times;</button>
+      <div>
+        <h2 id="form-title">录入日戳记录</h2>
+        <p class="form-subtitle">带 <span class="required">*</span> 的为必填项</p>
+      </div>
     </div>
     <form id="entry-form" class="modal-body">
       <input type="hidden" id="f-save-id">
 
       <!-- 快捷操作：复制上一条 / 最近网点 -->
       <div class="form-quick-actions">
+        <span class="quick-actions-label">快捷填充</span>
         <button type="button" id="f-copy-last" class="btn-small" title="把上一条记录的内容填入本表单">复制上一条</button>
         <button type="button" id="f-recent-office" class="btn-small" title="从最近录入的网点中选择">最近网点</button>
         <div id="f-recent-list" class="recent-office-list" hidden></div>
       </div>
 
       <!-- 位置信息 -->
-      <div class="form-row triple">
-        <div class="form-group">
-          <label>省/自治区/直辖市 <span class="required">*</span></label>
-          <select id="f-province" class="form-select" required></select>
-        </div>
-        <div class="form-group">
-          <label>市 <span class="required">*</span></label>
-          <select id="f-city" class="form-select" required disabled></select>
-        </div>
-        <div class="form-group">
-          <label>县/区/县级市</label>
-          <div id="f-district-container">
-            <select id="f-district" class="form-select" disabled>
-              <option value="">请先选择市</option>
-            </select>
+      <div class="form-section">
+        <div class="form-section-title">位置</div>
+        <div class="form-row triple">
+          <div class="form-group">
+            <label>省/自治区/直辖市 <span class="required">*</span></label>
+            <select id="f-province" class="form-select" required></select>
+          </div>
+          <div class="form-group">
+            <label>市 <span class="required">*</span></label>
+            <select id="f-city" class="form-select" required disabled></select>
+          </div>
+          <div class="form-group">
+            <label>县/区/县级市</label>
+            <div id="f-district-container">
+              <select id="f-district" class="form-select" disabled>
+                <option value="">请先选择市</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- 邮局信息 -->
-      <div class="form-row triple">
-        <div class="form-group postoffice-group">
-          <label>邮局名称 <span class="required">*</span></label>
-          <input type="text" id="f-postoffice" class="form-input" placeholder="如: 中南海邮政支局" required autocomplete="off">
+      <div class="form-section">
+        <div class="form-section-title">网点</div>
+        <div class="form-row triple">
+          <div class="form-group postoffice-group">
+            <label>邮局名称 <span class="required">*</span></label>
+            <input type="text" id="f-postoffice" class="form-input" placeholder="如: 中南海邮政支局" required autocomplete="off">
+          </div>
+          <div class="form-group postalcode-group">
+            <label>邮政编码 <span class="required">*</span></label>
+            <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required>
+            <div id="f-postalcode-hint" class="postal-hint" style="display:none;"></div>
+          </div>
+          <div class="form-group instcode-group">
+            <label>机构号 <span class="required">*</span></label>
+            <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8">
+            <div id="f-instcode-hint" class="instcode-hint" style="display:none;"></div>
+          </div>
         </div>
-        <div class="form-group postalcode-group">
-          <label>邮政编码 <span class="required">*</span></label>
-          <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required>
-          <div id="f-postalcode-hint" class="postal-hint" style="display:none;"></div>
-        </div>
-        <div class="form-group instcode-group">
-          <label>机构号 <span class="required">*</span></label>
-          <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8">
-          <div id="f-instcode-hint" class="instcode-hint" style="display:none;"></div>
-        </div>
-      </div>
 
-      <!-- 邮局类型 / 状态 -->
-      <div class="form-row status-row">
-        <div class="form-group status-group">
-          <label>邮局类型/状态</label>
-          <select id="f-status" class="form-select" title="选择「投递部」用于录入投递日戳；「假邮局」= 仍在营业但不在参考库">
-            <option value="open">营业</option>
-            <option value="delivery">投递部</option>
-            <option value="closed">已撤销</option>
-            <option value="themed">主题邮局</option>
-            <option value="temporary">临时邮局</option>
-            <option value="fake">假邮局</option>
-          </select>
+        <!-- 邮局类型 / 状态 -->
+        <div class="form-row status-row">
+          <div class="form-group status-group">
+            <label>邮局类型/状态</label>
+            <select id="f-status" class="form-select" title="选择「投递部」用于录入投递日戳；「假邮局」= 仍在营业但不在参考库">
+              <option value="open">营业</option>
+              <option value="delivery">投递部</option>
+              <option value="closed">已撤销</option>
+              <option value="themed">主题邮局</option>
+              <option value="temporary">临时邮局</option>
+              <option value="fake">假邮局</option>
+            </select>
+          </div>
+          <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
         </div>
-        <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
       </div>
 
       <!-- 日戳信息 -->
-      <div class="form-row date-row">
-        <div class="form-group date-group">
-          <label>盖销日期 <span class="required">*</span></label>
-          <div class="date-wrap">
-            <div class="date-input" id="date-input">
-              <span class="date-text" id="date-text">请选择日期</span>
-              <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
-            </div>
-            <div class="cal-popup" id="cal-popup">
-              <div class="cal-head">
-                <button type="button" class="cal-btn" id="cal-prev">‹</button>
-                <span class="cal-title" id="cal-title"></span>
-                <button type="button" class="cal-btn" id="cal-next">›</button>
-              </div>
-              <div class="cal-dow">
-                <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
-              </div>
-              <div class="cal-grid" id="cal-grid"></div>
-            </div>
-            <select id="f-canceldate-hour" class="hour-select"></select>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-row stamp-row-wrap">
-        <div class="form-group stamp-group">
-          <div class="stamp-group-head">
-            <label title="每把日戳都必须选择材质；戳号留空记为「无戳号」">戳号 / 材质 <span class="required">*</span></label>
-            <!-- form.js 会把该按钮移到最后一行的末尾，与戳号 / 材质同行 -->
-            <button type="button" id="f-add-stamp" class="btn-small stamp-add-btn">新增戳号</button>
-          </div>
-          <div id="f-stamp-list"></div>
-        </div>
-      </div>
-
-      <!-- 邮资机 -->
       <div class="form-section">
+        <div class="form-section-title">日戳要素</div>
+        <div class="form-row date-row">
+          <div class="form-group date-group">
+            <label>盖销日期 <span class="required">*</span></label>
+            <div class="date-wrap">
+              <div class="date-input" id="date-input">
+                <span class="date-text" id="date-text">请选择日期</span>
+                <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+              </div>
+              <div class="cal-popup" id="cal-popup">
+                <div class="cal-head">
+                  <button type="button" class="cal-btn" id="cal-prev">‹</button>
+                  <span class="cal-title" id="cal-title"></span>
+                  <button type="button" class="cal-btn" id="cal-next">›</button>
+                </div>
+                <div class="cal-dow">
+                  <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+                </div>
+                <div class="cal-grid" id="cal-grid"></div>
+              </div>
+              <select id="f-canceldate-hour" class="hour-select"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row stamp-row-wrap">
+          <div class="form-group stamp-group">
+            <div class="stamp-group-head">
+              <label title="每把日戳都必须选择材质；戳号留空记为「无戳号」">戳号 / 材质 <span class="required">*</span></label>
+              <!-- 「新增戳号」固定在分组标题右侧，不随戳号行增减而移动 -->
+              <button type="button" id="f-add-stamp" class="btn-small stamp-add-btn">新增戳号</button>
+            </div>
+            <div id="f-stamp-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 其他戳种：邮资机 / 风景（文化）日戳 -->
+      <div class="form-section">
+        <div class="form-section-title">其他戳种</div>
         <label class="checkbox-label">
           <input type="checkbox" id="f-has-meter"> 有邮资机
         </label>
@@ -409,14 +428,13 @@
             <input type="text" id="f-meter-lower" class="form-input" placeholder="下环文字">
           </div>
         </div>
-      </div>
 
-      <!-- 风景/文化日戳 -->
-      <div class="form-section">
+        <div class="entry-option-divider"></div>
+
         <label class="checkbox-label">
           <input type="checkbox" id="f-has-scenic"> 有风景（文化）日戳
         </label>
-        <div id="f-scenic-fields" style="display:none;margin-top:8px;">
+        <div id="f-scenic-fields" style="display:none;">
           <div id="f-scenic-list"></div>
           <button type="button" id="f-add-scenic" class="btn-small">+ 添加名称</button>
         </div>
@@ -424,10 +442,7 @@
 
       <!-- 日戳图片 (上传/编辑/保存) -->
       <div class="form-section">
-        <label class="checkbox-label" style="cursor:default;">
-          <span>日戳图片</span>
-          <span class="photo-count" id="f-photo-count"></span>
-        </label>
+        <div class="form-section-title">日戳图片 <span class="photo-count" id="f-photo-count"></span></div>
         <div id="f-photo-area" class="photo-area">
           <div id="f-photo-list" class="photo-list"></div>
           <div class="photo-actions">
@@ -439,13 +454,14 @@
       </div>
 
       <!-- 备注 -->
-      <div class="form-group">
-        <label>备注</label>
+      <div class="form-section">
+        <label class="form-section-title" for="f-notes">备注</label>
         <textarea id="f-notes" class="form-textarea" rows="3" placeholder="备注信息（选填，支持 Markdown）"></textarea>
       </div>
 
-      <!-- 按钮 -->
+      <!-- 按钮：「取消」或「保存」关闭弹窗；「保存并继续」留在当前表单 -->
       <div class="form-actions">
+        <span class="form-actions-hint">「保存并继续」不关闭弹窗</span>
         <button type="button" id="f-cancel" class="btn-cancel">取消</button>
         <button type="button" id="f-submit-continue" class="btn-secondary" title="保存后保留省 / 市 / 日期，区/县回到「请选择」，清空网点名称、邮编、机构号，继续录入下一张">保存并继续</button>
         <button type="submit" id="f-submit" class="btn-primary">保存</button>
@@ -904,15 +920,24 @@
 
       <div class="maint-card">
         <div class="maint-card-head">
+          <h3>数据库与迁移</h3>
+        </div>
+        <p class="maint-hint" id="maint-db-info">—</p>
+        <div class="maint-list" id="maint-migration-report"></div>
+      </div>
+
+      <div class="maint-card">
+        <div class="maint-card-head">
           <h3>一键备份</h3>
           <div class="maint-card-actions toolbar-row">
+            <button type="button" id="btn-clear-cache" class="btn-secondary">清空缓存</button>
             <button type="button" id="btn-backup-create" class="btn-primary">打包备份（六表 + 图片）</button>
             <button type="button" id="btn-backup-snapshot" class="btn-small" title="只保存六张表，体积小、速度快">只存六表快照</button>
           </div>
         </div>
         <p class="maint-hint" id="maint-backup-dir">备份目录：—</p>
         <p class="maint-hint">
-          备份包含：日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态 六张表、回收站、<strong>全部图片</strong>、base 目录签名与版本号。
+          备份包含：日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态 六张表、编辑历史、回收站、<strong>全部图片</strong>、base 目录签名与版本号。
           恢复时先校验格式与版本，再让你选择「合并」或「覆盖」，取消或出错都不会改动现有数据。
         </p>
         <div class="maint-list" id="maint-backup-list"></div>
@@ -927,7 +952,7 @@
           </div>
         </div>
         <p class="maint-hint">
-          恢复流程：解包 → 校验 manifest / 版本 → 选择合并或覆盖 → 图片落盘 → 六表写回 localStorage。
+          恢复流程：解包 → 校验 manifest / 版本 → 选择合并或覆盖 → 图片落盘 → 写回数据库（回退模式写回 localStorage）。
           恢复完成后页面会自动刷新。
         </p>
         <p class="maint-hint">六表快照：只含六张表、不含图片。可单条恢复 / 删除，也可勾选后批量删除。</p>
@@ -1382,7 +1407,7 @@
   </div>
 </div>
 
-<!-- ===== 高德地图 Key 设置（只存本机 localStorage，不写进项目文件） ===== -->
+<!-- ===== 高德地图 Key 设置（只存本机数据库设置表，不写进项目文件） ===== -->
 <div id="amap-settings-overlay" class="modal-overlay">
   <div class="modal-container" style="max-width:560px;">
     <div class="modal-header">
@@ -1392,7 +1417,7 @@
     <div class="modal-body">
       <p class="maint-hint">
         在高德开放平台创建<strong>「Web 端（JS API）」</strong>类型的 Key 和配套安全密钥。
-        Key 只保存在本机浏览器存储里，不会写进代码或任何项目文件。
+        Key 只保存在本机数据库的设置表里，不会写进代码或任何项目文件。
       </p>
       <div class="form-group">
         <label for="amap-key-input">JS API Key</label>
@@ -3594,12 +3619,14 @@
           <dt>参考库 base</dt><dd id="about-path-base">—</dd>
           <dt>产出 output</dt><dd id="about-path-output">—</dd>
           <dt>图片 images</dt><dd id="about-path-images">—</dd>
+          <dt>数据 data</dt><dd id="about-path-data">—</dd>
+          <dt>数据库 postmark.db</dt><dd id="about-path-db">—</dd>
         </dl>
       </div>
 
       <div class="about-card">
         <h4>说明</h4>
-        <p class="about-hint">记录保存在本机浏览器存储中，不上传、不联网同步。抓取与对比功能需要联网访问邮政官网。</p>
+        <p class="about-hint">记录保存在本机数据库（data/postmark.db），不上传、不联网同步。抓取与对比功能需要联网访问邮政官网。</p>
         <p class="about-hint" id="about-license">MIT License</p>
         <p class="about-hint about-amap-entry">
           <button type="button" id="btn-amap-key-settings" class="about-link-btn">高德地图 Key（仅本机）</button>
@@ -3617,6 +3644,8 @@
 <script src="js/data.js"></script>
 <script src="js/photo-kind.js"></script>
 <script src="js/idb.js"></script>
+<!-- P0-A：数据库客户端（在 store.js 之前加载，启动时同步拉取 data/postmark.db 的启动数据） -->
+<script src="js/dbclient.js"></script>
 <script src="js/store.js"></script>
 <script src="js/trash.js"></script>
 <script src="js/theme.js"></script>

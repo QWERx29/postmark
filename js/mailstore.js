@@ -60,7 +60,20 @@ const MailStore = {
   // ==========================================================
   // 内部方法
   // ==========================================================
+  /** P0-A：数据库可用时读写 SQLite（PostmarkDB），否则继续走 localStorage */
+  _dbMode() {
+    return typeof window !== 'undefined' && window.PostmarkDB
+      && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+  },
+
   _load() {
+    if (this._dbMode()) {
+      try {
+        return window.PostmarkDB.load('mails').map(r => this._normalize(r));
+      } catch (e) {
+        return [];
+      }
+    }
     try {
       const raw = localStorage.getItem(MAIL_STORE_KEY);
       if (!raw) return [];
@@ -73,6 +86,10 @@ const MailStore = {
   },
 
   _save(list) {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('mails', list);
+      return;
+    }
     localStorage.setItem(MAIL_STORE_KEY, JSON.stringify(list));
   },
 
@@ -206,6 +223,11 @@ const MailStore = {
 
   /** 清空（全部状态） */
   clear() {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('mails', []);
+      this._notifyChange();
+      return;
+    }
     localStorage.removeItem(MAIL_STORE_KEY);
     this._notifyChange();
   },
@@ -218,6 +240,14 @@ const MailStore = {
 
   /** 已自动清理的妥收邮件累计条数（旧数据 / 损坏时按 0 处理） */
   archivedCount() {
+    if (this._dbMode()) {
+      try {
+        const n = Number(window.PostmarkDB.getSetting(MAIL_ARCHIVE_KEY));
+        return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
     try {
       const n = Number(localStorage.getItem(MAIL_ARCHIVE_KEY));
       return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
@@ -257,7 +287,11 @@ const MailStore = {
     if (removedIds.length === 0) return 0;
     this._save(kept);
     try {
-      localStorage.setItem(MAIL_ARCHIVE_KEY, String(this.archivedCount() + removedIds.length));
+      if (this._dbMode()) {
+        window.PostmarkDB.setSetting(MAIL_ARCHIVE_KEY, String(this.archivedCount() + removedIds.length));
+      } else {
+        localStorage.setItem(MAIL_ARCHIVE_KEY, String(this.archivedCount() + removedIds.length));
+      }
     } catch (e) {
       console.warn('[MailStore] 清理计数写入失败:', e);
     }

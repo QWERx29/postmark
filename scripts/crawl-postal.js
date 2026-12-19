@@ -11,7 +11,7 @@
  *
  * 参数：
  *   --only=hk,mo,tw,agencytw   只跑指定站点
- *   --output-dir=<dir>         输出目录（默认项目 output/）
+ *   --output-dir=<dir>         输出目录（默认项目 data/exports/）
  *   --delay=<秒>               请求间隔（默认 0.4）
  *   --timeout=<秒>             单次请求超时（默认 30）
  *   --attempts=<n>             最大尝试次数（默认 3）
@@ -32,7 +32,7 @@ function printHelp() {
 
 选项:
   --only=hk,mo,tw,agencytw   只跑指定站点
-  --output-dir=<dir>         输出目录（默认项目 output/）
+  --output-dir=<dir>         输出目录（默认项目 data/exports/）
   --delay=<秒>               请求间隔（默认 0.4）
   --timeout=<秒>             单次请求超时（默认 30）
   --attempts=<n>             最大尝试次数（默认 3）
@@ -41,13 +41,13 @@ function printHelp() {
   --help                     显示帮助
 
 输出:
-  output/posthk-YYYYMMDD.csv    地区,局名,代号,地址
-  output/postmo-YYYYMMDD.csv    名称,地址
-  output/posttw-YYYYMMDD.csv    邮递区号,局名,电脑局名,地址
-  output/agencytw-YYYYMMDD.csv  邮递区号,局名,地址,管辖邮局
+  data/exports/posthk-YYYYMMDD.csv    地区,局名,代号,地址
+  data/exports/postmo-YYYYMMDD.csv    名称,地址
+  data/exports/posttw-YYYYMMDD.csv    邮递区号,局名,电脑局名,地址
+  data/exports/agencytw-YYYYMMDD.csv  邮递区号,局名,地址,管辖邮局
 
 说明:
-  CLI 只写 output/；base 更新确认仅在应用内抓取结束后弹出。
+  CLI 只写 data/exports/；base 更新确认仅在应用内抓取结束后弹出。
 `);
 }
 

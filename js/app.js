@@ -6,6 +6,9 @@
 
 (async function () {
 
+  // P0-A：等数据库客户端就绪（启动数据已在 dbclient.js 加载时同步拉取）
+  if (typeof PostmarkDB !== 'undefined' && PostmarkDB.ready) await PostmarkDB.ready();
+
   const $ = (id) => document.getElementById(id);
 
   // ============================================================
@@ -46,19 +49,7 @@
         if (!corruption.raw) { await Dialog.alert('没有可导出的原始数据。'); return; }
         try {
           const blob = new Blob([corruption.raw], { type: 'application/json;charset=utf-8' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `postmark-records-corrupt-${new Date().toISOString().slice(0, 10)}.json`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          await Dialog.alert(
-            '已导出原始数据。\n\n'
-            + '可以把它交给熟悉 JSON 的人修复，或直接用它对照备份。\n'
-            + '修复后的内容请通过「数据安全 → 恢复备份 / 导入」写回。'
-          );
+          await ExportUtils.downloadBlob(blob, `postmark-records-corrupt-${new Date().toISOString().slice(0, 10)}.json`);
         } catch (e) {
           await Dialog.alert('导出失败：' + (e && e.message ? e.message : e));
         }
@@ -124,7 +115,7 @@
     // 通知分组折叠逻辑：折叠态与展开态的 aria-expanded 含义不同（flyout vs 组内列表）
     document.dispatchEvent(new CustomEvent('postmark-sidebar-toggled'));
     if (persist) {
-      try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式忽略 */ }
+      try { window.PostmarkDB.setPref(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式忽略 */ }
     }
   }
 
@@ -137,7 +128,7 @@
 
   (function initSidebar() {
     let stored = null;
-    try { stored = localStorage.getItem(SIDEBAR_KEY); } catch (e) { /* ignore */ }
+    try { stored = window.PostmarkDB.getPref(SIDEBAR_KEY); } catch (e) { /* ignore */ }
     // 窄屏默认折叠，否则抽屉会直接盖住内容
     const collapsed = stored === null ? window.innerWidth <= 900 : stored === '1';
     setSidebarCollapsed(collapsed, false);
@@ -163,7 +154,7 @@
     if (!toggles.length) return;
 
     let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(NAV_GROUP_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    try { saved = JSON.parse(window.PostmarkDB.getPref(NAV_GROUP_KEY) || '{}') || {}; } catch (e) { saved = {}; }
 
     /** 宽屏折叠 = 56px 图标栏；窄屏折叠是抽屉移出视口，不参与 flyout 逻辑 */
     const isRailMode = () => appShell.classList.contains('sidebar-collapsed')
@@ -182,7 +173,7 @@
         const body = document.getElementById(toggle.getAttribute('aria-controls'));
         if (body) state[body.id] = !body.hidden;
       });
-      try { localStorage.setItem(NAV_GROUP_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
+      try { window.PostmarkDB.setPref(NAV_GROUP_KEY, JSON.stringify(state)); } catch (e) { /* 隐私模式忽略 */ }
     };
 
     /**
@@ -794,7 +785,7 @@
   // ---- 排序 / 高级筛选 / 搜索 ----
   function loadRecordsSortPref() {
     try {
-      const raw = localStorage.getItem(RECORDS_SORT_PREF_KEY);
+      const raw = window.PostmarkDB.getPref(RECORDS_SORT_PREF_KEY);
       if (!raw) return;
       const pref = JSON.parse(raw);
       if (pref && ['created', 'cancel', 'office', 'inst'].includes(pref.key)) recordsSortKey = pref.key;
@@ -804,7 +795,7 @@
 
   function saveRecordsSortPref() {
     try {
-      localStorage.setItem(RECORDS_SORT_PREF_KEY, JSON.stringify({ key: recordsSortKey, dir: recordsSortDir }));
+      window.PostmarkDB.setPref(RECORDS_SORT_PREF_KEY, JSON.stringify({ key: recordsSortKey, dir: recordsSortDir }));
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
@@ -2639,12 +2630,7 @@
   async function exportRecordsJson(records) {
     if (records.length === 0) { await Dialog.alert('暂无数据可导出'); return; }
     const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `postmark-records-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    return ExportUtils.downloadBlob(blob, `postmark-records-${new Date().toISOString().slice(0, 10)}.json`);
   }
 
   // ---- 全字段导出：Excel / CSV ----
@@ -3110,7 +3096,7 @@
   // ============================================================
   $('btn-clear-records').addEventListener('click', async () => {
     if (!(await Dialog.confirm(
-      '确定清空所有日戳记录？\n\n清空前会自动保存一份六表快照到 output/backup/，'
+      '确定清空所有日戳记录？\n\n清空前会自动保存一份六表快照到 data/backups/，'
       + '但快照只含数据、不含图片；重要数据请先用「数据安全 → 打包备份」做整包备份。'
     ))) return;
     if (!(await Dialog.confirm('再次确认：清空所有日戳记录？'))) return;
@@ -3302,7 +3288,7 @@
     loadingEl.querySelector('.spinner').style.display = 'none';
   }
 
-  // 启动自动快照：把六表 dump 到 output/backup/（保留最近 N 份）。
+  // 启动自动快照：把六表 dump 到 data/backups/（保留最近 N 份）。
   // 不阻塞界面；失败只在控制台留一条日志，不影响应用使用。
   // 数据损坏时不自动快照：此时读到的是空表，写进去反而会掩盖真正可恢复的旧快照。
   const startupCorruption = typeof RecordStore !== 'undefined' && typeof RecordStore.getCorruption === 'function'

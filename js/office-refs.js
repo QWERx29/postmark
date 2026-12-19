@@ -5,7 +5,7 @@
  * 地图上。参考库（base/ 的 POST 数据，见 PODatabase；港澳台见 PostalStore）只有
  * 名称和地址、没有坐标，所以坐标按下面的顺序取：
  *
- *   1. 本机缓存（IndexedDB: oref_coords）—— 查过 / 手动匹配过的直接复用；
+ *   1. 本机缓存（cache/coords/oref_coords.json）—— 查过 / 手动匹配过的直接复用；
  *   2. 11185 按名称查（OrgCode.lookup）—— 返回经纬度就写进缓存；
  *   3. 还是拿不到 → 交给「未收集网点坐标匹配」弹窗手动定位。
  *
@@ -22,7 +22,7 @@
 const OfficeRefs = (function () {
   'use strict';
 
-  /** IndexedDB 键：matchKey → { latitude, longitude, source, at } */
+  /** 磁盘缓存键：matchKey → { latitude, longitude, source, at } */
   const CACHE_KEY = 'oref_coords';
   /** 匹配键分隔符（与 tools.js 的 collectedKey 同口径） */
   const SEP = '\u0001';
@@ -117,7 +117,7 @@ const OfficeRefs = (function () {
         const stored = await IdbKV.get(CACHE_KEY);
         if (stored && typeof stored === 'object') coords = stored;
       } catch (e) {
-        // IndexedDB 不可用：本次只在内存里记，重启后重新查
+        // 磁盘缓存不可用：本次只在内存里记，重启后重新查
         console.warn('[OfficeRefs] 坐标缓存读取失败，本次仅用内存:', e && e.message);
       }
       return true;

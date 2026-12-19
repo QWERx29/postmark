@@ -122,7 +122,20 @@ const WishStore = {
   // ==========================================================
   // 内部方法
   // ==========================================================
+  /** P0-A：数据库可用时读写 SQLite（PostmarkDB），否则继续走 localStorage */
+  _dbMode() {
+    return typeof window !== 'undefined' && window.PostmarkDB
+      && typeof window.PostmarkDB.isDb === 'function' && window.PostmarkDB.isDb();
+  },
+
   _load() {
+    if (this._dbMode()) {
+      try {
+        return window.PostmarkDB.load('wishes').map(r => this._normalize(r));
+      } catch (e) {
+        return [];
+      }
+    }
     try {
       const raw = localStorage.getItem(WISH_STORE_KEY);
       if (!raw) return [];
@@ -135,6 +148,10 @@ const WishStore = {
   },
 
   _save(list) {
+    if (this._dbMode()) {
+      window.PostmarkDB.save('wishes', list);
+      return;
+    }
     localStorage.setItem(WISH_STORE_KEY, JSON.stringify(list));
   },
 

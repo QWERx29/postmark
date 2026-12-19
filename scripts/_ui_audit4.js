@@ -1,0 +1,21 @@
+const fs = require('fs');
+const h = fs.readFileSync('index.html', 'utf8');
+const lines = h.split(/\r?\n/);
+console.log('index.html lines:', lines.length);
+const re = /id="([a-z0-9-]+)"/g;
+const ids = [];
+lines.forEach((x, i) => {
+  let m;
+  const r = /id="([a-z0-9-]+)"/g;
+  while ((m = r.exec(x))) ids.push({ id: m[1], line: i + 1 });
+});
+const pageIds = ids.filter(o => /-page$/.test(o.id));
+const headIds = ids.filter(o => /-header$/.test(o.id));
+const toolIds = ids.filter(o => /-toolbar$/.test(o.id));
+console.log('\n-- *-page (' + pageIds.length + ') --');
+console.log(pageIds.map(o => o.line + ' ' + o.id).join('\n'));
+console.log('\n-- *-header (' + headIds.length + ') --');
+console.log(headIds.map(o => o.line + ' ' + o.id).join('\n'));
+console.log('\n-- *-toolbar (' + toolIds.length + ') --');
+console.log(toolIds.map(o => o.line + ' ' + o.id).join('\n'));
+console.log('\ntotal ids:', ids.length);

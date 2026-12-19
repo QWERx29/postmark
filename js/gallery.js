@@ -768,7 +768,7 @@
   // ============================================================
   function loadSortPref() {
     try {
-      const raw = localStorage.getItem(SORT_PREF_KEY);
+      const raw = window.PostmarkDB.getPref(SORT_PREF_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (saved && SORT_OPTIONS.some((o) => o.key === saved.key)) sortKey = saved.key;
@@ -777,7 +777,7 @@
 
   function saveSortPref() {
     try {
-      localStorage.setItem(SORT_PREF_KEY, JSON.stringify({ key: sortKey }));
+      window.PostmarkDB.setPref(SORT_PREF_KEY, JSON.stringify({ key: sortKey }));
     } catch (e) { /* 隐私模式忽略 */ }
   }
 

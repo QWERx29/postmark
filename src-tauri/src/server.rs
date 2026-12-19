@@ -16,9 +16,8 @@ use std::time::{Duration, Instant};
 pub const HOST: &str = "127.0.0.1";
 pub const PORT: u16 = 19876;
 
-/// 服务器最长启动等待时间。首次启动要建 output/ 目录、读 base/ 列表，
-/// 但这些都是毫秒级；给足 15 秒仍无响应视为失败。
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+/// 首次启动可能需要复制并校验大量原图。
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -44,7 +43,7 @@ fn port_in_use() -> bool {
 
 /// 端口上是否已经有**本应用**在响应。
 /// 只判端口不够：别的程序也可能占着 19876，那样应该报错而不是把窗口指过去。
-fn existing_instance_serves_app() -> bool {
+fn existing_instance_serves_app(data_dir: &Path) -> bool {
     use std::io::{Read, Write};
 
     let addr = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), PORT);
@@ -64,7 +63,9 @@ fn existing_instance_serves_app() -> bool {
         return false;
     }
     // provinces 接口返回省份名数组；用它当"这是本应用"的指纹
+    let root: String = data_dir.to_string_lossy().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
     buf.contains("200") && buf.contains("北京")
+        && buf.lines().any(|line| line == format!("X-Postmark-Root: {root}"))
 }
 
 /// 去掉 Windows 扩展长度路径前缀 `\\?\`（UNC 则为 `\\?\UNC\`）。
@@ -149,12 +150,11 @@ impl Drop for ServerHandle {
 /// 拉起服务器（或复用已有实例），返回时就绪可访问。
 ///
 /// * `resource_dir` —— 打包后的资源根目录（含 node/、app/）
-/// * `output_dir`   —— 爬虫产出目录。打包后 app 目录是只读的，
-///                     必须指向可写位置，否则爬取作业会静默失败。
-pub fn start(resource_dir: &Path, output_dir: &Path) -> Result<ServerHandle, ServerError> {
+/// * data_dir 为统一数据根，legacy_root 仅用于首次复制旧数据。
+pub fn start(resource_dir: &Path, data_dir: &Path, legacy_root: &Path) -> Result<ServerHandle, ServerError> {
     // ---- 已有实例？ ----
     if port_in_use() {
-        if existing_instance_serves_app() {
+        if existing_instance_serves_app(data_dir) {
             // 本应用已经在跑：不再起第二个服务器，只把窗口指过去。
             return Ok(ServerHandle { child: None });
         }
@@ -185,12 +185,18 @@ pub fn start(resource_dir: &Path, output_dir: &Path) -> Result<ServerHandle, Ser
     // cwd 设成 app 目录：server.js 以 __dirname 为 root 解析静态文件与 base/，
     // 同时 node_modules（iconv-lite）也在那里。
     let app_dir = script.parent().unwrap_or(resource_dir);
-    let mut child = Command::new(&node)
+    let mut command = Command::new(&node);
+    // 旧 Tauri 始终使用本机应用数据目录。显式选择另一数据根时不复制旧库。
+    if std::env::var_os("POSTMARK_DATA_DIR").filter(|v| !v.is_empty()).is_none() {
+        command.env("POSTMARK_PREVIOUS_DATA", legacy_root.join("data"));
+    }
+    let mut child = command
         .arg(&script)
         .arg(format!("--port={PORT}"))
         .arg(format!("--host={HOST}"))
         .current_dir(app_dir)
-        .env("POSTMARK_OUTPUT_DIR", output_dir)
+        .env("POSTMARK_DATA_DIR", data_dir)
+        .env("POSTMARK_LEGACY_ROOT", legacy_root)
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
@@ -199,7 +205,7 @@ pub fn start(resource_dir: &Path, output_dir: &Path) -> Result<ServerHandle, Ser
     // ---- 等就绪 ----
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
-        if existing_instance_serves_app() {
+        if existing_instance_serves_app(data_dir) {
             return Ok(ServerHandle { child: Some(child) });
         }
         // 子进程已经死了就别再等
@@ -209,5 +215,7 @@ pub fn start(resource_dir: &Path, output_dir: &Path) -> Result<ServerHandle, Ser
         std::thread::sleep(Duration::from_millis(120));
     }
 
+    let _ = child.kill();
+    let _ = child.wait();
     Err(ServerError::NotReady(STARTUP_TIMEOUT))
 }

@@ -16,7 +16,8 @@
  *
  * 三种底图共用同一套筛选 / 选中 / 未定位记录逻辑：
  *   - builtin：内置 ECharts geo + DataV GeoJSON（GCJ-02）
- *   - osm：OpenStreetMap 瓦片，点位需 GCJ-02 → WGS84
+ *   - osm：OpenStreetMap 瓦片，点位与行政区边界都需 GCJ-02 → WGS84
+ *     （用 GeoPoints 注册的 wgs-* 地图，逐顶点换算，形状不变）
  *   - amap：高德 JS API 2.0（GCJ-02，与记录坐标同基准，不做换算）
  *
  * 依赖: GeoPoints、RecordStore、PostmarkData、RecordDetail、CoordDialog、
@@ -92,7 +93,7 @@ const OfficeMapPage = (function () {
 
   // 上次选的底图（本机偏好）；高德要先有本机保存的 Key，否则静默回到内置地图
   try {
-    const savedBasemap = localStorage.getItem(BASEMAP_KEY);
+    const savedBasemap = window.PostmarkDB.getPref(BASEMAP_KEY);
     if (savedBasemap === 'osm') {
       basemap = 'osm';
     } else if (savedBasemap === 'amap'
@@ -241,7 +242,7 @@ const OfficeMapPage = (function () {
   }
 
   function persistBasemap() {
-    try { localStorage.setItem(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
+    try { window.PostmarkDB.setPref(BASEMAP_KEY, basemap); } catch (e) { /* 隐私模式忽略 */ }
   }
 
   /**
@@ -566,6 +567,21 @@ const OfficeMapPage = (function () {
     return currentFocus && currentFocus.mapName ? currentFocus.mapName : '';
   }
 
+  /** 当前底图对应的坐标基准（OSM 是 WGS84，其余是 GCJ-02） */
+  function datumOfBasemap() {
+    // 坐标换算模块没加载时保持原样，至少地图还能画出来
+    return basemap === 'osm' && typeof CoordDatum !== 'undefined' ? 'wgs84' : 'gcj02';
+  }
+
+  /** 按当前底图的基准取地图名：OSM 用 wgs-* 版，其余用原地图 */
+  function datumMapName(name) {
+    if (datumOfBasemap() !== 'wgs84') return name;
+    if (typeof GeoPoints !== 'undefined' && typeof GeoPoints.mapNameForDatum === 'function') {
+      return GeoPoints.mapNameForDatum(name, 'wgs84');
+    }
+    return name;
+  }
+
   /** 当前焦点对应的地图范围（没有焦点 / 没有边界数据时返回 null） */
   function focusBounds() {
     const bounds = currentFocus && currentFocus.bounds;
@@ -574,7 +590,7 @@ const OfficeMapPage = (function () {
 
   function drawChart() {
     const mapName = focusMapName()
-      || (currentRegion ? `province-${currentRegion.adcode}` : 'china');
+      || datumMapName(currentRegion ? `province-${currentRegion.adcode}` : 'china');
     if (chart && !chart.isDisposed() && chartMapName && chartMapName !== mapName) {
       resetChart();
     }
@@ -716,14 +732,9 @@ const OfficeMapPage = (function () {
         },
         formatter(p) {
           if (!p.data) return '';
+          // 未收集网点：浮层只给名称，邮编 / 地址 / 来源都在点击后的侧边详情里
+          if (p.data.ref) return esc(p.data.name);
           const where = p.data.province ? `${p.data.province} · ` : '';
-          if (p.data.ref) {
-            const meta = [
-              p.data.refPostalCode ? `邮编 ${p.data.refPostalCode}` : '',
-              p.data.refAddress || '',
-            ].filter(Boolean).join(' · ');
-            return `${where}${p.data.name}\n未收集（参考库）${meta ? `\n${meta}` : ''}（点击查看）`;
-          }
           const tail = p.data.approx ? '（城市中心估算）' : '';
           const fake = (Array.isArray(p.data.records) ? p.data.records : [])
             .filter((r) => r && r.status === 'fake').length;
@@ -738,8 +749,8 @@ const OfficeMapPage = (function () {
         ...(viewBounds ? { boundingCoords: viewBounds } : (center ? { center } : {})),
         top: 12,
         bottom: 12,
-        // OSM 底图时把内置地图的填充和边框都让出来（OSM 自带边界，
-        // 内置边界是 GCJ-02 形状，放大后会和 OSM 的 WGS84 边界错开）
+        // OSM 底图时把内置地图的填充和边框都让出来，OSM 瓦片自带边界；
+        // 这里用的地图已按 WGS84 换算过（wgs-*），聚焦高亮时才不会错位
         itemStyle: usingTiles
           ? { areaColor: 'rgba(0,0,0,0)', borderColor: 'rgba(0,0,0,0)' }
           : { areaColor: ChartTheme.isDark() ? '#1f2622' : '#f6f8f6', borderColor: ChartTheme.color('border') },
@@ -863,7 +874,7 @@ const OfficeMapPage = (function () {
     // 高德底图不需要 ECharts 的省地图数据，边界由 DistrictSearch 负责
     const ok = basemap === 'amap'
       ? true
-      : await GeoPoints.ensureProvinceMap(province.adcode);
+      : await GeoPoints.ensureProvinceMap(province.adcode, datumOfBasemap());
     if (!ok) {
       if (regionEl) regionEl.hidden = true;
       if (typeof Dialog !== 'undefined') Dialog.alert(`「${province.name}」的地图加载失败，请稍后重试。`);
@@ -1172,11 +1183,11 @@ const OfficeMapPage = (function () {
     if (typeof GeoPoints !== 'undefined') {
       try {
         // 地图底图先就位：没有任何记录时也要能画出空白地图
-        await GeoPoints.ensureChinaMap();
+        await GeoPoints.ensureChinaMap(datumOfBasemap());
         // 工具栏选了市 / 区县：先把边界找出来（有边界才聚焦，没有就只按条件筛选）
         const request = focusRequest();
         if (request && typeof GeoPoints.ensureRegionMap === 'function') {
-          const region = await GeoPoints.ensureRegionMap(request);
+          const region = await GeoPoints.ensureRegionMap(request, datumOfBasemap());
           focus = region
             ? { ...region, label: request.label }
             : { mapName: '', featureName: '', adcode: '', bounds: null, label: request.label };
@@ -1185,7 +1196,7 @@ const OfficeMapPage = (function () {
         // 已经聚焦到市 / 区县时画的是那张图，省图也不用准备
         if (basemap !== 'amap' && currentRegion && !(focus && focus.mapName)
           && typeof GeoPoints.ensureProvinceMap === 'function') {
-          await GeoPoints.ensureProvinceMap(currentRegion.adcode);
+          await GeoPoints.ensureProvinceMap(currentRegion.adcode, datumOfBasemap());
         }
         list = await GeoPoints.build(records);
       } catch (e) {
