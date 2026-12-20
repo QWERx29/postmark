@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>集邮管理系统 · R9 发布构建与 R10 验收</title>
+<style>
+*{box-sizing:border-box;color:#000;font:inherit;line-height:1}
+body{margin:0 auto;padding:25px;max-width:1480px;font:10.5pt/1 "Microsoft YaHei",sans-serif;background:white}
+h1,h2,summary,strong,th{font-weight:700}h1{font-size:18pt}h2{font-size:13pt;margin-top:24px}p{margin:12px 0}
+summary,button,select{cursor:pointer}details,button,select,textarea{border:1px solid #aaa;border-radius:4px;background:white;padding:8px}
+details{margin:7px 0;padding:12px}button:hover,summary:hover{background:#eee}pre{font-family:Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#f5f5f5}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:10px;border:1px solid #aaa;overflow-wrap:anywhere}
+th{background:#eee}.group th{background:#dfebf0}select,textarea{width:100%;padding:5px}textarea{resize:vertical}.bar{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;padding:10px 0;border-bottom:1px solid #000}.bar strong{margin-right:auto}.print{display:none}
+@media print{@page{size:A4 landscape;margin:10mm}body{padding:0}.bar,button,textarea,.commands{display:none}.print{display:block;white-space:pre-wrap}select{border:0;appearance:none;padding:0}tr{break-inside:avoid}tr.group{break-after:avoid}td,th{padding:6px}}
+</style>
+<h1>新一代集邮管理系统　R9 发布构建与 R10 验收</h1>
+<p>工作区 E:\Git\postmark　｜　版本 1.1.2　｜　共 43 项　｜　<a href="p0-d-r1.md">R1 接口基准</a>　<a href="p0-d-r2.md">R2 体积基准</a>　<a href="https://github.com/QWERx29/postmark/tree/95aab50">R8 前源码</a></p>
+<p><strong>先备份，使用独立测试库。</strong> 95aab50 保存了旧服务源码，当时桌面入口已切换到 Rust。对照请使用旧版程序及配套资源，分别复制同一份测试数据，交替启动。</p>
+<div class="commands"><h2>PowerShell 7 操作步骤</h2>
+<p>在同一窗口执行。构建命令不会由本页自动运行。便携版可按一、三、四、五操作；NSIS 需另做第二段。冷构建要求依赖已缓存且目标目录为空，离线缺包要先补齐依赖。</p>
+<details open><summary>一　独立编译便携版</summary><p>在 PowerShell 7 中依次执行各段。关闭旧版，保留原有 .rust/r7-build 和数据副本。依赖已装好可跳过 npm ci。第一次测冷构建请用新目录，重复执行只算增量构建。</p><button type="button" class="copy">复制命令</button><pre>Set-Location E:\Git\postmark
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:CARGO_HOME = "$PWD\.rust\cargo"
+$env:RUSTUP_HOME = "$PWD\.rust\rustup"
+$env:PATH = "$env:CARGO_HOME\bin;$env:PATH"
+$env:TEMP = $env:TMP = "$PWD\.rust\tmp"
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+$env:CARGO_TARGET_DIR = "$PWD\.rust\r9-build"
+$release = Join-Path $env:CARGO_TARGET_DIR 'release'
+$exe = Join-Path $release 'postmark.exe'
+
+# 如果依赖缺失或锁文件已变，先执行 npm ci
+npm run stage:tauri
+if ($LASTEXITCODE) { throw '暂存失败' }
+
+function Build-PostmarkRelease {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    cargo build --manifest-path src-tauri/Cargo.toml --release --offline --locked --timings
+    if ($LASTEXITCODE) { throw 'Release 编译失败' }
+    $watch.Stop()
+    [math]::Round($watch.Elapsed.TotalSeconds, 2)
+}
+$nsis = $null
+rustc --version
+$cold = Build-PostmarkRelease
+$repeat = Build-PostmarkRelease
+"首次 $cold 秒，原样重编 $repeat 秒"
+
+# Cargo 通常已复制资源。仅当缺失时补齐，避免覆盖旧目录。
+$assets = Join-Path $release 'resources'
+if (!(Test-Path -LiteralPath $assets)) {
+    Copy-Item -LiteralPath .\src-tauri\resources -Destination $assets -Recurse
+}
+node scripts/verify-packaged-artifacts.js $release
+if ($LASTEXITCODE) { throw '发布资源检查失败，请核对资源及构建目录' }</pre></details>
+<details ><summary>二　生成 NSIS 安装包</summary><p>本机项目的 .rust/cargo/bin 里未找到 cargo-tauri.exe。首次安装 CLI、准备安装器工具及构建脚本的本地 registry 可能需要联网。此段用仓库脚本，固定写入 .rust/target/release，会刷新该处旧的 exe 和 resources。先把要保留的旧版复制到其他位置。它不会改写第一段的 r9-build。</p><button type="button" class="copy">复制命令</button><pre>if (!(Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
+    cargo install tauri-cli --version '^2' --locked
+    if ($LASTEXITCODE) { throw 'tauri-cli 安装失败，暂跳 NSIS，仍可验收便携版' }
+}
+$begin = Get-Date
+pwsh -File .\scripts\dev-build-tauri.ps1 -Bundle
+if ($LASTEXITCODE) { throw 'NSIS 构建失败' }
+$bundleRelease = "$PWD\.rust\target\release"
+$nsis = Get-ChildItem "$bundleRelease\bundle\nsis" -File -Filter '*.exe' |
+    Where-Object { $_.LastWriteTime -ge $begin } |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (!$nsis) { throw '未找到本次生成的安装包，勿引用旧包' }
+$nsis | Select-Object FullName, Length, LastWriteTime
+node scripts/verify-packaged-artifacts.js $bundleRelease</pre></details>
+<details ><summary>三　记录体积</summary><p>便携总量只加 postmark.exe 和 resources。排除 data、PDB、编译缓存和安装包。R2 前实测 136,492,627 字节，其中 Node 为 87,059,456 字节，已包含在旧总量中。旧版缺少安装包基线，NSIS 单独记录。</p><button type="button" class="copy">复制命令</button><pre>$exeSize = (Get-Item -LiteralPath $exe).Length
+$files = @(Get-ChildItem -LiteralPath $assets -File -Recurse -Force)
+$resSize = ($files | Measure-Object Length -Sum).Sum
+$total = $exeSize + $resSize
+$old = 136492627
+$record = [pscustomobject]@{
+    FirstSeconds = $cold
+    RepeatSeconds = $repeat
+    ExeBytes = $exeSize
+    ResourceFiles = $files.Count
+    ResourceBytes = $resSize
+    PortableBytes = $total
+    PortableMiB = [math]::Round($total / 1MB, 2)
+    SavedMiB = [math]::Round(($old - $total) / 1MB, 2)
+    SavedPercent = [math]::Round(100 * ($old - $total) / $old, 2)
+    InstallerBytes = if ($nsis) { $nsis.Length } else { $null }
+}
+$record | Format-List
+$record | Export-Csv "$env:CARGO_TARGET_DIR\r9-size.csv" -NoTypeInformation -Encoding utf8BOM
+$files | Where-Object Name -in 'node.exe','server.js','xlsx.full.min.js'</pre></details>
+<details ><summary>四　启动独立验收库</summary><p>第一轮使用全新目录。第二轮完全退出应用后，把已关闭旧程序的完整 data 复制到另一个空目录，再指定其绝对路径。若只有旧 ZIP，走数据安全里的预览与恢复。不要直接使用日常库，不要复制正在写入的数据库。</p><button type="button" class="copy">复制命令</button><pre>$caseDir = Join-Path $env:CARGO_TARGET_DIR ("cases\" + (Get-Date -Format yyyyMMdd-HHmmss))
+$env:POSTMARK_DATA_DIR = Join-Path $caseDir 'data'
+New-Item -ItemType Directory -Path $env:POSTMARK_DATA_DIR | Out-Null
+$app = Start-Process -FilePath $exe -PassThru
+# 首页出现后再执行下面三行
+$api = 'http://127.0.0.1:19876/api'
+(Invoke-RestMethod "$api/app-info").paths
+Get-NetTCPConnection -LocalPort 19876 -State Listen | Select-Object LocalAddress, OwningProcess
+# 核对 OwningProcess 与 $app.Id，确认 data 指向刚创建的目录
+$app.Id</pre></details>
+<details ><summary>五　补查接口和重启</summary><p>同一 PowerShell 会话中执行。只在第 4 段路径核对无误后操作。代码只展示数量，避免把收藏内容和设置写入验收报告。</p><button type="button" class="copy">复制命令</button><pre>$boot = Invoke-RestMethod "$api/db/bootstrap"
+$boot.userVersion
+Invoke-RestMethod "$api/db/migration"
+foreach ($name in 'records','meters','mails','returns','wishes') {
+    foreach ($t in @($name, "trash_$name")) {
+        $result = Invoke-RestMethod "$api/db/table/$t"
+        [pscustomobject]@{ Table = $t; Rows = $result.rows.Count }
+    }
+}
+Invoke-RestMethod "$api/images/list?limit=10" | Select-Object imagesDir
+Invoke-RestMethod "$api/images/migrate-legacy" -Method Post -ContentType 'application/json' -Body '{}'
+# 完全关闭应用后，使用同一目录重启
+# $app = Start-Process -FilePath $exe -PassThru
+# 结束隔离验收后，关闭应用并在本窗口取消覆盖
+# Remove-Item Env:POSTMARK_DATA_DIR -ErrorAction SilentlyContinue</pre></details>
+<p>可选回归命令为 <code>npm run test:rust</code> 和 <code>npm test</code>。后者包含前者，另有报告、参考库、统计、愿望、历史和图片用例。不要在正式数据目录运行联网冒烟。</p></div>
+<h2>验收记录</h2>
+<p>页面名后的数字对应 R1 编号。每项有多个步骤时全部符合才选通过；缺失样本、网络受限或无安装环境请选阻塞并注明原因。对照记录建议写明版本、输入、实际结果和证据路径，避免记录个人信息。</p>
+<p>本页在当前浏览器尝试保存进度。更换浏览器或移动文件前请导出 CSV。每轮验收请另存一份 HTML 后打开，以便分开记录。</p>
+<div class="bar"><strong id="progress"></strong><span id="notice"></span><button id="save">导出 CSV</button><button id="paper">打印清单</button></div>
+<table><colgroup><col style="width:15%"><col style="width:26%"><col style="width:33%"><col style="width:10%"><col style="width:16%"></colgroup>
+<thead><tr><th>页面 / 环节</th><th>操作</th><th>预期</th><th>结果</th><th>实际结果 / 备注</th></tr></thead>
+<tbody><tr class="group"><th colspan="5">R9　发布与体积</th></tr>
+<tr class="item"><td>1. 构建配置</td><td>打开 src-tauri/Cargo.toml 的 profile.release 和 tauri.conf.json。</td><td>opt-level 为 z，LTO 和 strip 开启，codegen-units 为 1，panic 为 abort。Windows 目标为 NSIS、当前用户安装。</td><td><select aria-label="构建配置结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="构建配置备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>2. 便携版构建</td><td>执行第一段，记录工具链版本、首次和重编耗时。</td><td>两次退出码均为 0，release 下有 postmark.exe 和 resources/app/index.html。若原目录有缓存，首次耗时注明“增量”。</td><td><select aria-label="便携版构建结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="便携版构建备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>3. 发布目录</td><td>运行产物检查，展开 resources/app 及 node_modules。</td><td>仅有静态页面、元数据、地图、参考库和两个浏览器库。无 node.exe、旧服务 JS、SheetJS、iconv-lite、用户库或图片。</td><td><select aria-label="发布目录结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="发布目录备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>4. 体积记录</td><td>执行第三段，将 CSV 路径、EXE、资源、便携总量、安装包大小填到备注。</td><td>分项之和等于便携总量。相对旧版变化可复算。安装包单列，无旧基线时不计算降幅。</td><td><select aria-label="体积记录结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="体积记录备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>5. NSIS 安装</td><td>在独立 Windows 账户或测试机执行第二段生成的安装包，选择中文安装。</td><td>安装完成，快捷方式可打开程序。安装位置资源齐全，无 Node 运行时。安装器及应用版本与 package.json 一致。</td><td><select aria-label="NSIS 安装结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="NSIS 安装备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>6. WebView2</td><td>在已装 WebView2 且未装 Node 的测试机分别启动便携版和安装版，查看任务管理器。</td><td>首页正常，存在 WebView2 进程。程序进程树无 node.exe。若另有缺少 WebView2 的测试环境，记录安装器提示及补装结果。</td><td><select aria-label="WebView2结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="WebView2备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>7. 默认路径</td><td>用独立测试环境，取消 POSTMARK_DATA_DIR 后分别运行便携版、安装版。</td><td>可写便携版使用 exe 同级 data。安装版或目录不可写时使用 %LOCALAPPDATA%\com.postmark.system\data。resources 保持只读。</td><td><select aria-label="默认路径结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="默认路径备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="group"><th colspan="5">R10　启动、存储与基础接口</th></tr>
+<tr class="item"><td>8. 关于 · 04</td><td>执行第四段，核对版本、平台、运行方式和路径。</td><td>显示 Rust 内嵌服务。数据、数据库、图片及导出路径都归属本次隔离库。未更新前版本为 1.1.2。</td><td><select aria-label="关于 · 04结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="关于 · 04备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>9. 启动与退出</td><td>重复启动，同一会话观察窗口数。退出后检查端口，再重新打开。</td><td>仅一扇主窗口，监听 127.0.0.1:19876。退出释放端口，重开正常。</td><td><select aria-label="启动与退出结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="启动与退出备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>10. 端口冲突</td><td>完整退出后，用独立测试进程暂占 19876，再启动程序，最后释放端口。</td><td>出现端口冲突说明，未切换端口、未连接占用者或终止其他进程。释放后可正常启动。</td><td><select aria-label="端口冲突结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="端口冲突备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>11. 首次启动 · 07/08/11</td><td>准备全新库及带旧 localStorage 的独立副本各一次。首次打开后检查迁移报告，重启两次。</td><td>结构版本为 1。迁移前后逐表数量及抽样字段一致，旧来源仍保留，重复启动无重复导入。没有旧样本时迁移项记为待测。</td><td><select aria-label="首次启动 · 07/08/11结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="首次启动 · 07/08/11备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>12. 五类记录 · 09/10</td><td>日戳、邮资机戳、收发邮件、国际退信、求戳愿望各新增一条，编辑后重启，执行第五段。</td><td>每表新增数量与页面一致，中文、日期、机构号、前导零和关联关系不丢失。再次启动不重复。</td><td><select aria-label="五类记录 · 09/10结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="五类记录 · 09/10备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>13. 回收站与历史 · 07/09/10</td><td>连续编辑同一日戳 6 次，查看历史并恢复一版。删除该记录，重启后从回收站恢复。</td><td>保留最近 5 版，恢复后字段正确。删除和恢复时主表与回收站数量相应变化，图片仍能查看。</td><td><select aria-label="回收站与历史 · 07/09/10结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="回收站与历史 · 07/09/10备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>14. 事务异常 · 09/10</td><td>仅在副本上对照 R1 构造含非法操作的事务，随后查询同表；访问不存在的表。</td><td>事务整体失败，无部分写入。未知表返回 404。跨站来源不能读取数据库。</td><td><select aria-label="事务异常 · 09/10结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="事务异常 · 09/10备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>15. 首页与统计</td><td>切换主题，新增一条日戳和一封邮件，查看首页、统计、成就与全局搜索，重启。</td><td>记录能搜到，关联统计按实际数量更新，主题和已解锁成就保留。</td><td><select aria-label="首页与统计结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="首页与统计备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>16. 参考库 · 05/06</td><td>检查网点检索、参考库及导出 CSV 列表。</td><td>31 省各有 POST 和 SPB，共 62 份大陆文件。港澳台和历史库另计。导出列表能看到本次 CSV。</td><td><select aria-label="参考库 · 05/06结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="参考库 · 05/06备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>17. 地图缓存 · 01/26</td><td>网点分布页缩放、切换省市，二次打开，再断网查看已缓存区域。</td><td>联网时底图与点位正常，已持久化的地图和坐标可复用。瓦片失败不影响其他页面，越界瓦片返回 400。</td><td><select aria-label="地图缓存 · 01/26结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="地图缓存 · 01/26备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>18. 清空缓存 · 02</td><td>迁移完成并备份后，在数据安全中确认清空缓存，完全退出再启动。</td><td>确认后先写清理标记，下一次启动才执行。缓存可重建，数据库、原图、备份、导出和参考库副本保留。</td><td><select aria-label="清空缓存 · 02结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="清空缓存 · 02备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="group"><th colspan="5">R10　采集、比对与查询</th></tr>
+<tr class="item"><td>19. 大陆采集 · 12–14</td><td>核对 31 省，选天津，分别采集 POST、SPB，再同时采集。切换页面后返回。</td><td>进度和日志可续读，无重复日志。分省计数与 CSV 数据行一致。GBK 中文正常，邮编和详情链接正确。</td><td><select aria-label="大陆采集 · 12–14结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="大陆采集 · 12–14备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>20. 作业互斥及取消 · 13–15</td><td>多省采集中重复提交同类作业，再取消、等待结束并重试。</td><td>重复提交返回 409。可取消阶段最终为 cancelled，停止追加采集；重试可启动新作业。</td><td><select aria-label="作业互斥及取消 · 13–15结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="作业互斥及取消 · 13–15备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>21. 异常与重试 · 13/14</td><td>在测试网络断开连接后发起采集，观察日志，再恢复网络重试。</td><td>出现错误和有限重试，作业可结束或取消。核对失败页和部分结果，缺页时不确认更新。</td><td><select aria-label="异常与重试 · 13/14结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="异常与重试 · 13/14备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>22. 同源对比 · 05/06/13/14</td><td>准备同一批新旧 CSV，包含新增、改名、撤销、地址变化、撤下和重新出现的网点。执行对比，先不确认写库。</td><td>与旧版核对逐类数量和样本。生成文本及智能报告，应用内可预览，持久参考库未被覆盖。已归档撤销项不重复算新增。</td><td><select aria-label="同源对比 · 05/06/13/14结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="同源对比 · 05/06/13/14备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>23. 确认更新 · 13/14</td><td>对同一批数据确认更新，检查 exports/reference，完全重启，再对比一次。</td><td>当前库剔除撤销项，base_old.csv 保留原因和时间，恢复网点移出归档。未采集省份保留，随包 base 未改变。</td><td><select aria-label="确认更新 · 13/14结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="确认更新 · 13/14备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>24. 横向对比 · 13/14</td><td>用相同北京参考库与旧版对照，再切换到采集结果，开启地址补配，重复一次。</td><td>核对匹配、待核、单边、跨区县和同名样本。汇总与明细一致，截断提示正确，完整报告可看，第二次复用地址缓存。</td><td><select aria-label="横向对比 · 13/14结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="横向对比 · 13/14备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>25. 清理过期文件 · 16</td><td>副本中放入同省多日 CSV、今日报告和无关文件。先预览取消，再确认。</td><td>取消无删除。确认只移除列出的旧文件，保留当天、各组最新和无关文件。作业运行中拒绝清理。</td><td><select aria-label="清理过期文件 · 16结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="清理过期文件 · 16备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>26. 港澳台采集 · 17/18/20</td><td>分别勾选香港、澳门、台湾邮局、台湾代办所，抓取后检查日志、行数及 CSV。</td><td>四站结果独立显示，UTF-8 BOM 中文可读。失败或数量异常有提示。台湾总数为邮局与代办所之和。</td><td><select aria-label="港澳台采集 · 17/18/20结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="港澳台采集 · 17/18/20备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>27. 港澳台更新 · 19/20</td><td>第一次取消更新，第二次仅确认成功站点，重启后按局名查询。</td><td>取消保留原参考库。确认只更新成功文件，失败站点不覆盖旧数据。结果不混入大陆比对。</td><td><select aria-label="港澳台更新 · 19/20结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="港澳台更新 · 19/20备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>28. 工具箱 · 机戳查询 · 21</td><td>分别输入有效 UPRINS 和 hzrxsm 链接，再输入非法域名或缺少 code 的链接。</td><td>有效链接与原始票面和旧版解析一致，展示可用字段与图片。非法输入返回 400，上游失败与无法识别有区分。</td><td><select aria-label="工具箱 · 机戳查询 · 21结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="工具箱 · 机戳查询 · 21备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>29. 工具箱 · 机构号 · 22/23</td><td>用已知网点名称查询，再按八位机构号反查。尝试同名跨区网点和无效号码。</td><td>正反查名称、地址和号码一致。歧义时给候选，无效号码不自动回填。限流、无结果和请求失败可区分。</td><td><select aria-label="工具箱 · 机构号 · 22/23结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="工具箱 · 机构号 · 22/23备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>30. 网点详情 · 24/25</td><td>查营业信息，再使用已知邮编、坐标查询主题邮局。</td><td>有数据时核对营业时间和属地。无数据时正确提示。主题邮局结果符合邮编前缀，非法输入不写入记录。</td><td><select aria-label="网点详情 · 24/25结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="网点详情 · 24/25备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="group"><th colspan="5">R10　图片、文件与恢复</th></tr>
+<tr class="item"><td>31. 图片配置与列表 · 34–36/38</td><td>数据安全 → 图片管理。检查根目录、子目录、未归档图片，再执行第五段的图片请求。</td><td>相对路径、大小、时间和数量与磁盘一致。单目录列表限量有效。没有旧目录时返回 empty=true 且移动数为 0。</td><td><select aria-label="图片配置与列表 · 34–36/38结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="图片配置与列表 · 34–36/38备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>32. 日戳录入 · 37/39</td><td>上传中文名称图片，裁剪旋转后保存。尝试同名另存、覆盖，再上传扩展名与内容不符的文件。</td><td>重名可检测，另存不覆盖原图，覆盖后内容更新。无归属时进入 _unfiled，非法文件被拒绝。</td><td><select aria-label="日戳录入 · 37/39结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="日戳录入 · 37/39备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>33. 图片查看 · 35/38</td><td>从日戳详情和图片库打开原图，退出重启后再次查看。</td><td>方向、裁剪结果及清晰度符合预览，记录存相对路径。缺图时页面仍可用。</td><td><select aria-label="图片查看 · 35/38结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="图片查看 · 35/38备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>34. 孤儿图片 · 35/40</td><td>准备两张无引用测试图片，一张挂接到日戳，另一张删除，再重复删除同一路径。</td><td>挂接后退出孤儿列表，关联记录正常。删除仅影响目标，重复删除返回 deleted=false，越界路径被拒绝。</td><td><select aria-label="孤儿图片 · 35/40结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="孤儿图片 · 35/40备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>35. 导出 · 03/R7</td><td>筛选并勾选记录，导出 JSON、CSV、XLSX；同名保存两次，再另存到指定位置。</td><td>范围与勾选一致。默认写入 exports，重名追加序号。中文、前导零、逗号、换行、引号正确，模板含说明页。</td><td><select aria-label="导出 · 03/R7结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="导出 · 03/R7备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>36. 导入 · R7</td><td>用 JSON、旧 XLS 和多工作表 XLSX 导入样本，尝试重复记录、无效文件并重启。</td><td>读取首工作表。按所选策略处理重复数据，失败有原因，合法数据可重读，损坏文件不破坏原记录。</td><td><select aria-label="导入 · R7结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="导入 · R7备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>37. 数据安全 → 数据体检 · 03</td><td>准备重复机构号、机构号前缀与邮编不符、缺盖销日期样本，重新体检，导出 CSV，修正后复查。</td><td>核对实际支持的检查项、问题数量、样本定位与 CSV。单纯体检不会修改业务记录，修正后对应问题消失。</td><td><select aria-label="数据安全 → 数据体检 · 03结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="数据安全 → 数据体检 · 03备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>38. 快照 · 27/28</td><td>非空库手动存六表快照，修改记录后重启检查自动快照；短时间无改动再启动。</td><td>快照可列出且不含原图。数据变化后按规则生成，短时间无变更不重复生成。保留上限仅作用于自动快照文件。</td><td><select aria-label="快照 · 27/28结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="快照 · 27/28备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>39. 完整备份 · 27/29</td><td>创建 ZIP，记录五张业务表、回收站、历史、成就及图片数量，抽查文件内容。</td><td>清单、参考库签名、业务数据与图片齐全。无设置、密钥、缓存、日志和会话。备份文件可以下载。</td><td><select aria-label="完整备份 · 27/29结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="完整备份 · 27/29备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>40. 恢复预览 · 30/32</td><td>分别选择旧版和新版 ZIP 预览后取消，再选择损坏 ZIP。</td><td>清单和计数正确，取消清理暂存，不改正式数据和原图。坏包被拒绝。</td><td><select aria-label="恢复预览 · 30/32结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="恢复预览 · 30/32备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>41. 恢复执行 · 30/31</td><td>在独立副本上分别试合并和覆盖，重名图片分别试跳过和覆盖。再试六表快照恢复。</td><td>恢复前有保护快照。重启后逐表核对数量、关联、历史、成就和图像内容。快照仅恢复数据，不凭空恢复图片。</td><td><select aria-label="恢复执行 · 30/31结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="恢复执行 · 30/31备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>42. 备份清理 · 27/33</td><td>在副本上删除一个快照，再勾选多个删除，刷新列表。</td><td>只删除选中项，失败项有提示，未选中 ZIP 和快照仍在。</td><td><select aria-label="备份清理 · 27/33结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="备份清理 · 27/33备注" rows="3"></textarea><span class="print"></span></td></tr>
+<tr class="item"><td>43. 最终复核</td><td>退出重启，核对数据根、版本、记录数量及新增文件。检查 /data/postmark.db 和跨目录路径。</td><td>应用管理的业务数据均在所选 data 内。随包资源未改写，数据库和越界路径不可下载，端口退出后释放。</td><td><select aria-label="最终复核结果"><option>待测</option><option>通过</option><option>失败</option><option>阻塞</option><option>不适用</option></select></td><td><textarea aria-label="最终复核备注" rows="3"></textarea><span class="print"></span></td></tr></tbody></table>
+<script>
+const rows=[...document.querySelectorAll('.item')],key='postmark-r9-10-v1:'+location.pathname;
+const notice=document.getElementById('notice');
+function update(){
+ const data=rows.map(row=>{
+   const note=row.querySelector('textarea').value;
+   row.querySelector('.print').textContent=note;
+   return [row.querySelector('select').value,note];
+ });
+ document.getElementById('progress').textContent=['待测','通过','失败','阻塞','不适用'].map(s=>s+' '+data.filter(d=>d[0]===s).length).join('　');
+ try{localStorage.setItem(key,JSON.stringify(data))}catch{notice.textContent='本地存储不可用，请及时导出'}
+}
+try{const data=JSON.parse(localStorage.getItem(key)||'[]');rows.forEach((row,i)=>{if(data[i]){row.querySelector('select').value=data[i][0];row.querySelector('textarea').value=data[i][1]}})}catch{}
+document.querySelector('table').addEventListener('input',update);update();
+document.querySelectorAll('.copy').forEach(b=>b.onclick=async()=>{
+ const pre=b.nextElementSibling;
+ try{await navigator.clipboard.writeText(pre.textContent);b.textContent='已复制'}catch{const r=document.createRange();r.selectNodeContents(pre);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='已选中，按 Ctrl+C 复制'}
+});
+document.getElementById('paper').onclick=()=>window.print();
+document.getElementById('save').onclick=()=>{
+ const data=[['页面 / 环节','操作','预期','结果','实际结果 / 备注'],...rows.map(r=>[...Array.from(r.cells).slice(0,3).map(c=>c.textContent),r.querySelector('select').value,r.querySelector('textarea').value])];
+ const quote=v=>'"'+(/^[\s]*[=+@-]/.test(v)?"'":"")+v.replaceAll('"','""')+'"';
+ const blob=new Blob(['\ufeff',data.map(line=>line.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Postmark-R9-R10-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+</script></html>

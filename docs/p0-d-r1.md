@@ -1,6 +1,6 @@
 # P0-D R1 · Node 服务端接口与功能对照清单
 
-基准取自 2026-12-19 工作区的 [server.js](../server.js) 和下列业务模块。按路径模板计 40 项，同一路径的不同方法合并，动态表名和瓦片坐标各算一项。编号用于 R10 对照。本文记录源码行为，未运行服务。R1 保持前端调用、数据目录和运行时代码不变。
+基准取自 2026-12-19 工作区的 [server.js](https://github.com/QWERx29/postmark/blob/95aab50/server.js) 和下列业务模块。按路径模板计 40 项，同一路径的不同方法合并，动态表名和瓦片坐标各算一项。编号用于 R10 对照。本文记录源码行为，未运行服务。R1 保持前端调用、数据目录和运行时代码不变。
 
 ## 读取规则
 
@@ -13,7 +13,7 @@
 
 ## 缓存、导出与应用信息
 
-依据 [data-paths.js](../data-paths.js)、[前端导出](../js/export-utils.js)。01–03 捕获的异常统一转 400，包括文件错误和超限。
+依据 [data-paths.js](https://github.com/QWERx29/postmark/blob/95aab50/data-paths.js)、[前端导出](../js/export-utils.js)。01–03 捕获的异常统一转 400，包括文件错误和超限。
 
 | 编号 | 方法与路径 | 输入与作用 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@
 
 ## SQLite
 
-依据 [db.js](../db.js)、[dbclient.js](../js/dbclient.js)。共用 D/postmark.db，userVersion 为 1。错误体 `{ok:false,error}`。先检查来源，再检查库是否打开（503），再匹配路径和方法。业务表 T 为 records、meters、mails、returns、wishes。回收站表名为 `trash_<T>`。
+依据 [db.js](https://github.com/QWERx29/postmark/blob/95aab50/db.js)、[dbclient.js](../js/dbclient.js)。共用 D/postmark.db，userVersion 为 1。错误体 `{ok:false,error}`。先检查来源，再检查库是否打开（503），再匹配路径和方法。业务表 T 为 records、meters、mails、returns、wishes。回收站表名为 `trash_<T>`。
 
 | 编号 | 方法与路径 | 输入 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 
 ## 大陆采集、对比与清理
 
-依据 [crawler-engine.js](../crawler-engine.js)、[output-clean.js](../output-clean.js)、[js/crawler.js](../js/crawler.js)。两种作业轮询均将 cursor 限在 0 到日志总行数之间，缺省 0。返回增量日志及新的总行数。启动成功只表示创建了作业，异步错误由轮询返回。
+依据 [crawler-engine.js](https://github.com/QWERx29/postmark/blob/95aab50/crawler-engine.js)、[output-clean.js](https://github.com/QWERx29/postmark/blob/95aab50/output-clean.js)、[js/crawler.js](../js/crawler.js)。两种作业轮询均将 cursor 限在 0 到日志总行数之间，缺省 0。返回增量日志及新的总行数。启动成功只表示创建了作业，异步错误由轮询返回。
 
 | 编号 | 方法与路径 | 输入 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 
 ## 港澳台采集
 
-依据 [postal/index.js](../postal/index.js)、[base-updater.js](../postal/base-updater.js)。站点键 hk、mo、tw、agencytw。独立于大陆作业，全组同时只跑一个，保留最近 10 个。
+依据 [postal/index.js](https://github.com/QWERx29/postmark/blob/95aab50/postal/index.js)、[base-updater.js](https://github.com/QWERx29/postmark/blob/95aab50/postal/base-updater.js)。站点键 hk、mo、tw、agencytw。独立于大陆作业，全组同时只跑一个，保留最近 10 个。
 
 | 编号 | 方法与路径 | 输入 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 
 ## 机戳、机构号和地图
 
-依据 [uprins.js](../uprins.js)、[orgcode.js](../orgcode.js) 和 server.js 的 serveOsmTile。21 异常体为 `{ok:false,error}`，22–25 抛错时为 `{ok:false,matched:false,error}`。机构号模块的业务失败通常仍是 HTTP 200，需检查 ok、reason 和对应业务字段。
+依据 [uprins.js](https://github.com/QWERx29/postmark/blob/95aab50/uprins.js)、[orgcode.js](https://github.com/QWERx29/postmark/blob/95aab50/orgcode.js) 和 server.js 的 serveOsmTile。21 异常体为 `{ok:false,error}`，22–25 抛错时为 `{ok:false,matched:false,error}`。机构号模块的业务失败通常仍是 HTTP 200，需检查 ok、reason 和对应业务字段。
 
 | 编号 | 方法与路径 | 输入 | 成功或业务响应 | 错误或 reason |
 | --- | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 
 ## 备份、快照与恢复
 
-依据 [backup.js](../backup.js)、[zip-lite.js](../zip-lite.js)、[js/maintenance.js](../js/maintenance.js)。28、29 的 JSON 上限均为 128 MiB。数据库已打开且完成迁移时由数据库导出，忽略请求内的 tables，否则使用请求表。备份目录为 D/backups，暂存位于 D/cache/tmp/_staging，服务启动时清理残留暂存。
+依据 [backup.js](https://github.com/QWERx29/postmark/blob/95aab50/backup.js)、[zip-lite.js](https://github.com/QWERx29/postmark/blob/95aab50/zip-lite.js)、[js/maintenance.js](../js/maintenance.js)。28、29 的 JSON 上限均为 128 MiB。数据库已打开且完成迁移时由数据库导出，忽略请求内的 tables，否则使用请求表。备份目录为 D/backups，暂存位于 D/cache/tmp/_staging，服务启动时清理残留暂存。
 
 | 编号 | 方法与路径 | 输入与作用 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |
@@ -135,7 +135,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 
 ## 图片
 
-依据 [img-export.js](../img-export.js)、[js/image-upload.js](../js/image-upload.js)。异常体为 `{error,conflict,fileName}`，后两项默认 false、空串。当前只配置 D/images，legacyDir 为空。文件项 F 为 `{name,relPath,size,mtime,source}`，source 为 current 或 legacy，relPath 用正斜杠。列表按 mtime 降序。
+依据 [img-export.js](https://github.com/QWERx29/postmark/blob/95aab50/img-export.js)、[js/image-upload.js](../js/image-upload.js)。异常体为 `{error,conflict,fileName}`，后两项默认 false、空串。当前只配置 D/images，legacyDir 为空。文件项 F 为 `{name,relPath,size,mtime,source}`，source 为 current 或 legacy，relPath 用正斜杠。列表按 mtime 降序。
 
 | 编号 | 方法与路径 | 输入 | 成功响应 | 特有错误 |
 | --- | --- | --- | --- | --- |

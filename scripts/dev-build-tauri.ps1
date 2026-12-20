@@ -46,12 +46,14 @@ Write-Host '============================================================' -Foreg
 Write-Host ' 构建 Tauri 外壳' -ForegroundColor Cyan
 Write-Host '============================================================' -ForegroundColor Cyan
 
-# ---- 1. 暂存资源（node.exe + 应用本体）----
+# ---- 1. 暂存前端和只读参考数据 ----
 if (-not $SkipStage) {
   Write-Host "`n[1/3] 暂存资源..." -ForegroundColor Yellow
   & node (Join-Path $PSScriptRoot 'stage-tauri-resources.js')
   if ($LASTEXITCODE -ne 0) { Write-Error '资源暂存失败' }
 } else {
+  & node (Join-Path $PSScriptRoot 'stage-tauri-resources.js') --check
+  if ($LASTEXITCODE -ne 0) { Write-Error '暂存资源缺失或版本过旧' }
   Write-Host "`n[1/3] 跳过资源暂存（-SkipStage）" -ForegroundColor DarkGray
 }
 
@@ -98,7 +100,8 @@ try {
     $mb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
     Write-Host "`n构建成功: $exe ($mb MB)" -ForegroundColor Green
     $releaseDir = Split-Path -Parent $exe
-    Copy-Item -LiteralPath (Join-Path $SrcTauri 'resources') -Destination $releaseDir -Recurse -Force
+    & node (Join-Path $PSScriptRoot 'stage-tauri-resources.js') --release
+    if ($LASTEXITCODE -ne 0) { Write-Error '同步资源失败' }
     Write-Host "已同步运行资源到 $releaseDir\resources"
   }
 } finally {

@@ -36,7 +36,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const Server = require('../server');
+const Server = require('./lib/rust-test');
 
 const ROOT = path.join(__dirname, '..');
 const DEBUG_PORT_A = 9341;
@@ -411,7 +411,7 @@ async function main() {
     });
     results.push(b);
   } finally {
-    try { started.server.close(); } catch (e) { /* ignore */ }
+    try { await Server.stop(started.server); } catch (e) { /* ignore */ }
   }
 
   console.log('\n=========== 汇总 ===========');

@@ -19,7 +19,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const Server = require(path.join(ROOT, 'server.js'));
+const Server = require('./lib/rust-test');
 const BrowserTest = require(path.join(__dirname, '_lib', 'browser-test.js'));
 const iconv = require(path.join(ROOT, 'node_modules', 'iconv-lite'));
 
@@ -997,8 +997,8 @@ async function main() {
   process.env.POSTMARK_OUTPUT_DIR = path.join(tmpRoot, 'output');
   process.env.POSTMARK_IMAGES_DIR = path.join(tmpRoot, 'images');
 
-  // 直接服务真实项目根：临时页面在根目录，相对路径与真实入口页一致
-  const started = await Server.start({ root: ROOT, port: 0 });
+  // 复制前端资源和临时测试页：临时页面在根目录，相对路径与真实入口页一致
+  const started = await Server.start({ fixture: smokePage, dataDir: tmpRoot, port: 0 });
   const { url, marker } = BrowserTest.withResultMarker(
     `http://127.0.0.1:${started.port}/${encodeURIComponent(path.basename(smokePage))}`);
   console.log(`\n浏览器: ${exe}`);

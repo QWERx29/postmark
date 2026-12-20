@@ -89,7 +89,7 @@ async function fetchOne(url) {
 async function main() {
   const date = /^\d{8}$/.test(process.argv[2] || '') ? process.argv[2] : '20260929';
   const srcPath = path.join(OUT_DIR, `cross_diff_rows_${date}.json`);
-  if (!fs.existsSync(srcPath)) throw new Error(`找不到 ${srcPath}，请先跑 export-cross-diff-rows.js`);
+  if (!fs.existsSync(srcPath)) throw new Error(`找不到 ${srcPath}，请从对照版本 95aab50 的 export-cross-diff-rows.js 生成输入文件`);
 
   const data = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
   const wanted = data.rows.filter(r =>

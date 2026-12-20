@@ -39,7 +39,6 @@ const AboutPage = (function () {
     setText('about-app-version', version || '—');
     setText('about-desc', info.description || '本地集邮记录管理。');
     setText('about-runtime', runtimeLabel());
-    setText('about-node', info.node || '—');
     setText('about-platform', `${platformLabel(info.platform)} · ${info.arch || '—'}`);
 
     const paths = info.paths || {};

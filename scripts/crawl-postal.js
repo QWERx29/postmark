@@ -1,28 +1,23 @@
 #!/usr/bin/env node
-/**
- * 港澳台网点采集 CLI
- * =================================
- * 用法：
- *   node scripts/crawl-postal.js
- *   node scripts/crawl-postal.js --only=hk,mo
- *   node scripts/crawl-postal.js --dry-run
- *   node scripts/crawl-postal.js --output-dir=./output --delay=0.5
- *   node scripts/crawl-postal.js --date=20261102
- *
- * 参数：
- *   --only=hk,mo,tw,agencytw   只跑指定站点
- *   --output-dir=<dir>         输出目录（默认项目 data/exports/）
- *   --delay=<秒>               请求间隔（默认 0.4）
- *   --timeout=<秒>             单次请求超时（默认 30）
- *   --attempts=<n>             最大尝试次数（默认 3）
- *   --dry-run                  只采集校验，不写 CSV
- *   --date=YYYYMMDD            指定批次日期（默认当天）
- *   --help                     显示帮助
- */
-
 'use strict';
+// 通过运行中的桌面版提交作业，产出目录和批次日期由 Rust 服务确定。
+const { request } = require('./lib/desktop-api');
 
-const { runAll } = require('../postal');
+async function runAll(args) {
+  const { jobId } = await request('/api/postal/crawl/start', args);
+  let cursor = 0;
+  for (;;) {
+    const job = await request('/api/postal/crawl/status?job=' + encodeURIComponent(jobId) + '&cursor=' + cursor);
+    for (const line of job.logs) console.log(line);
+    if (job.state !== 'running') {
+      if (job.error) console.error(job.error);
+      if (job.outputDir) console.log(job.outputDir);
+      return { ok: job.state === 'done' };
+    }
+    cursor = job.cursor;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+}
 
 function printHelp() {
   console.log(`港澳台网点采集
@@ -32,12 +27,10 @@ function printHelp() {
 
 选项:
   --only=hk,mo,tw,agencytw   只跑指定站点
-  --output-dir=<dir>         输出目录（默认项目 data/exports/）
   --delay=<秒>               请求间隔（默认 0.4）
   --timeout=<秒>             单次请求超时（默认 30）
   --attempts=<n>             最大尝试次数（默认 3）
   --dry-run                  只采集校验，不写 CSV
-  --date=YYYYMMDD            指定批次日期（默认当天）
   --help                     显示帮助
 
 输出:
@@ -47,7 +40,7 @@ function printHelp() {
   data/exports/agencytw-YYYYMMDD.csv  邮递区号,局名,地址,管辖邮局
 
 说明:
-  CLI 只写 data/exports/；base 更新确认仅在应用内抓取结束后弹出。
+  请先打开桌面版，CLI 仅发起采集；base 更新确认仅在应用内抓取结束后弹出。
 `);
 }
 
@@ -69,11 +62,9 @@ function parseArgs(argv) {
     const key = m[1];
     const value = m[2];
     if (key === 'only') args.only = value;
-    else if (key === 'output-dir') args.outputDir = value;
-    else if (key === 'delay') args.delayMs = Math.max(0, Number(value) * 1000);
-    else if (key === 'timeout') args.timeoutMs = Math.max(1000, Number(value) * 1000);
-    else if (key === 'attempts') args.maxAttempts = Math.max(1, parseInt(value, 10) || 3);
-    else if (key === 'date') args.date = value;
+    else if (key === 'delay') args.delay = Math.max(0, Number(value));
+    else if (key === 'timeout') args.timeout = Math.max(1, Number(value));
+    else if (key === 'attempts') args.attempts = Math.max(1, parseInt(value, 10) || 3);
     else throw new Error(`未知参数: --${key}`);
   }
   return args;

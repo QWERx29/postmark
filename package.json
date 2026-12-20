@@ -8,18 +8,19 @@
     "doctor": "node doctor.js",
     "geo:cities": "node scripts/fetch-city-geo.js",
     "clean:temp": "node scripts/safe-clean.js",
-    "start:server": "node server.js",
-    "prestart:server": "node doctor.js --preflight",
     "migrate:webview2": "node scripts/migrate-to-chrome.js --preset=webview2",
     "stage:tauri": "node scripts/stage-tauri-resources.js",
     "build:tauri": "pwsh -File scripts/dev-build-tauri.ps1",
-    "crawl:postal": "node scripts/crawl-postal.js"
+    "crawl:postal": "node scripts/crawl-postal.js",
+    "test:rust": "node scripts/test-rust.js"
   },
   "author": "QWERx29",
   "license": "MIT",
   "dependencies": {
     "echarts": "^5.5.0",
-    "iconv-lite": "^0.7.3",
     "jsbarcode": "^3.11.6"
+  },
+  "devDependencies": {
+    "iconv-lite": "^0.7.3"
   }
 }

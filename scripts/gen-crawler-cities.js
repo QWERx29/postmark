@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 生成 crawler-cities.js —— 区县名 → 市名 的省级反查表
+ * 生成 Rust 内嵌的 cities.json —— 区县名 → 市名 的省级反查表
  * ==================================================
  * 数据源: js/data.js 的 PROVINCE_DATA（省→市）与 DISTRICT_MAP（市→区县）
  * 逻辑等价于 js/postodb.js 的 _buildDistrictCityLookup，但按省作用域预计算，
@@ -20,7 +20,7 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_JS = path.join(ROOT, 'js', 'data.js');
-const OUT_JS = path.join(ROOT, 'crawler-cities.js');
+const OUT_JSON = path.join(ROOT, 'src-tauri', 'src', 'files', 'crawl', 'cities.json');
 
 // 直辖市名单 —— 与 data.js 的 MUNICIPALITIES 保持一致
 const MUNICIPALITIES = ['北京市', '天津市', '上海市', '重庆市'];
@@ -79,59 +79,9 @@ function main() {
   const data = loadDataJs();
   const { table, provinceCount, entryCount } = buildCityByDistrict(data);
 
-  const lines = [];
-  lines.push('/**');
-  lines.push(' * 区县名 → 市名 反查表（按省作用域预计算）');
-  lines.push(' * ================================================');
-  lines.push(' * 自动生成，请勿手工编辑 —— 数据源为 js/data.js 的');
-  lines.push(' * PROVINCE_DATA 与 DISTRICT_MAP。地名数据变更后运行:');
-  lines.push(' *   node scripts/gen-crawler-cities.js');
-  lines.push(` * 生成时间: ${new Date().toISOString().slice(0, 10)}`);
-  lines.push(` * 覆盖 ${provinceCount} 个省级行政区，共 ${entryCount} 条区县映射。`);
-  lines.push(' */');
-  lines.push('');
-  lines.push("'use strict';");
-  lines.push('');
-  lines.push('const CITY_BY_DISTRICT = {');
-  for (const [provinceName, lookup] of Object.entries(table)) {
-    lines.push(`  ${JSON.stringify(provinceName)}: {`);
-    for (const [dist, city] of Object.entries(lookup)) {
-      lines.push(`    ${JSON.stringify(dist)}: ${JSON.stringify(city)},`);
-    }
-    lines.push('  },');
-  }
-  lines.push('};');
-  lines.push('');
-  lines.push('// 区县名的常见后缀，用于精确匹配失败后的降级尝试');
-  lines.push("const _SUFFIX_RE = /[市县区]$/;");
-  lines.push('');
-  lines.push('/**');
-  lines.push(' * 依省作用域反查区县名对应的市名。');
-  lines.push(' * @param {string} provinceFullName 省级全名，如「河北省」（空则无法限定作用域，直接返回空）');
-  lines.push(' * @param {string} districtName     区县名，如「长安区」');
-  lines.push(' * @returns {string} 市名，如「石家庄市」；未命中返回空字符串');
-  lines.push(' */');
-  lines.push('function cityByDistrict(provinceFullName, districtName) {');
-  lines.push('  if (!provinceFullName || !districtName) return \'\';');
-  lines.push('  const lookup = CITY_BY_DISTRICT[provinceFullName];');
-  lines.push('  if (!lookup) return \'\';');
-  lines.push('');
-  lines.push('  // 阶段1: 精确匹配');
-  lines.push('  if (lookup[districtName]) return lookup[districtName];');
-  lines.push('');
-  lines.push('  // 阶段2: 去掉「市/县/区」后缀后重试（如「东城区」↔「东城」）');
-  lines.push('  const stripped = districtName.replace(_SUFFIX_RE, \'\');');
-  lines.push('  if (stripped && stripped !== districtName && lookup[stripped]) return lookup[stripped];');
-  lines.push('');
-  lines.push('  return \'\';');
-  lines.push('}');
-  lines.push('');
-  lines.push('module.exports = { cityByDistrict, CITY_BY_DISTRICT };');
-  lines.push('');
-
-  fs.writeFileSync(OUT_JS, lines.join('\n'), 'utf8');
-  const size = fs.statSync(OUT_JS).size;
-  console.log(`已生成 ${path.relative(ROOT, OUT_JS)}`);
+  fs.writeFileSync(OUT_JSON, JSON.stringify(table, null, 2) + '\n', 'utf8');
+  const size = fs.statSync(OUT_JSON).size;
+  console.log(`已生成 ${path.relative(ROOT, OUT_JSON)}`);
   console.log(`  省级行政区: ${provinceCount} 个`);
   console.log(`  区县映射  : ${entryCount} 条`);
   console.log(`  文件大小  : ${(size / 1024).toFixed(1)} KB`);
@@ -144,7 +94,8 @@ function main() {
     ['河北省', '长安区', '石家庄市'],
     ['陕西省', '长安区', '西安市'],
   ];
-  const { cityByDistrict } = require(OUT_JS);
+  const generated = JSON.parse(fs.readFileSync(OUT_JSON, 'utf8'));
+  const cityByDistrict = (prov, dist) => generated[prov]?.[dist];
   console.log('  抽样自检:');
   let bad = 0;
   for (const [prov, dist, want] of checks) {

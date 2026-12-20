@@ -28,7 +28,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const Server = require(path.join(ROOT, 'server.js'));
+const Server = require('./lib/rust-test');
 const BrowserTest = require(path.join(__dirname, '_lib', 'browser-test.js'));
 
 // ============================================================
@@ -1007,7 +1007,7 @@ async function main() {
   console.log(`\n浏览器: ${exe}`);
   writeFixture();
 
-  const started = await Server.start({ root: ROOT, port: 0 });
+  const started = await Server.start({ fixture: FIXTURE_REL, port: 0 });
   const { url, marker } = BrowserTest.withResultMarker(
     `http://127.0.0.1:${started.port}/${FIXTURE_REL}`
   );

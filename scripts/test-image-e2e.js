@@ -31,7 +31,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const Server = require(path.join(ROOT, 'server.js'));
+const Server = require('./lib/rust-test');
 const BrowserTest = require(path.join(__dirname, '_lib', 'browser-test.js'));
 
 const FIXTURE_REL = 'scripts/_tmp_image-e2e.html';
@@ -934,7 +934,7 @@ async function main() {
   console.log(`图片目录: ${process.env.POSTMARK_IMAGES_DIR}`);
   writeFixture();
 
-  const started = await Server.start({ root: ROOT, port: 0 });
+  const started = await Server.start({ fixture: FIXTURE_REL, dataDir: tmpRoot, port: 0 });
   const { url, marker } = BrowserTest.withResultMarker(
     `http://127.0.0.1:${started.port}/${FIXTURE_REL}`
   );

@@ -34,7 +34,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const OrgCode = require(path.join(ROOT, 'orgcode.js'));
+const OrgCode = require('./lib/desktop-api');
 
 // ==================== 参数 ====================
 
@@ -185,8 +185,7 @@ async function lookupOnce(rec) {
       city: rec.city || '',
       district: rec.district || '',
       name: rec.postOffice || '',
-    },
-    { root: ROOT }
+    }
   );
 }
 

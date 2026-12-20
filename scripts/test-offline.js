@@ -6,7 +6,7 @@
  *   npm test
  *   npm run test:offline
  *   node scripts/test-offline.js                # 跑全部离线用例
- *   node scripts/test-offline.js test-server    # 只跑名字包含 test-server 的用例
+ *   node scripts/test-offline.js test-rust    # 只跑名字包含 test-rust 的用例
  *   node scripts/test-offline.js --list         # 只列清单
  *
  * 只包含不联网、不依赖 Electron 的用例。带浏览器的（test-image-core /
@@ -22,19 +22,13 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 
 const TESTS = [
-  ['smoke-crawler.js', '爬虫引擎冒烟（解析 / GBK / 对比 / 回写 / base_old）'],
-  ['test-crawler-concurrency.js', '邮管局省份并发与取消'],
-  ['test-compare-base-old.js', '对比逻辑与 base_old 归档'],
-  ['test-intelligent-compare.js', '智能判别子系统'],
-  ['test-server.js', 'server.js 回归（静态路由 / 路径穿越 / 图片接口）'],
-  ['test-server-routes.js', '主进程 HTTP 路由'],
+  ['test-rust.js', 'Rust 服务生命周期、数据库与文件接口'],
   ['test-report-modal.js', '报告弹窗渲染与日志折叠'],
   ['test-poref-idb.js', 'PO 参考库 IndexedDB 化'],
   ['test-stats-panel.js', '首页统计面板'],
   ['test-wishstore.js', '愿望清单数据层（关联 / 匹配 / 统计）'],
   ['test-record-history.js', '记录编辑历史（快照 / 恢复 / 清理）'],
   ['test-image-export.js', '图片落盘接口'],
-  ['test-postal-crawl.js', '港澳台采集器纯函数'],
 ];
 
 const args = process.argv.slice(2);

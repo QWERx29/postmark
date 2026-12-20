@@ -3,7 +3,7 @@
 面向集邮者的日戳（邮戳）收藏管理桌面应用，同时内置一套全国邮政网点数据的抓取与比对工具链。
 
 应用基于 **Tauri 2**，在主进程内运行 Rust HTTP 服务，固定监听 `127.0.0.1:19876`。
-**R5 已验收，R6 和 R7 待验收**。在线采集、网点比对、机戳与机构号查询、地图瓦片代理、备份恢复、图片管理和文件转换均由 Rust 服务处理。日常管理藏品请先关闭新版，再使用原有旧版程序及其配套资源。
+**P0-D 的 R1–R10 已全部验收通过。** 在线采集、网点比对、机戳与机构号查询、地图瓦片代理、备份恢复、图片管理和文件转换均由 Rust 服务处理。旧版专用模块及回归工具见 [R8 前对照版本 95aab50](https://github.com/QWERx29/postmark/tree/95aab50)。
 应用只监听回环地址。采集、网点及机戳查询、地图瓦片、17TRACK 查询组件等功能按需联网。
 
 ---
@@ -26,16 +26,16 @@
 | 工具箱 | 首页按工具列出入口，**每页一个工具**：机构号查询（按网点名称查机构号，所属地可选省 / 市 / 县或「XX分公司」；按机构号查网点，含负责人、联系人、分公司、营业时间与门头照片；按邮编遍历 00~99 列出机构，邮编支持 `*` 与 `[0-2]` 模糊位）、信函条码校验与生成、条码展示、随机网点（可勾选排除已收集 / 愿望清单网点）、机戳查询 |
 | 机戳查询 | 通过二维码链接解析机戳信息。支持 `s.uprins.com` 与 `m.hzrxsm.com` 两种链接：前者由服务端取得跳转页面后自动拆分，解析结果统一显示为：邮资机编号 / 邮资机表头 / 当前总过戳数 / 验证码 / 宣传戳编号（原始扫描页中的旧名称保持不变）；原始内容支持斜杠分隔（`TFJ004/闽 AA39/...`）和「标签：值」两种格式，**宣传戳编号可为空**，当前总过戳数会去除前导零，中间链接带打印参数（`03_XJS...`）时还会解析打印日期 / 打印金额（不足100分写分，满100分写元）/ 当前图案过戳数（件）。`m.hzrxsm.com` 链接会复刻页面 JS 的 `code` 解析，直接请求其 8005 查询接口，不依赖页面里的 `FmAuth` 请求头，返回接口原始 JSON（页面以「概要 + 字段×数据列」表展示）、机戳字段和图片（接口原图，不叠加页面文字）。宣传图模式（`/?code=`）走 `GetBackImage`，新型 `Re` 码和旧 `M` 码都保留原有字段，并补充流水号 / 宣传图名称 / 面额；面额不足 100 分写「N分」，满 100 分写「N.NN元」。普通模式（`/c/?code=`）走 `GetAntiFake`，按 `Re` 底图编号取 `FT0001` 记录，无宣传图：宣传图名称固定「无」，流水号和面额暂为空，未知字段不解析。若链接返回图片，会以 750px 宽居中显示在原始扫描内容下方（data URL，不落盘、不缓存）。未识别为机戳格式时回退显示原始内容；只有图片时直接显示图片 |
 | 网点检索 | 在 `base` 参考库中按行政区划 / 来源 / 关键字检索网点（含 `base_old` 历史归档，带「历史」徽标）。**单击「网点名称」弹出该网点的详细信息**：地址、开办业务、邮管局详情链接、历史归档原因与时间，以及与它匹配的收集记录（机构号 / 盖销日期 / 戳号）。详情弹窗底部「录入日戳」可直接用该网点的省 / 市 / 县 / 名称 / 邮编预填新建表单 |
-| 港澳台网点 | 侧边栏「网点参考 · 港澳台网点」下的「网点查询」与「数据抓取」（父项默认折叠）。查询支持香港 / 澳门 / 台湾、邮局 / 代办所、关键字过滤，局名已收集标绿，详情弹窗复用网点检索；抓取在服务端运行 `postal/` 四站采集，日志回传页面，完成后自动刷新查询与首页总数，并询问是否把结果写入 `base/*+base.csv`。台湾总数 = 邮局 + 代办所 |
+| 港澳台网点 | 侧边栏「网点参考 · 港澳台网点」下的「网点查询」与「数据抓取」（父项默认折叠）。查询支持香港 / 澳门 / 台湾、邮局 / 代办所、关键字过滤，局名已收集标绿，详情弹窗复用网点检索；抓取在服务端运行 `crawl/postal.rs` 四站采集，日志回传页面，完成后自动刷新查询与首页总数，并询问是否把结果写入 `base/*+base.csv`。台湾总数 = 邮局 + 代办所 |
 | 邮戳图片 | 侧边栏「收藏记录 · 邮戳图片」：把日戳记录与邮资机戳记录里的图片（`photos`）摊平成照片画廊，可缩略浏览、按省份筛选、按关键字搜索、按日期 / 网点名 / 录入时间排序；日戳与邮资机戳图片**高度相同**，宽度按比例展开（日戳 1:1、邮资机戳 5:2），图片背景为白色，文字说明放在图片下方的独立区域；图片左上角按需贴状态标签（已撤销 / 假邮局 / 已停用，可同时出现），详情里另列「邮戳状态」；单击任一展示区打开大图与记录详情，← / → 逐张翻阅，并可直接「编辑记录」 |
 | 国际退信 | 独立于「待发 / 在途 / 妥收」的一张表（侧边栏「邮件与求戳 · 国际退信」），记录一件寄往境外的邮件被退回直至收回的全过程：寄达国家（地区）中文名 / 英文名 / 二字代码（同源 `js/countries.js`，选候选或填代码自动补齐三项）、寄出方式（航空 / SAL / 水陆路）、邮件号码（13 位）、寄出 / 寄达 / 返回 / 收回 四个时间、境外接收 / 出口互换局、邮路信息（可增删途经点，相邻两点之间可填运送信息）、备注。邮路与备注不占列，单击「寄达国家（地区）」单元格弹窗查看；详情里有**四段时间轴**与**邮路示意**（节点 + 运送信息，按填写顺序），列表可按要素升降序排序，支持 JSON / Excel 导出与 JSON 导入 |
 | 备注 Markdown | 日戳、邮资机戳、国际退信等记录的备注支持 Markdown 语法（粗体 / 斜体 / 删除线 / 行内代码 / 链接 / 列表 / 引用 / 代码块 / 分隔线）；录入与编辑时备注框下方提供实时预览，日戳 / 邮资机戳 / 国际退信详情与画廊按渲染结果显示；邮资机戳列表不占备注列，完整备注在详情弹窗查看；备注原文仍按 Markdown 源码保存，CSV / Excel / JSON 导出不受影响 |
 | 邮件查询 | 「邮件管理 · 查询」嵌入 17TRACK 官方 `externalcall.js` 组件，输入运单号即查（**需联网**，组件在首次进入该页时懒加载）。新增邮件默认种类为**平信**；待发 / 在途 / 妥收列表里只有**挂号信**显示行内「查询」；平信无法查询，号码仅用于统计。批量查询也只处理当前列表里的挂号信号码。查询页可手动把来源邮件回写为「妥收」。列表对待发超过 7 天、在途超过 30 天的邮件标「超期 N 天」，可一键只看超期 |
 | 日戳图片 | 录入表单内直接上传图片：EXIF 方向自动纠正、命名规范化、上传后立即保存到统一目录（不再进入裁剪 / 增强编辑器）；支持 Ctrl+V 粘贴截图、拖动缩略图调整顺序 |
-| 数据安全 | 侧边栏底部「数据安全」，三个页签：**备份与恢复**（六表 + 全部图片 + base 签名 + 版本号打成一个 zip；六表含日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态；恢复前校验格式与版本，可选合并 / 覆盖；启动自动把六表快照到 `data/backups/`，保留最近 N 份，快照可单条删除或勾选批量删除）、**图片管理**（引用统计、孤儿图片清理、挂接到记录、旧目录启动时自动复制）、**回收站**（删除的日戳记录保留 30 天，可恢复） |
+| 数据安全 | 侧边栏底部「数据安全」，三个页签：**备份与恢复**（六表 + 全部图片 + base 签名 + 版本号打成一个 zip；六表含日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态；恢复前校验格式与版本，可选合并 / 覆盖；启动自动把六表快照到 `data/backups/`，保留最近 N 份，快照可单条删除或勾选批量删除）、**图片管理**（引用统计、孤儿图片清理、挂接到记录、未归档图片管理）、**回收站**（删除的日戳记录保留 30 天，可恢复） |
 | 数据导入导出 | 「全部记录」工具栏的**导入 / 导出**一个按钮打开弹窗：导出 Excel / CSV / JSON，导入 JSON / Excel，下载 Excel 导入模板。导出范围跟随列表——勾选了记录只导出勾选的，否则导出当前筛选结果（没有筛选就是全部）；导入按 id 与机构号判重，可选跳过 / 覆盖 / 作为新记录 |
 | 录入效率 | 保存并继续（只保留省 / 市 / 日期，区/县回到「请选择」，网点名称、邮编、机构号清空）、同网点识别与追加戳号、草稿自动保存、Ctrl+S 保存 / Ctrl+V 粘贴截图 / Esc 只收起浮层（不关闭录入表单，取消或保存才关闭）、复制上一条、最近网点、挂号信邮件号码扫码枪输入与 13 位信函条码即时校验（平信号码只做统计，不校验） |
-| 外观与关于 | 顶栏右侧的图标按钮按「跟随系统 → 浅色 → 深色」循环；侧边栏「关于」页显示版本、运行方式（Tauri / 开发服务）、Node 与平台、数据目录，并可三选一固定外观。深色模式覆盖主要页面、表单、表格、弹窗与 ECharts 图表；切换后图表按新配色重绘 |
+| 外观与关于 | 顶栏右侧的图标按钮按「跟随系统 → 浅色 → 深色」循环；侧边栏「关于」页显示版本、运行方式、内嵌服务与平台、数据目录，并可三选一固定外观。深色模式覆盖主要页面、表单、表格、弹窗与 ECharts 图表；切换后图表按新配色重绘 |
 | 持久化 | 浏览器 `localStorage`（详见 [前端数据存储](#前端数据存储)）；读取带内存缓存，JSON 损坏时保留原始串并提示导出 / 恢复，处理前阻止覆盖 |
 
 ### 图片上传与处理
@@ -55,14 +55,14 @@
 | 记录关联 | 记录只存**相对路径**（`photos: string[]`），缩略图经 `/images/*` 回读 |
 
 关键约束：渲染层没有 Node 权限，
-所以文件系统操作全部落在服务端 `img-export.js`，由 `/api/images/*` 暴露；
+所以文件系统操作全部落在服务端 `src-tauri/src/files/images.rs`，由 `/api/images/*` 暴露；
 渲染层只负责解码与编码。
 
 图片写入 **`data/images/<记录ID>/`**，邮资机戳使用 `meter_<记录ID>/`，未关联的图片先放在 `_unfiled/`。记录中的相对路径保持不变。
 
 ### 数据抓取与比对（主进程引擎）
 
-「数据抓取」页面提供三个作业面板，全部由 `crawler-engine.js` 在主进程中执行，
+「数据抓取」页面提供三个作业面板，全部由 `src-tauri/src/files/crawl/` 在主进程中执行，
 前端通过 HTTP 轮询日志与进度。三个面板**共用页面底部的一份「运行日志」**（始终默认收起，
 作业开始时也不自动展开；标题上显示当前作业与最新一行，需要明细时点标题展开），
 不再每个面板各放一块日志。
@@ -79,7 +79,7 @@
    领取省份任务；每省独占会话、省内分页仍按页串行，`safeGet` 的重试 / 退避 / 取消机制不变。
    未知省份跳过、重复省份去重，进度按实际完成的省份数推进；结果与文件始终按输入顺序输出。
    取消作业时不再分配新省份，在途请求由同一个作业的 `AbortController` 中断。
-2. **对比并更新 base** —— 用内置的 `csv-compare.js`（纯 JS，自动识别 GBK / UTF-8）逐省比对
+2. **对比并更新 base** —— 用内置的 `crawl/diff.rs`（自动识别 GBK / UTF-8）逐省比对
    `output` 与 `base` 的同名文件，生成报告，并算出「更新方案」。对比一跑完就按方案刷新应用内参考库（当前库 + base_old 归档），
    弹窗里给出「确认更新 base」按钮，确认后把方案落到 `base/`；弹窗正文分「更新方案」与「对比报告」两个标签页
    （前者说明确认后 base 会怎么变：归档构成 + 逐文件明细；后者是本次差异明细与报告全文），标签内容按需构建。
@@ -115,7 +115,7 @@
 
 ### 港澳台网点采集（应用内 + CLI）
 
-省级数据之外，`postal/` 模块单独采集四类网点，输出带日期后缀的四份 CSV
+省级数据之外，`crawl/postal.rs` 模块单独采集四类网点，输出带日期后缀的四份 CSV
 （**UTF-8 with BOM、CRLF**，与省级文件的 GBK 不同，便于 Excel 直接打开）：
 
 | 文件 | 字段 | 实际数据来源 |
@@ -139,7 +139,7 @@
   查询数据优先读 `base/{prefix}+base.csv`；base 里还没有对应文件时，退回
   `output` 中最新日期的结果。
 - **数据抓取**：勾选数据源、设置请求间隔 / 超时 / 重试后启动；服务端在
-  `server.js` 内直接调用 `Postal.runAll()`，日志逐行回传页面。离开抓取页后状态轮询
+  `src-tauri/src/files/crawl/postal.rs` 执行采集，日志逐行回传页面。离开抓取页后状态轮询
   仍在后台继续（不中断服务端作业），抓取完成后自动 `PostalStore.reload()`，刷新查询页
   与首页排名表的总数。
 - **更新 base**：每次抓取结束（含部分站点成功）后，页面会询问是否把本次成功写出的
@@ -152,6 +152,8 @@
   `PODatabase`，避免 `base/` 整体 replace 时被清掉；`data.js` 只合并它们的省级计数。
   台湾省总数 = 邮局 1277 + 代办所 371 = **1648**。
 
+命令行采集和机构号维护脚本通过 `127.0.0.1:19876` 调用桌面服务。请先启动桌面版。批次使用当天日期，输出到当前数据根的 `exports/`，旧参数 `--date` 和 `--output-dir` 已移除。
+
 ```bash
 npm run crawl:postal
 # 或
@@ -159,29 +161,21 @@ node scripts/crawl-postal.js
 node scripts/crawl-postal.js --only=hk,mo
 node scripts/crawl-postal.js --dry-run
 node scripts/crawl-postal.js --delay=0.5 --timeout=30 --attempts=3
-node scripts/crawl-postal.js --date=20261102
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `--only=hk,mo,tw,agencytw` | 只跑指定站点 |
-| `--output-dir=<dir>` | 输出目录，默认项目 `data/exports/` |
 | `--delay=<秒>` | 请求间隔，默认 0.4 |
 | `--timeout=<秒>` | 单次请求超时，默认 30 |
 | `--attempts=<n>` | 最大尝试次数，默认 3 |
 | `--dry-run` | 只采集校验，不写文件 |
-| `--date=YYYYMMDD` | 指定批次日期，默认当天 |
 
-CLI 只负责写 `data/exports/`，不会弹出 base 更新确认；需要更新 base 时请在应用内抓取，
-或在确认结果后手工复制为 `base/{prefix}+base.csv`。应用内抓取每次结束都会询问。
+CLI 仅提交采集和显示进度。需要更新参考库时请在应用内发起抓取并确认更新。
 
 实现约定：
 
-- 四个采集器在 `postal/collectors/` 下独立维护，公共的 HTTP、HTML 表格、CSV、
-  校验与日志在 `postal/` 下；入口是 `postal/index.js`，复制到 base 的逻辑在
-  `postal/base-updater.js`。
-- 项目没有安装 `axios` / `cheerio` / `playwright` / `csv-stringify`，本模块**不新增依赖**：
-  HTTP 走 Node 内置 `http/https`，表格用范围很窄的正则解析，CSV 按 RFC 4180 自行转义。
+- 四个采集器共用 Rust 的 HTTP 会话、重试、表格解析、校验与文件写入模块。
 - 香港站点当前走公开 JSON 接口，不需要浏览器；若接口返回 403 会停止重试并保留旧文件，
   不会把 403 当空数据。
 - 澳门页面本身是繁体（`zh-TW`），但接口支持 `culture=zh-CN`，输出取简体版本；
@@ -194,7 +188,7 @@ CLI 只负责写 `data/exports/`，不会弹出 base 更新确认；需要更新
 - 单站失败不影响其它三站；失败时**不写文件**，保留上一次的有效结果。CSV 先写临时文件再
   `rename` 原子替换。Windows 上如果目标 CSV 正被 Excel 占用，替换会失败并保留旧文件，
   关闭 Excel 后重跑即可。
-- 这四份文件与省级 POST/SPB 文件的字段结构不同，`crawler-engine.js` 的 `getFilePrefix`
+- 这四份文件与省级 POST/SPB 文件的字段结构不同，`crawl/compare.rs` 的 `scan`
   已按前缀排除 `posthk-*` / `postmo-*` / `posttw-*` / `agencytw-*` 及
   `base/*+base.csv`，避免被当成大陆前缀参与对比或写入 `base/`。
   它们也不会自动导入 `PODatabase`；应用内由 `PostalStore` 独立读取。
@@ -205,9 +199,13 @@ CLI 只负责写 `data/exports/`，不会弹出 base 更新确认；需要更新
 
 ## 启动与构建
 
-Windows 用户打开 `postmark.exe` 即可，需要 WebView2 Runtime。便携版请把同级的 `resources/` 一起保留。过渡期打包仍复制 Node，当前桌面入口不再启动它。每个 Windows 会话只运行一个窗口，重复启动会退出新进程。关闭主窗口后停止监听。
+Windows 用户打开 `postmark.exe` 即可，需要 WebView2 Runtime。便携版请把同级的 `resources/` 一起保留。桌面版无需安装 Node.js，发布资源只包含页面、前端库和数据文件。每个 Windows 会话只运行一个窗口，重复启动会退出新进程。关闭主窗口后停止监听。
 
 桌面端独占绑定 `127.0.0.1:19876`，保持 WebView 来源稳定。若绑定失败，窗口显示原因及日志路径，不切换端口、不接入已有服务，也不会终止占用进程。可在 PowerShell 运行 `Get-NetTCPConnection -State Listen -LocalPort 19876` 查看 OwningProcess，确认占用者后正常退出相应程序，再重启应用。启动和停服日志写入 `data/app/logs/server.log`，单文件上限 2 MiB，另保留 4 份历史日志。
+
+### R8 资源验收
+
+正常构建后，检查便携目录和安装目录中的 `resources/` 只有 `app/`。其中 `node_modules/` 仅保留 ECharts 和 JsBarcode 两个浏览器文件。关闭开发工具和本地 registry 后直接双击 `postmark.exe`，检查首页、关于页和采集任务，确认没有启动 `node.exe` 子进程。旧版安装目录如有遗留文件，请用独立目录对照新包。
 
 ### R6 和 R7 验收
 
@@ -243,17 +241,20 @@ Rust 服务独占端口后打开当前数据根下的 `postmark.db`。新库按 
 npm ci
 npm run build:tauri             # 便携版，输出到 .rust/target/release/
 npm run build:tauri -- -Bundle  # NSIS 安装包
-npm run start:server            # 仅开发排错，Ctrl+C 停止
+npm run stage:tauri             # 单独重建 src-tauri/resources/app/
 ```
 
-开发服务启动前会运行完整性检查，也可以手动执行：
+开发环境可手动检查项目完整性。
 
 ```bash
 npm run doctor
 ```
+检查覆盖 Rust 入口、资源文件、前端库及 Git 工作区删除记录。开发依赖通过 `npm ci` 安装。
 
-它会检查 `index.html` / `js/` / `css/` / `geo/` / `base/` / 启动链文件、`iconv-lite` 与
-`safer-buffer`、前端库的 `dist` 文件，以及 `git status` 里被删除的已跟踪文件。
+- Node.js 用于静态资源暂存、开发工具和测试脚本。本机 Cargo 配置使用本地 registry 时，开发构建还会通过 Node.js 转发依赖请求。
+- `echarts` 用于图表和地图，`jsbarcode` 用于条码。暂存仅复制这两个库的浏览器发行文件。`tslib` 和 `zrender` 由 ECharts 引入。
+- `iconv-lite` 和间接依赖 `safer-buffer` 仅供开发测试构造和读取 GBK 样本。应用内 CSV 编解码使用 Rust 的 `encoding_rs`。
+- `-SkipStage` 仅复用已清理的暂存区。升级旧工作区后首次构建请正常暂存，防止遗留旧模块。
 
 清理临时文件（默认只预览，确认后加 `--apply`）：
 
@@ -272,7 +273,9 @@ npm run clean:temp -- --apply
 ```
 postmark/
 ├── src-tauri/            # Tauri 外壳、启动错误页、Windows 安装包配置
-├── server.js             # 过渡期 Node HTTP 服务
+│   ├── src/server.rs     # 进程内 HTTP 服务和生命周期
+│   ├── src/db/           # SQLite 数据层、迁移和事务
+│   └── src/files/        # 静态文件、采集、备份、导出和图片
 ├── icon.png              # 应用图标（窗口 / 关于页 / 浏览器标签）
 ├── src-tauri/icons/      # Windows 应用图标
 ├── package.json          # 版本、依赖与打包配置
@@ -323,28 +326,9 @@ postmark/
 │   ├── store.js          #   收藏记录的 SQLite CRUD（内存缓存 + 损坏数据保留）
 │   ├── theme.js          #   浅色 / 深色 / 跟随系统，图表取色
 │   └── tools.js          #   工具箱（首页入口 + 每页一个工具）
-├── crawler-engine.js     # 爬虫引擎（主进程）：爬取 / 对比 / 横向对比
-├── crawler-match.js      # 横向对比匹配引擎（纯函数）
-├── crawler-intelligent.js# 智能判别对比（文本对比之后的语义级分析）
-├── crawler-cities.js     # 区县名 → 市名 省级反查表（自动生成，勿手改）
-├── csv-compare.js        # CSV 文本对比（纯 JS，替代旧的 txt_compare.exe）
-├── postal/               # 港澳台四类网点采集器（应用内作业 + CLI，见「港澳台网点采集」）
-│   ├── index.js          #   入口：runAll / 站点与字段配置
-│   ├── http-client.js    #   内置 http/https 请求 + 重试 / 重定向 / 解码
-│   ├── html-parser.js    #   表格行 / 单元格 / HTML 实体
-│   ├── csv-exporter.js   #   UTF-8 BOM CSV 与原子写入
-│   ├── base-updater.js   #   用户确认后把 output 结果复制到 base/*+base.csv
-│   ├── validators.js     #   必填 / 邮递区号 / 去重 / 数量核验
-│   ├── logger.js         #   控制台 + data/app/logs/postal-crawl-*.log
-│   └── collectors/       #   hk.js / mo.js / tw.js / agencytw.js
-├── img-export.js         # 图片落盘：目录解析 / 命名兜底 / 原子写入 / 删除 / 旧目录迁移
-├── backup.js             # 整包备份与恢复：六表 + 图片打包、自动快照、暂存恢复
-├── zip-lite.js           # 无第三方依赖的 ZIP 读写（STORE / DEFLATE）
-├── uprins.js             # 机戳查询（UPRINS / m.hzrxsm.com 链接解析 + 机戳字段 / 打印参数拆分 + 图片 data URL 提取，服务端）
-├── orgcode.js            # 机构号查询服务端模块（11185 网点接口；前端同名文件在 js/orgcode.js）
+├── scripts/              # 测试、资源暂存和开发工具
 ├── base/                 # 基准数据：31 省 × (POST + SPB) = 62 个 CSV；另有港澳台 +base 文件
-├── data-layout.conf      # Node 和 Tauri 共用的目录布局
-├── data-paths.js         # 数据根、旧目录迁移和缓存清理
+├── data-layout.conf      # Rust 服务与开发工具共用的目录布局
 ├── data/                 # 本机数据，不随包分发
 │   ├── backups/          #   备份包（postmark-backup-*.zip）与自动快照（autosnapshot-*.json）
 │   ├── images/           #   原图和未关联图片
@@ -352,7 +336,6 @@ postmark/
 │   ├── app/              #   日志、会话和运行状态
 │   └── cache/            #   可重建缓存
 ├── geo/                  # 本地 GeoJSON，按行政区划代码命名（全国 + 省级 + 市级）
-├── scripts/              # 测试、回归与代码生成脚本（见下）
 ├── crawler.py            # Python 原版爬虫（历史脚本，详见「Python 工具」）
 ├── uprins.py             # UPRINS 扫码链接解析 Python 原版（历史脚本，含机戳字段 / 打印参数拆分）
 └── webui.py              # Flask + SQLite 的检索界面（历史脚本）
@@ -366,7 +349,7 @@ postmark/
 
 ### 运行数据与迁移
 
-Tauri 便携版默认使用程序旁的 `data/`。NSIS 安装版、调试版及程序目录不可写时使用 `%LOCALAPPDATA%\com.postmark.system\data`。源码直接运行 Node 时默认用项目下的 `data/`。设置环境变量 **`POSTMARK_DATA_DIR`** 可指定独立的数据根，例如 `D:\PostmarkData`，重启后生效。显式指定的目录不可写时启动会报错。切换数据根不会自动搬移已有的 SQLite 库，换盘时请完全退出程序后复制整个数据目录。
+Tauri 便携版默认使用程序旁的 `data/`。NSIS 安装版、调试版及程序目录不可写时使用 `%LOCALAPPDATA%\com.postmark.system\data`。设置环境变量 **`POSTMARK_DATA_DIR`** 可指定独立的数据根，例如 `D:\PostmarkData`，重启后生效。显式指定的目录不可写时启动会报错。切换数据根不会自动搬移已有的 SQLite 库，换盘时请完全退出程序后复制整个数据目录。
 
 | 类别 | 相对数据根的路径 | 内容与处理方式 |
 | --- | --- | --- |
@@ -422,13 +405,13 @@ Tauri 便携版默认使用程序旁的 `data/`。NSIS 安装版、调试版及�
 （POST 行没有开办业务/详情链接，SPB 行没有邮编/地址）；`归档原因` 取
 `名称变化` / `撤销` / `疑似撤下`。读写两端都按**列名**定位，列顺序变化也不会读错。
 
-省份缩写与行政区划代码的对应表定义在 `crawler-engine.js` 的 `PROVINCES`（31 项，不含港澳台）。
+省份缩写和行政区划代码见 `src-tauri/src/files/crawl/provinces.json`。区县反查表为同目录下的 `cities.json`。
 
 ---
 
 ## 内置 HTTP 接口
 
-由 `server.js` 提供，除标注外均为 `GET`：
+由 Tauri 内嵌 Rust 服务提供。文件转换接口见 [R7 增量](docs/p0-d-r1.md)。下表未标明方法时默认使用 GET。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -566,26 +549,20 @@ Tauri 便携版默认使用程序旁的 `data/`。NSIS 安装版、调试版及�
 
 ## 脚本与测试
 
-`scripts/` 下的脚本用于验证 Node 移植版与 Python 原版的行为一致性，以及打包产物的完整性。
+`npm test` 运行 Rust 测试和前端离线用例。Rust 测试目标使用独立临时数据目录。报告弹窗、图片与浏览器用例通过测试目标中的回环服务调用实际 Rust 路由，不启动桌面窗口。浏览器用例需单独运行。
 GUI 窗口无法在无桌面环境中自动化，因此涉及界面的验证改为「纯函数 + DOM 垫片」的方式（见 `test-report-modal.js`）。
-`.github/workflows/offline-tests.yml` 在 push / PR 时用 Windows + Node 22 跑 `npm ci && npm test`（只含离线用例）。
+CI 使用 Windows、Node.js 22 和 Rust。首次构建需要准备 Cargo 依赖。旧 Node 服务专用测试、横向差异导出和 Python 对照脚本的旧版 JS 入口保留在 [95aab50/scripts](https://github.com/QWERx29/postmark/tree/95aab50/scripts)，如需对照请使用该版本的完整源代码。
 
 ```bash
 # 聚合入口（推荐）：按顺序跑下列离线用例，任一项失败即退出非 0
 npm test                               # 等价于 npm run test:offline
-node scripts/test-offline.js           # 只跑指定用例：node scripts/test-offline.js test-server
+node scripts/test-offline.js           # 只跑指定用例：node scripts/test-offline.js test-rust
 node scripts/test-offline.js --list    # 查看清单
 
 # 单条离线测试（不联网、不依赖 Electron）
-node scripts/smoke-crawler.js          # 爬虫引擎冒烟：解析、GBK 读写回环、对比与回写作业、
-                                       # base_old 归档规则、对比产出的参考库快照
-node scripts/test-crawler-concurrency.js  # 邮管局省份并发：参数校验、最大并发、省内分页串行、
-                                          # 结果顺序、POST 串行、取消、去重与 CSV 兼容（桩件模拟网络）
-node scripts/test-compare-base-old.js  # 对比逻辑：base_old 中已有的「撤销」记录不计入新增网点
-node scripts/test-intelligent-compare.js  # 智能判别子系统单测（内联 fixture）
-node scripts/test-server-routes.js     # HTTP 路由（独立端口启动 server.js）
+npm run test:rust                      # Rust 生命周期、数据库和 HTTP 路由
 node scripts/test-report-modal.js      # 报告弹窗渲染与日志折叠（DOM 垫片）
-node scripts/gen-crawler-cities.js     # 由 js/data.js 重新生成 crawler-cities.js
+node scripts/gen-crawler-cities.js     # 从 js/data.js 重新生成 Rust 的 cities.json
 node scripts/recover-localstorage.js   # 从 profile 的 leveldb 导出收藏记录（只读）
 node scripts/test-poref-idb.js         # PO 参考库 IndexedDB 化：全新安装 / 重启水合 /
                                        # 旧版升级搬运 / merge 去重 / 清理路径，并复现旧写法的配额失败
@@ -602,7 +579,6 @@ node scripts/test-image-core.js        # 图片处理核心：EXIF 八向归一�
                                        # （含逐像素比对：预览与两条渲染路径必须一致）
 node scripts/test-image-e2e.js         # 图片编辑器端到端：选图→编辑→保存→存进记录→读回
                                        # （编辑器模块本身仍保留；表单上传已改为直传，不再调用它）
-node scripts/test-postal-crawl.js      # 港澳台采集器纯函数：CSV 转义 / 四站字段映射 / 去重 / 数量核验
 node scripts/crawl-postal.js           # 港澳台四类网点实际采集（联网），详见「港澳台网点采集」
 node scripts/smoke-app-page.js         # 入口页自检：真实 index.html 能否加载全部模块、图片区是否就位
 node scripts/check-fixture.js <测试脚本> FIXTURE_BODY   # 检查测试页面模板的语法（改完测试先跑这个）
@@ -624,29 +600,11 @@ node scripts/check-fixture.js <测试脚本> FIXTURE_BODY   # 检查测试页面
 > PO 参考库自 2026-09-28 起改存 IndexedDB（`<profile>/Default/IndexedDB/`），
 > 不再由这两个脚本导出；它可由 `base/` 目录随时重建。
 
-加 `--net` 可追加联网的真实抓取用例：`smoke-crawler.js`、`test-server-routes.js`。
-
-### 双份回归脚本（Python 基准 + JS 比对）
-
-每一对中，`.py` 用仓库外的真实 Python 版生成基准，`.js` 跑 Node 移植版并逐字段比对：
-
-| 验证对象 | 基准侧 | 比对侧 |
-| --- | --- | --- |
-| SPB 页面解析（正则 vs BeautifulSoup） | `compare-spb-parse.py` | `compare-spb-parse.js` |
-| 横向对比匹配引擎 | `regression-cross-match.py` | `regression-cross-match.js` |
-| 智能判别（手写 fixture 分支） | `regression-intelligent-compare.py` | `regression-intelligent-compare.js` |
-| 智能判别（真实数据规模） | `regression-intelligent-realdiff.py` | `regression-intelligent-realdiff.js` |
-
-> **注意**：生成基准的 Python 侧需要指向仓库外的真实爬虫，通过环境变量指定：
-> `REAL_CRAWLER=E:\Git\Code\Python\barcode_scan\post_spb_crawler`。
-> 本仓库内的 `crawler.py` 是 **2026-06-21 的旧拷贝**，不含智能判别代码，
-> 直接用它跑基准会得到过期结果。
-
 ### 打包验证
 
 ```bash
-node scripts/verify-packaged-artifacts.js [releaseDir]  # 校验打包文件、对比模块与 iconv-lite 完整性
-node scripts/smoke-packaged.js [exeDir]                 # 需先构建并运行 Tauri 便携版
+node scripts/verify-packaged-artifacts.js [releaseDir]  # 校验静态资源并排查残留的 Node 运行时
+node scripts/smoke-packaged.js [exeDir]                 # 会联网。请先运行独立便携测试副本，exports 需为空
 ```
 
 ---
@@ -655,7 +613,7 @@ node scripts/smoke-packaged.js [exeDir]                 # 需先构建并运行 
 
 根目录的 `crawler.py` 与 `webui.py` 是这套系统的 Python 原版，Node 版引擎即由 `crawler.py` 移植而来。
 `uprins.py` 是 UPRINS 扫码链接解析的 Python 原版（同样支持斜杠分隔与「标签：值」两种机戳格式，以及中间链接打印参数），应用内的「工具箱 · 机戳查询」
-由 `uprins.js` 在服务端实现，解析结果统一显示为邮资机编号 / 邮资机表头 / 当前总过戳数 / 验证码 / 宣传戳编号
+由 `crawl/stamp.rs` 在服务端实现，解析结果统一显示为邮资机编号 / 邮资机表头 / 当前总过戳数 / 验证码 / 宣传戳编号
 （原始扫描页中的旧名称保持不变；宣传戳编号可为空，当前总过戳数去除前导零），
 并在中间链接带有打印参数时追加打印日期 / 打印金额 / 当前图案过戳数，
 不再需要本机安装 Python / requests / bs4。图片展示和 `m.hzrxsm.com` 适配仅在应用内实现，Python 原版不输出图片、不支持 hzrxsm 链接。
@@ -667,12 +625,12 @@ python webui.py --port 8092                                        # Flask + SQL
 python uprins.py "https://s.uprins.com/..."                        # 机戳查询（Python 原版）
 ```
 
-与 Node 版相比，`crawler-engine.js` 有几处**有意为之**的差异：
+当前 Rust 采集和对比逻辑与历史 Python 工具的主要区别如下。
 
-- POST 解析的「市」字段弃用地址回溯，改为「抓取的区县名 + 地名表反查」（`crawler-cities.js`），更稳定；
-- 对比后「是否更新 base」的交互式 `input()` 改为界面二次确认后单独调用 `applyBase()`；
+- POST 解析的「市」字段弃用地址回溯，改为「抓取的区县名 + 地名表反查」（`crawl/cities.json`），更稳定；
+- 对比后「是否更新 base」的交互式 `input()` 改为界面二次确认后单独调用 `apply-base` 作业；
 - base 覆盖式更新时，名称变化 / 撤销 / 疑似撤下的记录转进 `base_old.csv` 归档而不是直接丢掉；
-  参考库刷新也从「抓取结束」挪到了「对比」，见 `computeBaseUpdate()`；
+  应用内参考库在生成对比预览后刷新，详见 `src-tauri/src/files/crawl/compare.rs`。
 - SPB 页面改用正则解析，不再依赖 `requests` / `bs4`。
 
 `webui.py` 另有补充说明：它启动时会把 `base/` 下的 CSV 导入本地 SQLite，全程不联网，

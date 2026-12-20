@@ -1816,9 +1816,7 @@ const PostmarkData = {
     const revokedCounts = revoked ? _countRevokedRecords(revoked) : null;
     return PROVINCE_DATA
       .map(p => {
-        let collected = hasRecs
-          ? (provStats[p.name] ? provStats[p.name].collected : 0)
-          : p.collected;
+        let collected = provStats[p.name]?.collected ?? 0;
         if (revokedCounts && revokedCounts[p.name]) {
           collected = Math.max(0, collected - revokedCounts[p.name]);
         }

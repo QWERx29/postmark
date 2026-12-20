@@ -22,12 +22,12 @@ const zlib = require('zlib');
 
 const ROOT = path.join(__dirname, '..');
 
-// ---- 临时目录：必须先于 server.js 的 createPaths() 设好环境变量 ----
+// ---- 临时目录：供 Rust 测试服务使用 ----
 const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'postmark-img-test-'));
 process.env.POSTMARK_OUTPUT_DIR = path.join(TMP_ROOT, 'output');
 process.env.POSTMARK_IMAGES_DIR = path.join(TMP_ROOT, 'images');
 
-const Server = require(path.join(ROOT, 'server.js'));
+const Server = require('./lib/rust-test');
 
 const IMAGES_DIR = process.env.POSTMARK_IMAGES_DIR;
 
@@ -111,7 +111,7 @@ const JPEG_URL = dataUrl(JPEG, 'image/jpeg');
 // ============================================================
 
 async function main() {
-  const started = await Server.start({ root: ROOT, port: 0 });
+  const started = await Server.start({ dataDir: TMP_ROOT, port: 0 });
   const base = `http://127.0.0.1:${started.port}`;
   console.log(`\n服务器测试实例: ${base}`);
   console.log(`图片目录: ${IMAGES_DIR}\n`);

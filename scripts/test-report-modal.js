@@ -26,7 +26,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-const Engine = require(path.join(ROOT, 'crawler-engine.js'));
+const Server = require('./lib/rust-test');
 
 let passed = 0;
 let failed = 0;
@@ -792,12 +792,28 @@ function testIntelligentBlock(Page) {
 // 2. 横向对比弹窗（真实引擎结果）
 // ============================================================
 
-function runCrossOnBase() {
-  return new Promise((resolve, reject) => {
-    const job = Engine.startCrossCompare({ useBase: true, provinces: ['北京'] });
-    if (!job || !job.done) { reject(new Error('startCrossCompare 未返回 job.done')); return; }
-    job.done.then(() => resolve(job)).catch(reject);
-  });
+async function runCrossOnBase() {
+  const { port, server } = await Server.start();
+  const url = 'http://127.0.0.1:' + port + '/api/crawl/';
+  try {
+    const start = await fetch(url + 'start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'cross', useBase: true, provinces: ['北京'] }),
+    });
+    if (!start.ok) throw new Error(await start.text());
+    const { jobId } = await start.json();
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const response = await fetch(url + 'status?job=' + encodeURIComponent(jobId));
+      if (!response.ok) throw new Error(await response.text());
+      const job = await response.json();
+      if (job.state !== 'running') return job;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('北京横向对比超时');
+  } finally {
+    await Server.stop(server);
+  }
 }
 
 async function testCrossModal(Page) {

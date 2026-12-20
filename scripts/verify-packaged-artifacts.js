@@ -1,16 +1,5 @@
 #!/usr/bin/env node
-/**
- * 打包产物校验
- * =============
- * GUI 窗口在无桌面的自动化环境里会被立刻销毁，应用随之退出，无法通过启动
- * exe 来做端到端冒烟。这里改为直接校验打包引入的两处真实风险：
- *
- *   1. 对比已改为纯 JS（csv-compare.js），包里不再需要 txt_compare.exe；
- *   2. iconv-lite 被完整打进 resources/app，其 GBK 编码结果与开发版逐字节一致
- *      （打包漏文件时这里会直接失败）。
- *
- * 用法: node scripts/verify-packaged-artifacts.js [releaseDir]
- */
+/** 静态检查发布资源。用法 node scripts/verify-packaged-artifacts.js [releaseDir] */
 
 'use strict';
 
@@ -29,65 +18,42 @@ function check(label, cond, detail) {
   else { failed++; console.log(`  FAIL ${label}${detail ? '  → ' + detail : ''}`); }
 }
 
-function eq(label, got, want) {
-  check(label, got === want, `期望 ${JSON.stringify(want)}，实际 ${JSON.stringify(got)}`);
-}
-
 async function main() {
   console.log('打包产物校验');
   console.log(`  产物目录: ${RELEASE}`);
 
-  for (const f of ['postmark.exe', 'resources/node/node.exe', 'resources/app/server.js']) {
-    check(f, fs.existsSync(path.join(RELEASE, f)));
-  }
+  const { ASSETS } = require('./stage-tauri-resources');
+  check('桌面程序', fs.existsSync(path.join(RELEASE, 'postmark.exe')));
+  check('资源目录', fs.existsSync(extractDir));
   if (failed) { report(); return; }
-  check('不再要求 txt_compare.exe', !fs.existsSync(path.join(extractDir, 'txt_compare.exe')));
-  check('源码中已没有 txt_compare.exe',
-    !fs.existsSync(path.join(ROOT, 'txt_compare.exe')));
-  check('crawler-engine 已接入 csv-compare.js',
-    fs.readFileSync(path.join(ROOT, 'crawler-engine.js'), 'utf8').includes("require('./csv-compare") &&
-    !fs.readFileSync(path.join(ROOT, 'crawler-engine.js'), 'utf8').includes('txt_compare.exe'));
-  const selfCompare = require(path.join(ROOT, 'csv-compare.js')).compareFiles(
-    path.join(ROOT, 'base', 'postbj+base.csv'),
-    path.join(ROOT, 'base', 'postbj+base.csv')
-  );
-  check('csv-compare.js 可独立比较两份 base CSV',
-    selfCompare.identical === true && selfCompare.text.length > 0);
 
-  // ---- [2] iconv-lite ----
-  console.log('\n[2] iconv-lite 的打包完整性');
-
-  const packedIconv = path.join(extractDir, 'node_modules', 'iconv-lite');
-  check('resources/app 内含 iconv-lite', fs.existsSync(packedIconv), packedIconv);
-  if (fs.existsSync(packedIconv)) {
-    // 真实校验：这个副本必须能 require 起来并正确编码 GBK
-    const packed = require(packedIconv);
-    const dev = require(path.join(ROOT, 'node_modules', 'iconv-lite'));
-
-    const sample = '所属省,所属市,所属县,场所名称\n天津市,天津市,和平区,中国邮政储蓄银行和平区支行\n';
-    const a = packed.encode(sample, 'gbk');
-    const b = dev.encode(sample, 'gbk');
-    check('打包副本的 GBK 编码与开发版逐字节一致', a.equals(b),
-      `${a.length} vs ${b.length} 字节`);
-    eq('GBK 解码可还原中文',
-      packed.decode(a, 'gbk').split('\n')[1], sample.split('\n')[1]);
-
-    // 打包常见的坑：iconv-lite 的编码表以 JSON 形式按需读取，
-    // 漏打 tables/ 时 require 不报错、运行到 GBK 才炸。
-    const tables = path.join(packedIconv, 'encodings', 'tables');
-    check('编码表目录已打包', fs.existsSync(tables), tables);
-    check('GBK 码表已打包', fs.existsSync(path.join(tables, 'cp936.json')));
+  function inspect(dir) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, ent.name);
+      const rel = path.relative(resources, file).split(path.sep).join('/');
+      if (ent.isSymbolicLink()) { check('不允许链接 ' + rel, false); continue; }
+      if (ent.isDirectory()) {
+        if (rel !== 'app' && !ASSETS.some(a => ('app/' + a).startsWith(rel + '/') || rel === 'app/' + a || rel.startsWith('app/' + a + '/'))) {
+          check('资源目录无额外模块 ' + rel, false);
+        }
+        inspect(file);
+        continue;
+      }
+      const allowed = ASSETS.some(a => rel === 'app/' + a || rel.startsWith('app/' + a + '/'));
+      if (!allowed || /\.(exe|dll|node)$/i.test(rel)) check('无运行时或额外文件 ' + rel, false);
+    }
   }
-
-  const packedSafer = path.join(extractDir, 'node_modules', 'safer-buffer');
-  check('resources/app 内含 safer-buffer（iconv-lite 的依赖）', fs.existsSync(packedSafer));
-
-  // ---- [3] 其它运行时文件 ----
-  console.log('\n[3] 应用自身文件');
-  const appFiles = ['server.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
-                    'crawler-intelligent.js', 'csv-compare.js',
-                    'img-export.js', 'uprins.js', 'orgcode.js', 'icon.png',
-                    'data-layout.conf', 'data-paths.js', 'db.js', 'index.html', 'package.json',
+  inspect(resources);
+  for (const asset of ASSETS) {
+    const file = path.join(extractDir, asset);
+    check('已包含 ' + asset, fs.existsSync(file));
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      check('与源码一致 ' + asset, fs.readFileSync(file).equals(fs.readFileSync(path.join(ROOT, asset))));
+    }
+  }
+  check('无旧版运行时', !fs.existsSync(path.join(RELEASE, 'node.exe')) && !fs.existsSync(path.join(resources, 'node')));
+  check('无外部比较器', !fs.existsSync(path.join(extractDir, 'txt_compare.exe')));
+  const appFiles = ['js/export-utils.js', 'js/maintenance.js',
                     'css/style.css', 'css/components.css',
                     'js/crawler.js', 'js/postodb.js', 'js/data.js', 'js/idb.js',
                     'js/theme.js', 'js/about.js', 'js/orgcode.js',
@@ -96,10 +62,6 @@ async function main() {
   for (const f of appFiles) {
     check(`已打包 ${f}`, fs.existsSync(path.join(extractDir, f)));
   }
-  check('已打包 postal/ 港澳台采集模块',
-    fs.existsSync(path.join(extractDir, 'postal', 'index.js')) &&
-    fs.existsSync(path.join(extractDir, 'postal', 'base-updater.js')) &&
-    fs.existsSync(path.join(extractDir, 'postal', 'collectors', 'hk.js')));
   const baseCsv = fs.readdirSync(path.join(extractDir, 'base')).filter((f) => f.endsWith('.csv'));
   check('base CSV 数量不少于 62（港澳台 +base 为可选文件）', baseCsv.length >= 62);
 
@@ -145,11 +107,6 @@ async function main() {
     packedCss.includes('.rm-selector-bar') && packedCss.includes('.rm-selector-detail'),
     '疑似陈旧构建：请重新 npm run build:tauri');
 
-  // 图片功能：三块拼图缺一不可 —— server require 的落盘模块、表单里的图片区、编辑器样式
-  check('打包的 server.js 已接入图片落盘模块',
-    readApp('server.js').includes("require('./img-export") &&
-    readApp('img-export.js').includes('function writeAtomic'),
-    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 index.html 含日戳图片区并引入图片模块',
     packedHtml.includes('f-photo-add') &&
     packedHtml.includes('js/image.js') &&
@@ -160,23 +117,6 @@ async function main() {
     packedCss.includes('.ie-crop-box') && packedCss.includes('.photo-thumb'),
     '疑似陈旧构建：请重新 npm run build:tauri');
 
-  // 机戳查询：server require 的解析模块漏打会在点击「查询」时才炸
-  check('打包的 server.js 已接入机戳查询解析模块',
-    readApp('server.js').includes("require('./uprins") &&
-    readApp('server.js').includes('fields: result.fields') &&
-    readApp('server.js').includes('image: result.image') &&
-    readApp('uprins.js').includes('parseLabeledMachineStamp') &&
-    readApp('uprins.js').includes('parseSlashMachineStamp') &&
-    readApp('uprins.js').includes('parseMachineStampToken') &&
-    readApp('uprins.js').includes('detectImageMime') &&
-    readApp('uprins.js').includes('parseHzrxsmLink') &&
-    readApp('uprins.js').includes('parseHzrxsmPlainCode') &&
-    readApp('uprins.js').includes('buildHzrxsmPlainFields') &&
-    readApp('uprins.js').includes('pickHzrxsmPromo') &&
-    readApp('uprins.js').includes('formatCents') &&
-    readApp('uprins.js').includes('GetBackImage') &&
-    readApp('uprins.js').includes('GetAntiFake'),
-    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的机戳查询页面含图片展示区',
     packedHtml.includes('tool-uprins-image-wrap') &&
     packedHtml.includes('tool-uprins-image') &&
@@ -188,39 +128,13 @@ async function main() {
     readApp('js/tools.js').includes('renderJsonTable'),
     '疑似陈旧构建：请重新 npm run build:tauri');
 
-  // 机构号查询：server require 的查询模块 + 前端封装 + 表单提示缺一不可
-  check('打包的 server.js 已接入机构号查询模块',
-    readApp('server.js').includes("require('./orgcode") &&
-    readApp('server.js').includes("'/api/orgcode/lookup'") &&
-    readApp('orgcode.js').includes('findWddNetPointByLocation'),
-    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 js/orgcode.js 已接入页面',
     packedHtml.includes('js/orgcode.js') &&
     readApp('js/orgcode.js').includes('/api/orgcode/lookup'),
     '疑似陈旧构建：请重新 npm run build:tauri');
 
-  // 引擎侧：details 字段是弹窗的数据来源
-  check('打包的 crawler-engine.js 含 buildCrossDetails',
-    readApp('crawler-engine.js').includes('function buildCrossDetails'));
-  check('打包的 crawler-engine.js 已接入纯 JS 对比',
-    readApp('crawler-engine.js').includes("require('./csv-compare") &&
-    readApp('csv-compare.js').includes('function compareFiles') &&
-    !readApp('crawler-engine.js').includes('txt_compare.exe'),
-    '疑似陈旧构建：请重新 npm run build:tauri');
-
-  // 智能判别：引擎 require 这个模块，漏打会在运行时才炸（且只在跑对比时）
-  const packedIntel = readApp('crawler-intelligent.js');
-  check('打包的 crawler-intelligent.js 含智能判别入口',
-    packedIntel.includes('function intelligentCompare') &&
-    packedIntel.includes('function matchSameSource') &&
-    packedIntel.includes('function classifyChanges'),
-    '疑似陈旧构建：请重新 npm run build:tauri');
-  check('打包的 crawler-intelligent.js 含连续变化区块与报告生成',
-    packedIntel.includes('function detectConsecutiveBlocks') &&
-    packedIntel.includes('function generateIntelligentReport'));
-  check('打包的 crawler-engine.js 已接入智能判别',
-    readApp('crawler-engine.js').includes("require('./crawler-intelligent") &&
-    readApp('crawler-engine.js').includes('intelligentReportPath'));
+  check('前端使用 Rust 文件转换接口', readApp('js/export-utils.js').includes('/api/export/') &&
+    readApp('js/export-utils.js').includes('/api/import/') && !packedHtml.includes('xlsx.full.min.js'));
   check('打包的 js/crawler.js 含智能判别渲染',
     packedCrawler.includes('makeSelector') &&
     packedCrawler.includes('buildIntelligentDetail') &&

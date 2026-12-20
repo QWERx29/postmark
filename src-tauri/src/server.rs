@@ -109,11 +109,7 @@ pub fn start(log: &crate::logs::Log, data: &Path, resources: &Path) -> Result<Se
         anyhow::Error::new(e).context(format!("{ADDRESS} {hint}"))
     })?;
     // 先独占监听，再打开数据库。端口冲突时不触碰业务库。
-    let files = crate::files::Paths::prepare(data, resources)?;
-    let db = crate::db::connect(&files.db, log);
-    let app = routes()
-        .merge(crate::db::routes(db.clone()))
-        .merge(crate::files::routes(files, db)?);
+    let app = application(log, data, resources)?;
     log.append(format!("[http] listening on {ADDRESS}\n").as_bytes())
         .context("无法写入服务日志")?;
     let (shutdown, receiver) = oneshot::channel();
@@ -121,9 +117,73 @@ pub fn start(log: &crate::logs::Log, data: &Path, resources: &Path) -> Result<Se
     Ok(ServerHandle { shutdown, task, log: log.clone() })
 }
 
+fn application(log: &crate::logs::Log, data: &Path, resources: &Path) -> Result<Router> {
+    let files = crate::files::Paths::prepare(data, resources)?;
+    let db = crate::db::connect(&files.db, log);
+    Ok(routes()
+        .merge(crate::db::routes(db.clone()))
+        .merge(crate::files::routes(files, db)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 只编入测试目标。前端脚本用独立目录和回环端口，父进程退出时管道关闭。
+    #[test]
+    #[ignore = "由 scripts/lib/rust-test.js 启动"]
+    fn frontend_fixture() -> Result<()> {
+        let dir = PathBuf::from(std::env::var("POSTMARK_TEST_SITE")?);
+        let data = PathBuf::from(std::env::var("POSTMARK_DATA_DIR")?);
+        let port = std::env::var("POSTMARK_TEST_PORT")?.parse::<u16>()?;
+        let log = crate::logs::Log::new(&data, crate::layout("logs="));
+        async_runtime::block_on(async {
+            let listener = listen((Ipv4Addr::LOCALHOST, port).into())?;
+            let app = application(&log, &data, &dir)?;
+            let (tx, rx) = oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = std::io::stdin().read_line(&mut String::new());
+                let _ = tx.send(());
+            });
+            println!("POSTMARK_READY={}", listener.local_addr()?.port());
+            serve(listener, app, rx).await?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn rust_routes_serve_static_data_and_reject_traversal() -> Result<()> {
+        async_runtime::block_on(async {
+            let temp = std::env::temp_dir().join(format!("postmark-http-{}", uuid::Uuid::new_v4()));
+            let data = temp.join("data");
+            std::fs::create_dir_all(&data)?;
+            let log = crate::logs::Log::new(&data, crate::layout("logs="));
+            let app = application(&log, &data, Path::new(env!("CARGO_MANIFEST_DIR")))?;
+            let socket = listen((Ipv4Addr::LOCALHOST, 0).into())?;
+            let addr = socket.local_addr()?;
+            let (tx, rx) = oneshot::channel();
+            let task = tokio::spawn(serve(socket, app, rx));
+            let client = reqwest::Client::builder().no_proxy().build()?;
+            for (route, status) in [
+                ("/", 200), ("/css/style.css", 200), ("/js/app.js", 200),
+                ("/geo/110000_full.json", 200), ("/api/crawl/provinces", 200),
+                ("/api/base-files", 200), ("/api/images/config", 200),
+                ("/server.js", 404), ("/base/..%2findex.html", 403),
+                ("/output/..%2fpostmark.db", 403),
+            ] {
+                let res = client.get(format!("http://{addr}{route}")).send().await?;
+                assert_eq!(res.status().as_u16(), status, "{route}");
+                if route == "/api/crawl/provinces" {
+                    assert!(res.text().await?.contains("北京"));
+                }
+            }
+            drop(client);
+            let _ = tx.send(());
+            task.await??;
+            std::fs::remove_dir_all(temp)?;
+            Ok(())
+        })
+    }
 
     #[test]
     fn exclusive_listener_releases_on_shutdown() {

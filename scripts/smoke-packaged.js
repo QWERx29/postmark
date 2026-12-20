@@ -4,8 +4,8 @@
  * =================
  * 针对已构建的便携版 exe，直接驱动其内置 HTTP 服务，验证打包后：
  *   1. 服务能起来、省份表完整；
- *   2. iconv-lite 已随包发布 —— 抓取的 CSV 能按 GBK 写出并被读回；
- *   3. csv-compare.js 已随包发布 —— 对比作业能纯 JS 跑通；
+ *   2. Rust 生成的抓取的 CSV 能按 GBK 写出并被读回；
+ *   3. Rust 文件对比作业能完成；
  *   4. 产出目录落在 exe 同级的 data/exports/。
  *
  * 前置: npm run build:tauri，并让 exe 处于运行状态。
@@ -24,7 +24,6 @@ const BASE = 'http://127.0.0.1:19876';
 
 let passed = 0;
 let failed = 0;
-const createdFiles = [];
 
 function check(label, cond, detail) {
   if (cond) { passed++; console.log(`  OK   ${label}`); }
@@ -64,12 +63,6 @@ async function runToEnd(body, timeoutMs = 240000) {
   return { startStatus: 200, timeout: true };
 }
 
-function track(status) {
-  if (status && status.result && status.result.reportPath) {
-    createdFiles.push(status.result.reportPath);
-  }
-}
-
 async function waitForServer(timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -100,12 +93,25 @@ async function main() {
 
   const baseFiles = await api('GET', '/api/base-files');
   eq('GET /api/base-files', baseFiles.status, 200);
-  check('base 数据已打包（62 个 CSV）',
-    Array.isArray(baseFiles.json) && baseFiles.json.length === 62,
-    String(baseFiles.json && baseFiles.json.length));
+  // R8 同时打包港澳台和历史库，分别核对 31 省双源以及全量清单。
+  const names = Array.isArray(baseFiles.json) ? baseFiles.json.map(f => f.name).sort() : [];
+  const mainland = new Set(Array.isArray(provinces.json) ? provinces.json.flatMap(p =>
+    ['post', 'spb'].map(src => src + p.abbr + '+base.csv')) : []);
+  check('大陆 62 个 CSV 全部已打包', mainland.size === 62 &&
+    [...mainland].every(name => names.includes(name)));
+  const expected = fs.readdirSync(path.join(ROOT, 'base')).filter(f => /\.csv$/i.test(f)).sort();
+  eq('发布版完整参考库与源码一致', JSON.stringify(names), JSON.stringify(expected));
+
+  // 防止误连到日常使用的桌面程序，也不覆盖今天已有的采集结果。
+  const info = await api('GET', '/api/app-info');
+  const outDir = path.resolve(EXE_DIR, 'data', 'exports');
+  if (info.status !== 200 || !info.json?.paths?.output ||
+      path.resolve(info.json.paths.output) !== outDir || fs.readdirSync(outDir).length) {
+    throw new Error('请在独立的便携测试副本上运行，确保 data/exports 为空。');
+  }
 
   // ---- [2] 抓取 → 验证 GBK 落盘 ----
-  console.log('\n[2] 抓取并验证 GBK 写入（iconv-lite）');
+  console.log('\n[2] 抓取并验证 GBK 写入（Rust）');
   const crawl = await runToEnd({
     kind: 'crawl', provinces: ['天津'], doPost: false, doSpb: true, delay: 0,
   });
@@ -127,7 +133,7 @@ async function main() {
   if (csv) {
     const resp = await fetch(`${BASE}/output/${encodeURIComponent(csv.name)}`);
     const buf = Buffer.from(await resp.arrayBuffer());
-    // 用 GBK 解码：能解出中文即证明是 iconv-lite 的 GBK 编码（UTF-8 会解成乱码）
+    // 用 GBK 解码：能解出中文即证明是 GBK 编码（UTF-8 会解成乱码）
     const text = iconv.decode(buf, 'gbk');
     const firstLine = text.split(/\r?\n/)[0];
     const firstRow = text.split(/\r?\n/)[1] || '';
@@ -135,32 +141,20 @@ async function main() {
     check('CSV 首行为真实中文（GBK 编码正确）', /天津市/.test(firstRow), firstRow.slice(0, 40));
   }
 
-  // ---- [3] 对比作业 → 验证纯 JS 对比可用 ----
-  console.log('\n[3] 对比作业（验证打包内的 csv-compare.js）');
+  // ---- [3] 对比作业 → 验证 Rust 对比可用 ----
+  console.log('\n[3] 对比作业（验证内嵌 Rust 服务）');
   const cmp = await runToEnd({ kind: 'compare' });
-  track(cmp.status);
   eq('对比作业状态', cmp.status && cmp.status.state, 'done');
   if (cmp.status && cmp.status.state === 'done') {
     const r = cmp.status.result;
-    check('csv-compare 成功执行（对比了 1 对）', r.compared >= 1,
+    check('CSV 对比成功执行（对比了 1 对）', r.compared >= 1,
       `compared=${r.compared}，可能缺少可对比的 CSV`);
     check('未因缺少 Python 而失败', !cmp.status.error, String(cmp.status.error));
     // 有配对时报告里应含对比器输出；无配对则退化为新增/缺失清单
     check('报告文本非空', typeof r.reportText === 'string' && r.reportText.length > 0);
   }
 
-  // ---- 清理本机产生的产出 ----
-  const outDir = path.join(EXE_DIR, 'data', 'exports');
-  let removed = 0;
-  try {
-    for (const f of fs.readdirSync(outDir)) {
-      try { fs.unlinkSync(path.join(outDir, f)); removed++; } catch (e) { /* 忽略 */ }
-    }
-  } catch (e) { /* 目录不存在 */ }
-  for (const f of createdFiles) {
-    try { fs.unlinkSync(f); removed++; } catch (e) { /* 忽略 */ }
-  }
-  console.log(`\n已清理 ${removed} 个测试产出文件`);
+  console.log('保留本次 CSV 与报告供核对', outDir);
 
   console.log('\n' + '='.repeat(50));
   console.log(`通过 ${passed} 项，失败 ${failed} 项`);

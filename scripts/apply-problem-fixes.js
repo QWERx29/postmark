@@ -170,7 +170,7 @@ function codeOwner(code, exceptId) {
 }
 
 async function check11185(code, name) {
-  const OrgCode = require(path.join(ROOT, 'orgcode.js'));
+  const OrgCode = require('./lib/desktop-api');
   try {
     const res = await OrgCode.lookupByCode({ orgCode: code });
     if (!res.matched) return { status: 'unknown', detail: '11185 无此码' };

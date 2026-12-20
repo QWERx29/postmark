@@ -138,8 +138,12 @@ function main() {
   const root = process.env.POSTMARK_DATA_DIR || path.join(
     process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
     'com.postmark.system', 'data');
-  const targetProfile = opts.target ? path.resolve(ROOT, opts.target)
-    : require('../data-paths').directories(path.resolve(root)).webview;
+  const layout = fs.readFileSync(path.join(ROOT, 'data-layout.conf'), 'utf8');
+  const webview = /^webview=(.+)$/m.exec(layout)?.[1].trim();
+  if (!webview || path.isAbsolute(webview) || webview.split(/[\\/]/).includes('..')) {
+    throw new Error('data-layout.conf 中的 webview 路径无效');
+  }
+  const targetProfile = opts.target ? path.resolve(ROOT, opts.target) : path.resolve(root, webview);
   const dstLs = path.join(targetProfile, 'EBWebView', 'Default', 'Local Storage', 'leveldb');
   console.log(` 目标 profile: ${targetProfile}`);
   console.log(` 目标 leveldb: ${dstLs}`);

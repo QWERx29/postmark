@@ -21,7 +21,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const OrgCode = require(path.join(ROOT, 'orgcode.js'));
+const OrgCode = require('./lib/desktop-api');
 
 const args = process.argv.slice(2);
 let batchDir = '';

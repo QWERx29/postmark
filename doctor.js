@@ -27,19 +27,14 @@ const ROOT = __dirname;
 /** 启动链上必须存在的文件（缺一个就可能 MODULE_NOT_FOUND / 页面空白） */
 const REQUIRED_FILES = [
   'index.html',
-  'data-paths.js',
   'data-layout.conf',
-  'server.js',
-  'crawler-engine.js',
-  'crawler-cities.js',
-  'crawler-match.js',
-  'crawler-intelligent.js',
-  'csv-compare.js',
-  'img-export.js',
-  'uprins.js',
-  'orgcode.js',
-  'backup.js',
-  'zip-lite.js',
+  'src-tauri/src/main.rs',
+  'src-tauri/src/server.rs',
+  'src-tauri/src/db/mod.rs',
+  'src-tauri/src/files/mod.rs',
+  'src-tauri/src/files/crawl/mod.rs',
+  'src-tauri/src/files/export.rs',
+  'src-tauri/src/files/backup.rs',
   'icon.png',
   'js/img-naming.js',
   'js/app.js',
@@ -47,15 +42,8 @@ const REQUIRED_FILES = [
   'js/about.js',
   'css/style.css',
   'css/components.css',
-  'postal/index.js',
-  'postal/http-client.js',
-  'postal/base-updater.js',
-  'postal/csv-exporter.js',
-  'postal/logger.js',
   'package.json',
   'package-lock.json',
-  // iconv-lite 的 GBK 码表：包能 resolve 但码表缺失时，爬虫写 CSV 才会炸
-  'node_modules/iconv-lite/encodings/tables/cp936.json',
 ];
 
 /** 目录里至少要有一种指定后缀的文件，防止「目录还在但内容被清空」 */
@@ -66,8 +54,6 @@ const REQUIRED_DIRS = [
   { rel: 'base', ext: '.csv' },
 ];
 
-/** Node 侧运行时依赖：crawler-engine / postal/http-client 直接 require */
-const REQUIRED_MODULES = ['iconv-lite', 'safer-buffer'];
 
 /** 前端 <script> 直接引用的文件（index.html 写的是 node_modules/... 路径） */
 const FRONTEND_LIBS = [
@@ -101,19 +87,6 @@ function checkDir(rel, ext) {
     return { name: `${rel}/`, ok: false, message: `没有 ${ext} 文件（目录可能是空的）` };
   }
   return { name: `${rel}/`, ok: true, message: `${count} 个 ${ext} 文件` };
-}
-
-function checkModule(name) {
-  try {
-    const resolved = require.resolve(name, { paths: [ROOT] });
-    return { name: `node_modules/${name}`, ok: true, message: resolved };
-  } catch (e) {
-    return {
-      name: `node_modules/${name}`,
-      ok: false,
-      message: '无法解析（未安装或安装不完整）',
-    };
-  }
 }
 
 function checkLib(rel) {
@@ -192,7 +165,6 @@ function runChecks(opts) {
   const checks = [];
   for (const rel of REQUIRED_FILES) checks.push(checkFile(rel));
   for (const d of REQUIRED_DIRS) checks.push(checkDir(d.rel, d.ext));
-  for (const name of REQUIRED_MODULES) checks.push(checkModule(name));
   for (const rel of FRONTEND_LIBS) checks.push(checkLib(rel));
   if (o.git !== false) checks.push(checkGitDeletions());
   if (o.npmState !== false) {
