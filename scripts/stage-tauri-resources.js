@@ -60,13 +60,12 @@ const APP_FILES = [
 const APP_DIRS = ['js', 'css', 'geo', 'base', 'postal'];
 
 // ---- Node 侧运行时依赖：只有 crawler-engine 真实 require 的那两个 ----
-// （echarts / xlsx / jsbarcode 是前端 <script> 直接引用的，需要单独处理）
+// （echarts / jsbarcode 是前端 <script> 直接引用的，需要单独处理）
 const NODE_MODULES = ['iconv-lite', 'safer-buffer'];
 
 // ---- 前端 <script> 直接引用的第三方库（index.html 里写的是 node_modules/... 路径）----
 const FRONTEND_LIBS = [
   'echarts/dist/echarts.min.js',
-  'xlsx/dist/xlsx.full.min.js',
   'jsbarcode/dist/JsBarcode.all.min.js',
 ];
 
@@ -143,14 +142,14 @@ function main() {
     copyTree(src, path.join(appDir, d), stats);
   }
   if (missing.length) {
-    console.warn(`[stage] 警告：以下条目不存在，已跳过 -> ${missing.join(', ')}`);
+    throw new Error(`[stage] 缺少应用资源 -> ${missing.join(', ')}`);
   }
 
   // ---- 运行时依赖 ----
   for (const m of NODE_MODULES) {
     const src = path.join(ROOT, 'node_modules', m);
     if (!fs.existsSync(src)) {
-      console.error(`[stage] 缺少运行时依赖 node_modules/${m}，请先 npm install。`);
+      console.error(`[stage] 缺少运行时依赖 node_modules/${m}，请先 npm ci。`);
       process.exit(1);
     }
     copyTree(src, path.join(appDir, 'node_modules', m), stats);
@@ -160,7 +159,7 @@ function main() {
   for (const lib of FRONTEND_LIBS) {
     const src = path.join(ROOT, 'node_modules', lib);
     if (!fs.existsSync(src)) {
-      console.error(`[stage] 缺少前端库 node_modules/${lib}，请先 npm install。`);
+      console.error(`[stage] 缺少前端库 node_modules/${lib}，请先 npm ci。`);
       process.exit(1);
     }
     copyTree(src, path.join(appDir, 'node_modules', lib), stats);

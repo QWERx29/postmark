@@ -6,7 +6,7 @@
  * 直接给出修复命令，而不是等到 require() 抛 MODULE_NOT_FOUND。
  *
  * 用法：
- *   node doctor.js                 # 完整检查（含 git 删除、Electron 安装状态）
+ *   node doctor.js                 # 完整检查（含 git 删除）
  *   node doctor.js --preflight     # 启动前静默检查（只报错误，不查 npm 状态）
  *   node doctor.js --json          # 机器可读输出
  *   npm run doctor
@@ -27,9 +27,8 @@ const ROOT = __dirname;
 /** 启动链上必须存在的文件（缺一个就可能 MODULE_NOT_FOUND / 页面空白） */
 const REQUIRED_FILES = [
   'index.html',
-  'main.js',
-  'preload.js',
-  'launch.js',
+  'data-paths.js',
+  'data-layout.conf',
   'server.js',
   'crawler-engine.js',
   'crawler-cities.js',
@@ -73,7 +72,6 @@ const REQUIRED_MODULES = ['iconv-lite', 'safer-buffer'];
 /** 前端 <script> 直接引用的文件（index.html 写的是 node_modules/... 路径） */
 const FRONTEND_LIBS = [
   'node_modules/echarts/dist/echarts.min.js',
-  'node_modules/xlsx/dist/xlsx.full.min.js',
   'node_modules/jsbarcode/dist/JsBarcode.all.min.js',
 ];
 
@@ -189,20 +187,6 @@ function checkNpmState() {
   return { name: 'node_modules 安装状态', ok: true, message: 'npm 安装记录存在' };
 }
 
-/** Electron 只影响 npm start，不影响 node launch.js，所以只给警告 */
-function checkElectron() {
-  const p = path.join(ROOT, 'node_modules', 'electron');
-  if (!fs.existsSync(p)) {
-    return {
-      name: 'node_modules/electron',
-      ok: true,
-      warning: true,
-      message: '未安装；npm start（Electron）不可用，node launch.js 不受影响',
-    };
-  }
-  return { name: 'node_modules/electron', ok: true, message: '已安装' };
-}
-
 function runChecks(opts) {
   const o = opts || {};
   const checks = [];
@@ -213,7 +197,6 @@ function runChecks(opts) {
   if (o.git !== false) checks.push(checkGitDeletions());
   if (o.npmState !== false) {
     checks.push(checkNpmState());
-    checks.push(checkElectron());
   }
   const errors = checks.filter((c) => !c.ok);
   const warnings = checks.filter((c) => c.warning);

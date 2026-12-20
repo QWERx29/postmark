@@ -2,66 +2,24 @@
   "name": "postmark-system",
   "version": "1.1.2",
   "description": "新一代集邮管理系统 — 桌面版",
-  "main": "main.js",
   "scripts": {
     "test": "node scripts/test-offline.js",
     "test:offline": "node scripts/test-offline.js",
     "doctor": "node doctor.js",
     "geo:cities": "node scripts/fetch-city-geo.js",
     "clean:temp": "node scripts/safe-clean.js",
-    "start": "node scripts/start.js",
-    "start:web": "node launch.js",
     "start:server": "node server.js",
     "prestart:server": "node doctor.js --preflight",
-    "migrate:browser": "node scripts/migrate-to-chrome.js",
     "migrate:webview2": "node scripts/migrate-to-chrome.js --preset=webview2",
     "stage:tauri": "node scripts/stage-tauri-resources.js",
     "build:tauri": "pwsh -File scripts/dev-build-tauri.ps1",
-    "start:electron": "electron .",
-    "crawl:postal": "node scripts/crawl-postal.js",
-    "build": "electron-builder --win portable",
-    "build:installer": "electron-builder --win"
+    "crawl:postal": "node scripts/crawl-postal.js"
   },
   "author": "QWERx29",
   "license": "MIT",
-  "build": {
-    "appId": "com.postmark.system",
-    "productName": "新一代集邮管理系统",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "**/*",
-      "!node_modules/**/*",
-      "node_modules/echarts/dist/echarts.min.js",
-      "node_modules/xlsx/dist/xlsx.full.min.js",
-      "node_modules/jsbarcode/dist/JsBarcode.all.min.js",
-      "node_modules/iconv-lite/**/*",
-      "node_modules/safer-buffer/**/*",
-      "!release/**",
-      "!.claude/**",
-      "!output/**",
-      "!images/**",
-      "!data/**",
-      "!scripts/**",
-      "!__pycache__/**",
-      "!_regress_*.json"
-    ],
-    "win": {
-      "target": [
-        "portable"
-      ],
-      "icon": "build/icon.ico"
-    }
-  },
-  "devDependencies": {
-    "electron": "^39.2.3",
-    "electron-builder": "^26.0.0"
-  },
   "dependencies": {
     "echarts": "^5.5.0",
     "iconv-lite": "^0.7.3",
-    "jsbarcode": "^3.11.6",
-    "xlsx": "^0.18.5"
+    "jsbarcode": "^3.11.6"
   }
 }

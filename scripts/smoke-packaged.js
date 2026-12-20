@@ -6,9 +6,9 @@
  *   1. 服务能起来、省份表完整；
  *   2. iconv-lite 已随包发布 —— 抓取的 CSV 能按 GBK 写出并被读回；
  *   3. csv-compare.js 已随包发布 —— 对比作业能纯 JS 跑通；
- *   4. 产出目录落在 exe 同级的 output/（便携版 PORTABLE_EXECUTABLE_DIR）。
+ *   4. 产出目录落在 exe 同级的 data/exports/。
  *
- * 前置: npm run build，并让 exe 处于运行状态。
+ * 前置: npm run build:tauri，并让 exe 处于运行状态。
  * 用法: node scripts/smoke-packaged.js [exeDir]
  */
 
@@ -19,9 +19,7 @@ const fs = require('fs');
 const iconv = require('iconv-lite');
 
 const ROOT = path.join(__dirname, '..');
-// 便携版会把 exe 所在目录通过 PORTABLE_EXECUTABLE_DIR 传给应用，
-// 产出也就落在那里 —— 默认取 release/。
-const EXE_DIR = path.resolve(process.argv[2] || path.join(ROOT, 'release'));
+const EXE_DIR = path.resolve(process.argv[2] || path.join(ROOT, '.rust', 'target', 'release'));
 const BASE = 'http://127.0.0.1:19876';
 
 let passed = 0;
@@ -119,8 +117,8 @@ async function main() {
 
   const res = crawl.status.result;
   check('SPB 抓到数据', res.totalSpb > 0, `${res.totalSpb} 条`);
-  eq('产出目录为 exe 同级 output/',
-    path.resolve(res.outputDir), path.resolve(EXE_DIR, 'output'));
+  eq('产出目录为 exe 同级 data/exports/',
+    path.resolve(res.outputDir), path.resolve(EXE_DIR, 'data', 'exports'));
 
   const files = await api('GET', '/api/output-files');
   const csv = files.json.find((f) => f.name.startsWith('spbtj'));
@@ -152,7 +150,7 @@ async function main() {
   }
 
   // ---- 清理本机产生的产出 ----
-  const outDir = path.join(EXE_DIR, 'output');
+  const outDir = path.join(EXE_DIR, 'data', 'exports');
   let removed = 0;
   try {
     for (const f of fs.readdirSync(outDir)) {

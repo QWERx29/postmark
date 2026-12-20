@@ -21,8 +21,7 @@ const AboutPage = (function () {
   }
 
   function runtimeLabel() {
-    if (window.electronAPI && window.electronAPI.isElectron) return 'Electron 桌面版';
-    if (window.__TAURI__
+    if (window.__POSTMARK_TAURI__ || window.__TAURI__
         || /Tauri/i.test(navigator.userAgent || '')
         || /(^|\.)tauri\.localhost$/i.test(location.hostname || '')) return 'Tauri 桌面版';
     return '浏览器模式';

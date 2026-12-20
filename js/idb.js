@@ -18,7 +18,7 @@
  *   3. write() 支持把「写入 + 删除」放进同一个事务，保证替换导入的原子性；
  *   4. 打开失败后记住不可用（_unavailable），避免每次调用都重试拖慢启动，
  *      调用方可用 isSupported() 判断是否降级为内存模式；
- *   5. 不处理 versionchange / 多标签页升级：本项目是单实例应用（见 launch.js）。
+ *   5. 不处理 versionchange / 多标签页升级：本项目是单实例应用（见 src-tauri/src/main.rs）。
  *
  * 用法
  * ----

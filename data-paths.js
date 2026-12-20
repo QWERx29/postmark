@@ -25,7 +25,6 @@ function directories(root = resolveRoot()) {
   const dirs = Object.fromEntries(layout.map(([key, rel]) => [key, path.join(root, rel)]));
   dirs.root = root;
   dirs.clear = path.join(dirs.state, 'clear-cache');
-  dirs.browser = path.join(dirs.webview, 'browser-chrome');
   dirs.base = path.join(dirs.exports, 'reference');
   return dirs;
 }
@@ -115,16 +114,12 @@ function migrate(dirs, program) {
     }
   }
   // 只迁移旧 profile 中首次入库所需的数据，避免复制正在使用的整个浏览器缓存。
-  for (const [from, to] of [
-    [path.join(old, 'EBWebView'), path.join(dirs.webview, 'EBWebView')],
-    [path.join(dirs.root, 'browser-chrome'), dirs.browser],
-  ]) {
-    const rel = path.join('Default', 'Local Storage');
-    const src = path.join(from, rel);
-    if (fs.existsSync(src)) {
-      fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true });
-      copyVerified(src, path.join(to, rel));
-    }
+  const rel = path.join('EBWebView', 'Default', 'Local Storage');
+  const src = path.join(old, rel);
+  if (fs.existsSync(src)) {
+    const dest = path.join(dirs.webview, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    copyVerified(src, dest);
   }
   migrateDatabase(dirs);
   fs.writeFileSync(marker, new Date().toISOString());

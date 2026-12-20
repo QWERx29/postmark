@@ -849,35 +849,30 @@
   async function handleExport() {
     const data = MeterStore.getAll();
     if (data.length === 0) { await Dialog.alert('暂无数据可导出'); return; }
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    return ExportUtils.downloadBlob(blob, `postmark-meter-stamps-${new Date().toISOString().slice(0, 10)}.json`);
+    return ExportUtils.downloadJson(`postmark-meter-stamps-${new Date().toISOString().slice(0, 10)}.json`, data);
   }
 
-  function handleImportFile(e) {
+  async function handleImportFile(e) {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        const list = JSON.parse(ev.target.result);
-        if (!Array.isArray(list)) throw new Error('格式错误：应为记录数组');
-        let imported = 0;
-        // 导入后回到第 1 页，新记录不至于落在当前看不到的页码
-        pageNo = 1;
-        list.forEach(r => {
-          if (!r || typeof r !== 'object') return;
-          // 至少要有一个能认出来的字段，避免把无关 JSON 灌进来
-          if (!MeterStore.FIELDS.some(f => r[f])) return;
-          MeterStore.add(r);
-          imported++;
-        });
-        await Dialog.alert(`成功导入 ${imported} 条记录`);
-      } catch (err) {
-        await Dialog.alert('导入失败: ' + err.message);
-      }
-    };
-    reader.readAsText(file);
     e.target.value = ''; // 重置 input，便于再次选择同一个文件
+    try {
+      const list = await ExportUtils.importFile('json', file);
+      if (!Array.isArray(list)) throw new Error('格式错误：应为记录数组');
+      let imported = 0;
+      // 导入后回到第 1 页，新记录不至于落在当前看不到的页码
+      pageNo = 1;
+      list.forEach(r => {
+        if (!r || typeof r !== 'object') return;
+        // 至少要有一个能认出来的字段，避免把无关 JSON 灌进来
+        if (!MeterStore.FIELDS.some(f => r[f])) return;
+        MeterStore.add(r);
+        imported++;
+      });
+      await Dialog.alert(`成功导入 ${imported} 条记录`);
+    } catch (err) {
+      await Dialog.alert('导入失败: ' + err.message);
+    }
   }
 
   // ============================================================

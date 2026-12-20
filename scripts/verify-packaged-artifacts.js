@@ -5,8 +5,8 @@
  * GUI 窗口在无桌面的自动化环境里会被立刻销毁，应用随之退出，无法通过启动
  * exe 来做端到端冒烟。这里改为直接校验打包引入的两处真实风险：
  *
- *   1. 对比已改为纯 JS（csv-compare.js），包里不再需要 txt_compare.exe / asarUnpack；
- *   2. iconv-lite 被完整打进 app.asar，其 GBK 编码结果与开发版逐字节一致
+ *   1. 对比已改为纯 JS（csv-compare.js），包里不再需要 txt_compare.exe；
+ *   2. iconv-lite 被完整打进 resources/app，其 GBK 编码结果与开发版逐字节一致
  *      （打包漏文件时这里会直接失败）。
  *
  * 用法: node scripts/verify-packaged-artifacts.js [releaseDir]
@@ -16,17 +16,13 @@
 
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
-const { execFileSync } = require('child_process');
-
 const ROOT = path.join(__dirname, '..');
-const RELEASE = path.resolve(process.argv[2] || path.join(ROOT, 'release'));
-const UNPACKED = path.join(RELEASE, 'win-unpacked');
-const ASAR = path.join(UNPACKED, 'resources', 'app.asar');
+const RELEASE = path.resolve(process.argv[2] || path.join(ROOT, '.rust', 'target', 'release'));
+const resources = path.join(RELEASE, 'resources');
+const extractDir = path.join(resources, 'app');
 
 let passed = 0;
 let failed = 0;
-const tmpDirs = [];
 
 function check(label, cond, detail) {
   if (cond) { passed++; console.log(`  OK   ${label}`); }
@@ -37,24 +33,15 @@ function eq(label, got, want) {
   check(label, got === want, `期望 ${JSON.stringify(want)}，实际 ${JSON.stringify(got)}`);
 }
 
-function tmpdir(tag) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), `pm-${tag}-`));
-  tmpDirs.push(d);
-  return d;
-}
-
 async function main() {
   console.log('打包产物校验');
   console.log(`  产物目录: ${RELEASE}`);
 
-  check('win-unpacked 存在', fs.existsSync(UNPACKED), UNPACKED);
-  check('app.asar 存在', fs.existsSync(ASAR), ASAR);
-  if (!fs.existsSync(ASAR)) { report(); return; }
-
-  // ---- [1] 对比工具去 exe 化 ----
-  console.log('\n[1] 对比工具已改为纯 JS');
-  check('不再要求 asarUnpack 的 txt_compare.exe',
-    !fs.existsSync(path.join(UNPACKED, 'resources', 'app.asar.unpacked', 'txt_compare.exe')));
+  for (const f of ['postmark.exe', 'resources/node/node.exe', 'resources/app/server.js']) {
+    check(f, fs.existsSync(path.join(RELEASE, f)));
+  }
+  if (failed) { report(); return; }
+  check('不再要求 txt_compare.exe', !fs.existsSync(path.join(extractDir, 'txt_compare.exe')));
   check('源码中已没有 txt_compare.exe',
     !fs.existsSync(path.join(ROOT, 'txt_compare.exe')));
   check('crawler-engine 已接入 csv-compare.js',
@@ -70,19 +57,8 @@ async function main() {
   // ---- [2] iconv-lite ----
   console.log('\n[2] iconv-lite 的打包完整性');
 
-  const extractDir = tmpdir('asar');
-  try {
-    execFileSync('npx', ['asar', 'extract', ASAR, extractDir], {
-      cwd: ROOT, stdio: 'pipe', shell: true, timeout: 300000,
-    });
-  } catch (e) {
-    check('可从 app.asar 解出内容', false, e.message);
-    report();
-    return;
-  }
-
   const packedIconv = path.join(extractDir, 'node_modules', 'iconv-lite');
-  check('app.asar 内含 iconv-lite', fs.existsSync(packedIconv), packedIconv);
+  check('resources/app 内含 iconv-lite', fs.existsSync(packedIconv), packedIconv);
   if (fs.existsSync(packedIconv)) {
     // 真实校验：这个副本必须能 require 起来并正确编码 GBK
     const packed = require(packedIconv);
@@ -104,14 +80,14 @@ async function main() {
   }
 
   const packedSafer = path.join(extractDir, 'node_modules', 'safer-buffer');
-  check('app.asar 内含 safer-buffer（iconv-lite 的依赖）', fs.existsSync(packedSafer));
+  check('resources/app 内含 safer-buffer（iconv-lite 的依赖）', fs.existsSync(packedSafer));
 
   // ---- [3] 其它运行时文件 ----
   console.log('\n[3] 应用自身文件');
-  const appFiles = ['main.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
+  const appFiles = ['server.js', 'crawler-engine.js', 'crawler-match.js', 'crawler-cities.js',
                     'crawler-intelligent.js', 'csv-compare.js',
                     'img-export.js', 'uprins.js', 'orgcode.js', 'icon.png',
-                    'preload.js', 'index.html', 'package.json',
+                    'data-layout.conf', 'data-paths.js', 'db.js', 'index.html', 'package.json',
                     'css/style.css', 'css/components.css',
                     'js/crawler.js', 'js/postodb.js', 'js/data.js', 'js/idb.js',
                     'js/theme.js', 'js/about.js', 'js/orgcode.js',
@@ -142,7 +118,7 @@ async function main() {
     packedCrawler.includes('function openReportModal') &&
     packedCrawler.includes('function buildCrossSpec') &&
     packedCrawler.includes('function buildCompareSpec'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 js/crawler.js 含横向对比明细渲染', packedCrawler.includes('buildProvinceDetail'));
   check('打包的 js/crawler.js 含日志摘要提示',
     packedCrawler.includes('updateLogHint') && packedCrawler.includes('registerLog'));
@@ -151,38 +127,38 @@ async function main() {
     packedHtml.includes('js/about.js') &&
     packedHtml.includes('id="about-page"') &&
     packedHtml.includes('btn-theme-toggle'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 css/style.css 含深色主题变量',
     packedCss.includes('html[data-theme="dark"]') && packedCss.includes('--surface'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 index.html 已移除内联汇总块', !packedHtml.includes('cross-summary-wrap'));
   check('打包的 index.html 含「查看上次报告」按钮',
     packedHtml.includes('btn-cross-view-report'));
   check('打包的 css/style.css 含报告弹窗样式',
     packedCss.includes('.report-modal') && packedCss.includes('.rm-cards') &&
     packedCss.includes('.collapse-arrow'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 css/style.css 含嵌套分段样式（智能判别区块层级）',
     packedCss.includes('.rm-sec-body .rm-section'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 css/style.css 含省份下拉框样式',
     packedCss.includes('.rm-selector-bar') && packedCss.includes('.rm-selector-detail'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // 图片功能：三块拼图缺一不可 —— server require 的落盘模块、表单里的图片区、编辑器样式
   check('打包的 server.js 已接入图片落盘模块',
     readApp('server.js').includes("require('./img-export") &&
     readApp('img-export.js').includes('function writeAtomic'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 index.html 含日戳图片区并引入图片模块',
     packedHtml.includes('f-photo-add') &&
     packedHtml.includes('js/image.js') &&
     packedHtml.includes('js/image-editor.js') &&
     packedHtml.includes('js/img-naming.js'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 css/style.css 含图片编辑器样式',
     packedCss.includes('.ie-crop-box') && packedCss.includes('.photo-thumb'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // 机戳查询：server require 的解析模块漏打会在点击「查询」时才炸
   check('打包的 server.js 已接入机戳查询解析模块',
@@ -200,28 +176,28 @@ async function main() {
     readApp('uprins.js').includes('formatCents') &&
     readApp('uprins.js').includes('GetBackImage') &&
     readApp('uprins.js').includes('GetAntiFake'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的机戳查询页面含图片展示区',
     packedHtml.includes('tool-uprins-image-wrap') &&
     packedHtml.includes('tool-uprins-image') &&
     packedCss.includes('.tool-uprins-image'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的机戳查询页面含 JSON 表格展示',
     packedHtml.includes('tool-uprins-json-table-wrap') &&
     packedCss.includes('.tool-uprins-json-table') &&
     readApp('js/tools.js').includes('renderJsonTable'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // 机构号查询：server require 的查询模块 + 前端封装 + 表单提示缺一不可
   check('打包的 server.js 已接入机构号查询模块',
     readApp('server.js').includes("require('./orgcode") &&
     readApp('server.js').includes("'/api/orgcode/lookup'") &&
     readApp('orgcode.js').includes('findWddNetPointByLocation'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 js/orgcode.js 已接入页面',
     packedHtml.includes('js/orgcode.js') &&
     readApp('js/orgcode.js').includes('/api/orgcode/lookup'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // 引擎侧：details 字段是弹窗的数据来源
   check('打包的 crawler-engine.js 含 buildCrossDetails',
@@ -230,7 +206,7 @@ async function main() {
     readApp('crawler-engine.js').includes("require('./csv-compare") &&
     readApp('csv-compare.js').includes('function compareFiles') &&
     !readApp('crawler-engine.js').includes('txt_compare.exe'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // 智能判别：引擎 require 这个模块，漏打会在运行时才炸（且只在跑对比时）
   const packedIntel = readApp('crawler-intelligent.js');
@@ -238,7 +214,7 @@ async function main() {
     packedIntel.includes('function intelligentCompare') &&
     packedIntel.includes('function matchSameSource') &&
     packedIntel.includes('function classifyChanges'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 crawler-intelligent.js 含连续变化区块与报告生成',
     packedIntel.includes('function detectConsecutiveBlocks') &&
     packedIntel.includes('function generateIntelligentReport'));
@@ -253,7 +229,7 @@ async function main() {
     packedCrawler.includes('buildCompareProvinceDetail') &&
     packedCrawler.includes('function buildCompareFileDetail') &&
     packedCrawler.includes('__summary__'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   // PO 参考库改存 IndexedDB：漏打 js/idb.js 或漏改 index.html 的 script 顺序，
   // postodb 会在运行时才炸（IdbKV is not defined），因此这里一并核对
@@ -261,23 +237,20 @@ async function main() {
   const packedPoref = readApp('js/postodb.js');
   check('打包的 js/idb.js 含 IdbKV 实现',
     packedIdb.includes('const IdbKV') && packedIdb.includes('function write'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 index.html 已在 postodb.js 之前引入 js/idb.js',
     packedHtml.indexOf('js/idb.js') > 0 &&
     packedHtml.indexOf('js/idb.js') < packedHtml.indexOf('js/postodb.js'),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
   check('打包的 js/postodb.js 已改用 IndexedDB',
     packedPoref.includes('IdbKV') && packedPoref.includes('legacyUpgrade') &&
     !/localStorage\.setItem\(DATA_PREFIX/.test(packedPoref),
-    '疑似陈旧构建：请重新 npm run build');
+    '疑似陈旧构建：请重新 npm run build:tauri');
 
   report();
 }
 
 function report() {
-  for (const d of tmpDirs) {
-    try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* 忽略 */ }
-  }
   console.log('\n' + '='.repeat(50));
   console.log(`通过 ${passed} 项，失败 ${failed} 项`);
   process.exit(failed === 0 ? 0 : 1);

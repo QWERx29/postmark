@@ -2629,8 +2629,7 @@
 
   async function exportRecordsJson(records) {
     if (records.length === 0) { await Dialog.alert('暂无数据可导出'); return; }
-    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
-    return ExportUtils.downloadBlob(blob, `postmark-records-${new Date().toISOString().slice(0, 10)}.json`);
+    return ExportUtils.downloadJson(`postmark-records-${new Date().toISOString().slice(0, 10)}.json`, records);
   }
 
   // ---- 全字段导出：Excel / CSV ----
@@ -2922,37 +2921,33 @@
     return parts.join('，');
   }
 
-  $('f-import-file').addEventListener('change', (e) => {
+  $('f-import-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        const records = JSON.parse(ev.target.result);
-        if (!Array.isArray(records)) throw new Error('格式错误');
-        if (records.length === 0) { await Dialog.alert('文件里没有记录'); return; }
-
-        // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
-        const instStat = await resolveInstCodesBeforeImport(records);
-
-        // 按 id / 机构号判重：同一份备份导两次不会翻倍
-        const plan = RecordStore.planImport(records);
-        let strategy = 'skip';
-        if (plan.duplicates > 0) {
-          const choice = await askImportStrategy(plan);
-          if (!choice) return;
-          strategy = choice;
-        }
-
-        const result = RecordStore.importRecords(records, { strategy });
-        await Dialog.alert(`导入完成：${importReportText(result)}${instCodeReportText(instStat)}`);
-        renderRecordsTable(recordsSearch.value, { reset: true });
-      } catch (err) {
-        await Dialog.alert('导入失败: ' + err.message);
-      }
-    };
-    reader.readAsText(file);
     e.target.value = ''; // 重置 input
+    try {
+      const records = await ExportUtils.importFile('json', file);
+      if (!Array.isArray(records)) throw new Error('格式错误');
+      if (records.length === 0) { await Dialog.alert('文件里没有记录'); return; }
+
+      // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
+      const instStat = await resolveInstCodesBeforeImport(records);
+
+      // 按 id / 机构号判重：同一份备份导两次不会翻倍
+      const plan = RecordStore.planImport(records);
+      let strategy = 'skip';
+      if (plan.duplicates > 0) {
+        const choice = await askImportStrategy(plan);
+        if (!choice) return;
+        strategy = choice;
+      }
+
+      const result = RecordStore.importRecords(records, { strategy });
+      await Dialog.alert(`导入完成：${importReportText(result)}${instCodeReportText(instStat)}`);
+      renderRecordsTable(recordsSearch.value, { reset: true });
+    } catch (err) {
+      await Dialog.alert('导入失败: ' + err.message);
+    }
   });
 
   // ============================================================
@@ -3015,80 +3010,73 @@
     return String(val).trim();
   }
 
-  $('f-import-excel-file').addEventListener('change', (e) => {
+  $('f-import-excel-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        const data = new Uint8Array(ev.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-
-        if (rows.length === 0) throw new Error('Excel 为空');
-
-        // 检测表头映射
-        const headers = Object.keys(rows[0]);
-        const fieldMap = {};
-        headers.forEach(h => {
-          const key = h.trim();
-          fieldMap[key] = EXCEL_COL_MAP[key] || null;
-        });
-
-        const mappedCount = Object.values(fieldMap).filter(Boolean).length;
-        if (mappedCount === 0) throw new Error('无法识别表头列名，请参考模板');
-
-        const parsed = [];
-        const errors = [];
-        rows.forEach((row, i) => {
-          try {
-            const record = {};
-            for (const [col, field] of Object.entries(fieldMap)) {
-              if (!field) continue;
-              const val = parseExcelValue(row[col], field);
-              if (val !== null) record[field] = val;
-            }
-            if (!record.province) throw new Error('缺少省份');
-            if (!record.postOffice) throw new Error('缺少邮局名称');
-            // 机构号不在本地生成，缺号留给导入前的名称查询补（见 resolveInstCodesBeforeImport）
-            parsed.push(record);
-          } catch (err) {
-            errors.push(`第 ${i + 2} 行: ${err.message}`);
-          }
-        });
-
-        // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
-        const instStat = await resolveInstCodesBeforeImport(parsed);
-
-        // 与 JSON 导入共用同一套去重逻辑（按 id / 机构号）
-        let strategy = 'skip';
-        if (parsed.length > 0) {
-          const plan = RecordStore.planImport(parsed);
-          if (plan.duplicates > 0) {
-            const choice = await askImportStrategy(plan);
-            if (!choice) return;
-            strategy = choice;
-          }
-        }
-
-        const result = parsed.length > 0
-          ? RecordStore.importRecords(parsed, { strategy })
-          : { added: 0, updated: 0, skipped: 0, invalid: 0 };
-
-        let msg = `导入完成：${importReportText(result)}${instCodeReportText(instStat)}`;
-        if (errors.length > 0) {
-          msg += `\n跳过 ${errors.length} 条:\n${errors.slice(0, 5).join('\n')}`;
-          if (errors.length > 5) msg += `\n...及其他 ${errors.length - 5} 条`;
-        }
-        await Dialog.alert(msg);
-        renderRecordsTable(recordsSearch.value, { reset: true });
-      } catch (err) {
-        await Dialog.alert('导入失败: ' + err.message);
-      }
-    };
-    reader.readAsArrayBuffer(file);
     e.target.value = '';
+    try {
+      const rows = await ExportUtils.importFile('excel', file);
+
+      if (rows.length === 0) throw new Error('Excel 为空');
+
+      // 检测表头映射
+      const headers = Object.keys(rows[0]);
+      const fieldMap = {};
+      headers.forEach(h => {
+        const key = h.trim();
+        fieldMap[key] = EXCEL_COL_MAP[key] || null;
+      });
+
+      const mappedCount = Object.values(fieldMap).filter(Boolean).length;
+      if (mappedCount === 0) throw new Error('无法识别表头列名，请参考模板');
+
+      const parsed = [];
+      const errors = [];
+      rows.forEach((row, i) => {
+        try {
+          const record = {};
+          for (const [col, field] of Object.entries(fieldMap)) {
+            if (!field) continue;
+            const val = parseExcelValue(row[col], field);
+            if (val !== null) record[field] = val;
+          }
+          if (!record.province) throw new Error('缺少省份');
+          if (!record.postOffice) throw new Error('缺少邮局名称');
+          // 机构号不在本地生成，缺号留给导入前的名称查询补（见 resolveInstCodesBeforeImport）
+          parsed.push(record);
+        } catch (err) {
+          errors.push(`第 ${i + 2} 行: ${err.message}`);
+        }
+      });
+
+      // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
+      const instStat = await resolveInstCodesBeforeImport(parsed);
+
+      // 与 JSON 导入共用同一套去重逻辑（按 id / 机构号）
+      let strategy = 'skip';
+      if (parsed.length > 0) {
+        const plan = RecordStore.planImport(parsed);
+        if (plan.duplicates > 0) {
+          const choice = await askImportStrategy(plan);
+          if (!choice) return;
+          strategy = choice;
+        }
+      }
+
+      const result = parsed.length > 0
+        ? RecordStore.importRecords(parsed, { strategy })
+        : { added: 0, updated: 0, skipped: 0, invalid: 0 };
+
+      let msg = `导入完成：${importReportText(result)}${instCodeReportText(instStat)}`;
+      if (errors.length > 0) {
+        msg += `\n跳过 ${errors.length} 条:\n${errors.slice(0, 5).join('\n')}`;
+        if (errors.length > 5) msg += `\n...及其他 ${errors.length - 5} 条`;
+      }
+      await Dialog.alert(msg);
+      renderRecordsTable(recordsSearch.value, { reset: true });
+    } catch (err) {
+      await Dialog.alert('导入失败: ' + err.message);
+    }
   });
 
   // ============================================================

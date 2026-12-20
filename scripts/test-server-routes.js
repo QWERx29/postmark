@@ -2,7 +2,7 @@
 /**
  * 主进程 HTTP 路由测试
  * =====================
- * 用桩件替换 electron 模块后加载真实的 main.js，从而在不创建窗口的前提下
+ * 直接启动 server.js，使用系统分配的独立端口，
  * 驱动生产代码里的路由分支（/api/crawl/*、/output/*、方法限制、路径穿越防护）。
  *
  * 用法:
@@ -12,7 +12,6 @@
 
 'use strict';
 
-const Module = require('module');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -20,74 +19,15 @@ const os = require('os');
 const ROOT = path.join(__dirname, '..');
 const Intelligent = require(path.join(ROOT, 'crawler-intelligent.js'));
 
-// ============================================================
-// electron 桩件 —— 必须在 require('../main.js') 之前装好
-// ============================================================
-
-const readyCallbacks = [];
-let quitCalled = false;
-
-const fakeApp = {
-  isPackaged: false,             // 开发模式：output 应落在项目目录
-  getPath(name) {
-    if (name === 'exe') return path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
-    return os.tmpdir();
-  },
-  getAppPath() { return ROOT; },
-  whenReady() { return Promise.resolve(); },
-  on(event, cb) { readyCallbacks.push([event, cb]); },
-  quit() { quitCalled = true; },
-};
-
-class FakeBrowserWindow {
-  constructor() {
-    this.webContents = {
-      setWindowOpenHandler() {},
-      on() {},
-    };
-  }
-  static getAllWindows() { return []; }
-  once() {}
-  on() {}
-  setMenuBarVisibility() {}
-  loadURL() { return Promise.resolve(); }
-}
-
-const fakeElectron = {
-  app: fakeApp,
-  BrowserWindow: FakeBrowserWindow,
-  shell: { openExternal() {} },
-};
-
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === 'electron') return fakeElectron;
-  return originalLoad.call(this, request, parent, isMain);
-};
-
-// ============================================================
-// 载入 main.js（会启动真实的 HTTP 服务器）
-// ============================================================
-
+const service = require('../server');
 let BASE = '';
+let instance;
+let outputDir;
 
 async function bootServer() {
-  require(path.join(ROOT, 'main.js'));
-  // 等待服务器监听完成（main.js 内 console.log 输出端口）
-  for (let i = 0; i < 100; i++) {
-    for (const port of [19876, 0]) {
-      // 端口在启动后可能变化，这里直接探测常见端口
-      const candidates = [19876];
-      for (const p of candidates) {
-        try {
-          const res = await fetch(`http://127.0.0.1:${p}/api/base-files`);
-          if (res.ok) { BASE = `http://127.0.0.1:${p}`; return; }
-        } catch (e) { /* 还没起来 */ }
-      }
-    }
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('服务器未能启动');
+  instance = await service.start({ root: ROOT, port: 0 });
+  BASE = 'http://127.0.0.1:' + instance.port;
+  outputDir = path.resolve(process.env.POSTMARK_DATA_DIR || path.join(ROOT, 'data'), 'exports');
 }
 
 // ============================================================
@@ -194,11 +134,11 @@ async function testPathTraversal() {
   eq('GET /index.html', ok.status, 200);
 
   // /output/* 目录穿越：应被拒或被规范化到目录内
-  const esc1 = await fetch(BASE + '/output/..%2f..%2fmain.js');
+  const esc1 = await fetch(BASE + '/output/..%2f..%2fserver.js');
   check('/output/ 穿越被拒绝', esc1.status === 403 || esc1.status === 404,
     `HTTP ${esc1.status}`);
 
-  const esc2 = await fetch(BASE + '/base/..%2f..%2fmain.js');
+  const esc2 = await fetch(BASE + '/base/..%2f..%2fserver.js');
   check('/base/ 穿越被拒绝', esc2.status === 403 || esc2.status === 404,
     `HTTP ${esc2.status}`);
 
@@ -376,7 +316,7 @@ async function testLiveCrawl() {
   const backups = new Map();
   for (const name of before) {
     if (!/^spbtj-\d{8}\.csv$/i.test(name)) continue;
-    try { backups.set(name, fs.readFileSync(path.join(ROOT, 'output', name))); } catch (e) { /* 读不到就算了 */ }
+    try { backups.set(name, fs.readFileSync(path.join(outputDir, name))); } catch (e) { /* 读不到就算了 */ }
   }
 
   const r = await runToEnd({
@@ -387,10 +327,10 @@ async function testLiveCrawl() {
 
   const res = r.status.result;
   check('SPB 抓到数据', res.totalSpb > 0, `${res.totalSpb} 条`);
-  eq('输出目录为项目目录（开发模式）',
-     path.resolve(res.outputDir), path.resolve(ROOT, 'output'));
-  check('产出文件落在项目 output/',
-    res.files.length > 0 && res.files.every(f => path.resolve(f).startsWith(path.resolve(ROOT, 'output'))),
+  eq('输出目录为数据根下的 exports',
+     path.resolve(res.outputDir), path.resolve(outputDir));
+  check('产出文件落在服务导出目录',
+    res.files.length > 0 && res.files.every(f => path.resolve(f).startsWith(path.resolve(outputDir))),
     JSON.stringify(res.files));
 
   // 通过 HTTP 拉回，验证渲染进程拿到的是可解析的 GBK CSV
@@ -435,13 +375,13 @@ async function testLiveCrawl() {
 
   let removed = 0;
   for (const f of newOutputFiles) {
-    try { fs.unlinkSync(path.join(ROOT, 'output', f)); removed++; } catch (e) { /* 忽略 */ }
+    try { fs.unlinkSync(path.join(outputDir, f)); removed++; } catch (e) { /* 忽略 */ }
   }
 
   // 把被覆盖的同名文件恢复回跑测试前的内容
   let restored = 0;
   for (const [name, buf] of backups) {
-    const p = path.join(ROOT, 'output', name);
+    const p = path.join(outputDir, name);
     try {
       if (!buf.equals(fs.readFileSync(p))) { fs.writeFileSync(p, buf); restored++; }
     } catch (e) { /* 不存在或读不到则忽略 */ }
@@ -478,6 +418,7 @@ async function main() {
 
   console.log('\n' + '='.repeat(50));
   console.log(`通过 ${passed} 项，失败 ${failed} 项`);
+  await service.stop(instance.server);
   process.exit(failed === 0 ? 0 : 1);
 }
 

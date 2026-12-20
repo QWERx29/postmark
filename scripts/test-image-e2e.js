@@ -196,7 +196,6 @@ setTimeout(() => {
      路径必须是绝对的：本测试页由 /scripts/ 提供，相对路径会解析成
      /scripts/js/... 而 404，页面直接变成空壳。 -->
 <script src="/node_modules/echarts/dist/echarts.min.js"></script>
-<script src="/node_modules/xlsx/dist/xlsx.full.min.js"></script>
 <script src="/node_modules/jsbarcode/dist/JsBarcode.all.min.js"></script>
 
 <script src="/js/data.js"></script>

@@ -3,13 +3,46 @@ name = "postmark"
 version = "1.1.2"
 description = "新一代集邮管理系统 — Tauri 2 外壳"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.90"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
-# 只用来拉起并管理已有的 Node 服务器，不实现任何业务逻辑
 tauri = { version = "2", features = [] }
 anyhow = "1"
 thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+# 保持迁移时对象字段顺序，避免读写 JSON 后改变校验和。
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+# P0-D R2：复用 Tauri 的 Tokio 运行时。HTTP 只需本机 HTTP/1 和原始请求体。
+tokio = { version = "1", features = ["rt-multi-thread", "net", "fs", "io-util", "sync", "time", "macros"] }
+regex = "1"
+httpdate = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+tokio-util = { version = "0.7", features = ["io"] }
+http-body-util = "0.1"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# Windows 使用系统 TLS，保留上游压缩格式与原始字节解码能力。
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "form", "query", "stream", "gzip", "deflate", "brotli"] }
+encoding_rs = "0.8"
+
+# 旧备份包使用 Store / Deflate；Excel 读写与备份共用 zip 9。
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+calamine = { version = "0.40", default-features = false }
+rust_xlsxwriter = { version = "0.106", default-features = false }
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 # 处理 tauri.conf.json（图标、资源、安装包配置）。

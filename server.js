@@ -1,24 +1,15 @@
 /**
  * 本地 HTTP 服务器 —— 新一代集邮管理系统
  * ==========================================
- * 本文件是从 main.js 平移出来的「与应用外壳无关」的服务端：
+ * Tauri 过渡期服务端：
  *   - 静态文件（index.html / js / css / geo / 前端库）
  *   - /base/* 与 /output/* 的受控文件映射
  *   - /api/crawl/* 爬虫作业接口
  *
  * 设计要点
  * --------
- * 1. 本文件**不 require('electron')**，因此同一份代码可以被：
- *      - launch.js（Node 直接跑，系统浏览器当窗口）
- *      - main.js（Electron 外壳，可选）
- *      - node server.js（纯命令行，排错用）
- *    三者共用，不会出现两套服务器逻辑各自演化。
- *
- * 2. 所有路径都以显式传入的 root 为基准，不再依赖 __dirname 的巧合位置。
- *    root 由调用方给出（Electron 传 __dirname，Node 传项目根），
- *    这样打包成 asar 时路径依然正确。
- *
- * 3. 端口保持固定（默认 19876）。Local Storage 按 origin 隔离，
+ * Tauri 与开发命令共用此入口，静态资源由 root 指定。
+ * 端口保持固定（默认 19876）。Local Storage 按 origin 隔离，
  *    端口一变就等于换了一份数据 —— 因此**任何情况下都不要随机端口**，
  *    宁可启动失败让用户看到，也不要静默换端口把记录"变没"。
  *
@@ -142,7 +133,6 @@ function setupConsoleEncoding() {
 
 // ---- 目录解析 ----
 // root 是应用根目录（静态文件与 base/ 的所在处）。
-// packagedExeDir 供 Electron 便携版确定数据根。
 
 /**
  * 创建一份目录解析器。返回的函数都绑定到同一个 root，
@@ -152,7 +142,7 @@ function createPaths(opts) {
   const root = path.resolve(opts.root);
 
   const storage = require('./data-paths');
-  const dirs = storage.prepare(process.env.PORTABLE_EXECUTABLE_DIR || opts.packagedExeDir || root);
+  const dirs = storage.prepare(opts.packagedExeDir || root);
   const bundled = path.join(root, 'base');
   const resolveBaseDir = () => fs.existsSync(dirs.base) ? dirs.base : bundled;
   // 用户第一次确认更新时才生成工作副本，随包参考库始终只读。
@@ -325,7 +315,7 @@ function sendJson(res, status, obj) {
 //   1. index.html 为了 17TRACK 设了 <meta name="referrer" content="no-referrer">，
 //      OSM 会以「Referer is required by tile usage policy」返回 403；
 //   2. OSM 的使用条款要求客户端带上能标识应用的 User-Agent，浏览器里的 UA
-//      由 Electron / WebView 决定，改不了。
+//      由 WebView 决定，改不了。
 // 服务端代取可以同时满足这两点：带明确的 User-Agent、不需要 Referer
 // （条款里写明 native app 可以没有 Referer），并按条款返回 7 天缓存头。
 // 瓦片在内存里留最近 400 张，重复浏览不再回源。

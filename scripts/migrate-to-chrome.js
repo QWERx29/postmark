@@ -1,34 +1,5 @@
 #!/usr/bin/env node
-/**
- * 迁移到浏览器 profile — Electron profile → Chrome 专属 profile
- * =============================================================
- * 把 Electron profile（.userdata 或 %APPDATA%\postmark-system）里的
- * Chromium Local Storage 整体搬到浏览器专属 profile，使浏览器模式能直接
- * 看到原有的收藏记录与 PO 参考库。
- *
- * 为什么可以整份复制
- * ------------------
- * Local Storage 按 **origin** 隔离，键名以 `_http://127.0.0.1:19876` 开头。
- * 只要端口固定不变，新旧 profile 的 origin 完全相同，键名也就完全一致，
- * 因此 leveldb 可以原样复制，无需重新编码。
- * （这也正是启动器坚持固定端口、绝不随机降级的原因。）
- *
- * 用法:
- *   node scripts/migrate-to-chrome.js              # 干跑：只报告，不动文件
- *   node scripts/migrate-to-chrome.js --apply      # 真正执行迁移
- *   node scripts/migrate-to-chrome.js --apply --source=system
- *   node scripts/migrate-to-chrome.js --apply --source=.userdata --target=data\browser-chrome
- *
- * 安全保证
- * --------
- *   - 源目录只读，绝不修改；
- *   - 目标 profile 已存在时，先整份备份到 _recovery/ 再覆盖；
- *   - 复制完成后重新解析目标目录并比对记录数，对不上就明确报错，
- *     不会静默通过。
- *
- * 迁移后请在界面里确认一次记录条数：脚本只能核到"磁盘上的数据对不对"，
- * "浏览器真正读出来了没有"只有界面能证明。
- */
+/** 旧 Electron / Chrome Local Storage → Tauri WebView2。关闭应用后先干跑，确认路径再加 --apply。 */
 
 'use strict';
 
@@ -45,51 +16,16 @@ const RECOVERY_DIR = path.join(ROOT, '_recovery');
 const LS_SUBPATH_BROWSER = path.join('Default', 'Local Storage', 'leveldb');
 const LS_SUBPATH_ELECTRON = path.join('Local Storage', 'leveldb');
 
-/** 与 src-tauri/tauri.conf.json 的 identifier 保持一致 */
-const TAURI_IDENTIFIER = 'com.postmark.system';
-
-/**
- * 目标端预设。不同外壳把 Local Storage 放在不同位置：
- *   - chrome  ：<项目>/data/browser-chrome/Default/Local Storage/leveldb
- *   - edge    ：同上（只是浏览器不同，布局一致）
- *   - webview2：%LOCALAPPDATA%\<appId>\EBWebView\Default\Local Storage\leveldb
- *               WebView2 会在 user data folder 下再套一层 EBWebView。
- * 之所以必须区分：目标路径算错的话，数据会写到一个谁也不读的地方，
- * 表现为"迁移成功了但界面还是空的"。
- */
-const PRESETS = {
-  chrome: {
-    label: 'Chrome 专属 profile（浏览器模式）',
-    targetRoot: () => path.join(ROOT, 'data', 'browser-chrome'),
-    subPath: LS_SUBPATH_BROWSER,
-  },
-  edge: {
-    label: 'Edge 专属 profile（浏览器模式）',
-    targetRoot: () => path.join(ROOT, 'data', 'browser-edge'),
-    subPath: LS_SUBPATH_BROWSER,
-  },
-  webview2: {
-    label: 'WebView2（Tauri 外壳）',
-    // Tauri 用 app_local_data_dir()：Windows 上是 %LOCALAPPDATA%\<identifier>，
-    // identifier 与 tauri.conf.json 的 identifier 必须一致。
-    targetRoot: () => path.join(
-      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-      TAURI_IDENTIFIER
-    ),
-    subPath: path.join('EBWebView', 'Default', 'Local Storage', 'leveldb'),
-  },
-};
-
 /** leveldb 的锁与日志文件：复制过去有害无益，由目标端重新生成 */
 const SKIP_FILES = new Set(['LOCK', 'LOG', 'LOG.old']);
 
 const SOURCES = {
   project: {
-    label: '项目内 .userdata（npm start 使用的 profile）',
+    label: '项目内 .userdata（旧 Electron profile）',
     dir: path.join(ROOT, '.userdata'),
   },
   system: {
-    label: '%APPDATA%\\postmark-system（npm run start:electron 使用的 profile）',
+    label: '%APPDATA%\\postmark-system（旧 Electron profile）',
     dir: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'postmark-system'),
   },
 };
@@ -161,7 +97,7 @@ function main() {
   const origin = `http://127.0.0.1:${opts.port}`;
 
   console.log('============================================================');
-  console.log(' Local Storage 迁移：Electron profile → 浏览器 profile');
+  console.log(' Local Storage 迁移：旧 profile → Tauri WebView2');
   console.log('============================================================');
   console.log(` 固定 origin : ${origin}`);
   console.log(` 模式        : ${opts.apply ? '执行迁移 (--apply)' : '干跑（只报告，不动文件）'}`);
@@ -177,7 +113,7 @@ function main() {
     const dir = path.resolve(opts.source);
     srcLs = fs.existsSync(path.join(dir, LS_SUBPATH_ELECTRON))
       ? path.join(dir, LS_SUBPATH_ELECTRON)
-      : dir;
+      : fs.existsSync(path.join(dir, LS_SUBPATH_BROWSER)) ? path.join(dir, LS_SUBPATH_BROWSER) : dir;
     console.log(` 源 profile  : ${dir}`);
   }
 
@@ -198,21 +134,13 @@ function main() {
   }
 
   // ---- 2. 定位目标 ----
-  // 目标由 preset 决定（不同外壳的 Local Storage 位置不同）。
-  // 未给 --preset 时保持原有默认：Chrome 专属 profile。
-  const presetName = opts.preset || 'chrome';
-  const preset = PRESETS[presetName];
-  if (!preset) {
-    console.error(`\n[错误] 未知的 --preset=${presetName}`);
-    console.error(`       可选: ${Object.keys(PRESETS).join(' / ')}`);
-    process.exit(1);
-  }
-  console.log(`\n 目标端      : ${preset.label}`);
-
-  const targetProfile = opts.target
-    ? path.resolve(ROOT, opts.target)
-    : preset.targetRoot();
-  const dstLs = path.join(targetProfile, preset.subPath);
+  if (opts.preset && opts.preset !== 'webview2') throw new Error('仅支持 webview2 目标');
+  const root = process.env.POSTMARK_DATA_DIR || path.join(
+    process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+    'com.postmark.system', 'data');
+  const targetProfile = opts.target ? path.resolve(ROOT, opts.target)
+    : require('../data-paths').directories(path.resolve(root)).webview;
+  const dstLs = path.join(targetProfile, 'EBWebView', 'Default', 'Local Storage', 'leveldb');
   console.log(` 目标 profile: ${targetProfile}`);
   console.log(` 目标 leveldb: ${dstLs}`);
 
@@ -233,7 +161,7 @@ function main() {
     console.log('\n------------------------------------------------------------');
     console.log(' 干跑结束，未修改任何文件。');
     console.log(' 确认无误后执行：');
-    console.log('   node scripts/migrate-to-chrome.js --apply');
+    console.log('   在原命令末尾追加 --apply，保留原有的来源和目标参数。');
     console.log('------------------------------------------------------------');
     return;
   }
@@ -269,10 +197,10 @@ function main() {
   }
 
   console.log('\n------------------------------------------------------------');
-  console.log(' 迁移完成，磁盘上的数据已逐条核对一致。');
+  console.log(' 迁移完成，源与目标的记录数一致。');
   console.log(' 请再启动一次应用，在界面里确认记录条数：');
   console.log('');
-  console.log('   node launch.js         （或双击 启动(浏览器).cmd）');
+  console.log('   请打开对应数据目录的 postmark.exe。');
   console.log('');
   console.log(` 界面应显示 ${srcInfo.count} 条记录。若显示为 0，请把上面的输出发给维护者。`);
   console.log('------------------------------------------------------------');

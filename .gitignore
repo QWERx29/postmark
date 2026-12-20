@@ -10,11 +10,11 @@ Thumbs.db
 node_modules/
 release/
 
-# 本地数据：npm start 使用的 Electron profile，以及记录恢复/备份产物
+# 本地数据：旧 Electron profile，以及记录恢复/备份产物
 .userdata/
 _recovery/
 
-# 浏览器模式（launch.js）使用的专属浏览器 profile：记录与缓存都在这里
+# 本地数据根及旧浏览器 profile
 data/
 
 # Tauri：本地 Rust 工具链、构建产物、暂存资源（都是可重建的，不入库）

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>集邮管理系统 · 服务状态</title>
+<style>
+body { margin: 12vh auto; padding: 2rem; max-width: 42rem; color: #000; font: 10.5pt/1 "Microsoft YaHei", sans-serif }
+h1 { font: inherit; font-weight: bold; margin-bottom: 2rem }
+p { margin: 1.2rem 0 }
+</style>
+<h1>本地服务已启动</h1>
+<p id="database">正在读取数据库状态…</p>
+<p>此页只读取数据库状态。<a href="/">打开集邮管理系统</a></p>
+<script>
+  const database = document.getElementById('database');
+  fetch('/api/db/migration', { cache: 'no-store' })
+    .then(response => response.json())
+    .then(data => {
+      if (!data.ok) throw new Error(data.error);
+      const state = data.migration.done ? '首次数据导入已完成' : '尚未执行首次数据导入';
+      database.textContent = 'SQLite 已连接，数据库结构版本 ' + data.userVersion + '，' + state + '。';
+    })
+    .catch(error => { database.textContent = '数据库状态读取失败：' + error.message; });
+</script>
+</html>

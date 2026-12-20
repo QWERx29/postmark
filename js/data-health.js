@@ -631,24 +631,7 @@
     const stamp = fmtTime(r.at).replace(/[-: ]/g, '').slice(0, 12);
     const filename = `数据体检-${stamp}.csv`;
 
-    if (typeof ExportUtils !== 'undefined' && ExportUtils && typeof ExportUtils.downloadCsv === 'function') {
-      ExportUtils.downloadCsv(filename, headers, rows);
-      return;
-    }
-    // 兜底：手工拼 CSV
-    const csv = [headers].concat(rows).map(row => row.map((cell) => {
-      const s = String(cell == null ? '' : cell);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    }).join(',')).join('\r\n');
-    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return ExportUtils.downloadCsv(filename, headers, rows);
   }
 
   // ============================================================

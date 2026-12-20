@@ -6,7 +6,7 @@
  * 本模块提供只读解析能力，供以下场景复用：
  *
  *   - scripts/recover-localstorage.js  ：离线把数据导出成 JSON（灾备/恢复）
- *   - scripts/migrate-to-chrome.js     ：从 Electron profile 迁移到浏览器 profile
+ *   - scripts/migrate-to-chrome.js     ：从旧 profile 迁移到 WebView2
  *
  * 格式要点
  * --------

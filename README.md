@@ -2,11 +2,9 @@
 
 面向集邮者的日戳（邮戳）收藏管理桌面应用，同时内置一套全国邮政网点数据的抓取与比对工具链。
 
-应用基于 **Electron**，在本地启动一个轻量 HTTP 服务器（默认 `127.0.0.1:19876`），
-前端页面通过该服务器访问主进程中的爬虫引擎与数据目录，从而绕开 `file://` 协议的跨域限制。
-**应用只监听回环地址；除主动抓取邮政官网数据、使用「工具箱 · 机戳查询」时访问
-`uprins.com`，以及「邮件管理 · 查询」按需加载 17TRACK 查询组件（`www.17track.net`）外，
-不产生任何外部连接。**
+应用基于 **Tauri 2**，在主进程内运行 Rust HTTP 服务，固定监听 `127.0.0.1:19876`。
+**R5 已验收，R6 和 R7 待验收**。在线采集、网点比对、机戳与机构号查询、地图瓦片代理、备份恢复、图片管理和文件转换均由 Rust 服务处理。日常管理藏品请先关闭新版，再使用原有旧版程序及其配套资源。
+应用只监听回环地址。采集、网点及机戳查询、地图瓦片、17TRACK 查询组件等功能按需联网。
 
 ---
 
@@ -37,7 +35,7 @@
 | 数据安全 | 侧边栏底部「数据安全」，三个页签：**备份与恢复**（六表 + 全部图片 + base 签名 + 版本号打成一个 zip；六表含日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态；恢复前校验格式与版本，可选合并 / 覆盖；启动自动把六表快照到 `data/backups/`，保留最近 N 份，快照可单条删除或勾选批量删除）、**图片管理**（引用统计、孤儿图片清理、挂接到记录、旧目录启动时自动复制）、**回收站**（删除的日戳记录保留 30 天，可恢复） |
 | 数据导入导出 | 「全部记录」工具栏的**导入 / 导出**一个按钮打开弹窗：导出 Excel / CSV / JSON，导入 JSON / Excel，下载 Excel 导入模板。导出范围跟随列表——勾选了记录只导出勾选的，否则导出当前筛选结果（没有筛选就是全部）；导入按 id 与机构号判重，可选跳过 / 覆盖 / 作为新记录 |
 | 录入效率 | 保存并继续（只保留省 / 市 / 日期，区/县回到「请选择」，网点名称、邮编、机构号清空）、同网点识别与追加戳号、草稿自动保存、Ctrl+S 保存 / Ctrl+V 粘贴截图 / Esc 只收起浮层（不关闭录入表单，取消或保存才关闭）、复制上一条、最近网点、挂号信邮件号码扫码枪输入与 13 位信函条码即时校验（平信号码只做统计，不校验） |
-| 外观与关于 | 顶栏右侧的图标按钮按「跟随系统 → 浅色 → 深色」循环；侧边栏「关于」页显示版本、运行方式（Electron / Tauri / 浏览器）、Node 与平台、数据目录，并可三选一固定外观。深色模式覆盖主要页面、表单、表格、弹窗与 ECharts 图表；切换后图表按新配色重绘 |
+| 外观与关于 | 顶栏右侧的图标按钮按「跟随系统 → 浅色 → 深色」循环；侧边栏「关于」页显示版本、运行方式（Tauri / 开发服务）、Node 与平台、数据目录，并可三选一固定外观。深色模式覆盖主要页面、表单、表格、弹窗与 ECharts 图表；切换后图表按新配色重绘 |
 | 持久化 | 浏览器 `localStorage`（详见 [前端数据存储](#前端数据存储)）；读取带内存缓存，JSON 损坏时保留原始串并提示导出 / 恢复，处理前阻止覆盖 |
 
 ### 图片上传与处理
@@ -56,7 +54,7 @@
 | 保存 | 服务端先写 `.part` → 校验大小 → `rename` 原子替换，中途失败不会留下半截文件 |
 | 记录关联 | 记录只存**相对路径**（`photos: string[]`），缩略图经 `/images/*` 回读 |
 
-关键约束：渲染层没有 Node 权限（这是 `launch.js` 能拿浏览器当窗口的前提），
+关键约束：渲染层没有 Node 权限，
 所以文件系统操作全部落在服务端 `img-export.js`，由 `/api/images/*` 暴露；
 渲染层只负责解码与编码。
 
@@ -205,21 +203,50 @@ CLI 只负责写 `data/exports/`，不会弹出 base 更新确认；需要更新
 
 ---
 
-## 环境要求
+## 启动与构建
 
-- **Node.js**（依赖声明要求 `>= 14`，本项目在 v22 上开发验证）
-- **Windows**（打包目标为 Windows 便携版；对比已改为纯 JS，不再依赖外部 exe）
-- 抓取功能需要联网访问 `iframe.chinapost.com.cn` 与 `zwfw.spb.gov.cn`
+Windows 用户打开 `postmark.exe` 即可，需要 WebView2 Runtime。便携版请把同级的 `resources/` 一起保留。过渡期打包仍复制 Node，当前桌面入口不再启动它。每个 Windows 会话只运行一个窗口，重复启动会退出新进程。关闭主窗口后停止监听。
 
-## 快速开始
+桌面端独占绑定 `127.0.0.1:19876`，保持 WebView 来源稳定。若绑定失败，窗口显示原因及日志路径，不切换端口、不接入已有服务，也不会终止占用进程。可在 PowerShell 运行 `Get-NetTCPConnection -State Listen -LocalPort 19876` 查看 OwningProcess，确认占用者后正常退出相应程序，再重启应用。启动和停服日志写入 `data/app/logs/server.log`，单文件上限 2 MiB，另保留 4 份历史日志。
 
-```bash
-npm install     # 安装依赖
-npm start       # 开发模式启动（scripts/start.js 包装，会自动降级）
+### R6 和 R7 验收
+
+在项目根目录重新执行 `node scripts/stage-tauri-resources.js`，使前端与 Rust 服务同步。使用 `POSTMARK_DATA_DIR` 指向独立测试副本。旧版程序请使用其配套资源，避免两个程序同时操作同一数据目录。
+
+1. 用同一批 CSV 对照旧版的同源和横向比对，包括重名、撤销、改名与重新出现的网点。预览写入 `cache/tmp/_refstage/`，确认更新后检查 `exports/reference/` 和 `base_old.csv`。每个文件单独替换，写入中断时请核对整组文件。
+2. 选择一个省测试两个数据源、取消和重试，再验收港澳台四站、网点查询、两类机戳链接及地图瓦片。检查 `app/logs/`、`app/sessions/` 和 `exports/`。
+3. 核对启动自动快照和手动快照，预览旧版 ZIP 后分别取消和恢复，检查表数据、回收站、历史、成就及重名图片的跳过和覆盖。恢复默认限制上传和图片解压总量各 2 GiB，单图上限 512 MiB。
+4. 核对图片列表、孤儿清理和未归档图片。导入旧版 XLS、XLSX、JSON，导出 Excel 模板、中文 CSV 和 JSON，检查前导零、引号和多行地址。文件转换请求及 XLSX 解压各限 256 MiB，首张工作表限 200 万格。
+
+### R5 首页与文件服务验收
+
+构建前应已暂存 `resources/app/index.html`、前端脚本、样式、第三方库、地图和参考库。桌面入口打开 `/`，服务状态页保留在 `/status.html`。正式首页会执行原前端的启动逻辑，包括首次导入、清理过期妥收邮件和机戳初始化。
+
+1. 检查主题与侧栏首屏、全国地图和省市下钻、参考库及港澳台数据。参考库优先读取 `data/exports/reference`，没有工作副本时读取随包 `base`。
+2. 在测试库新增和编辑日戳、机戳、邮件、退信和愿望，重启后检查记录、回收站、历史、成就与设置。确认关于页的数据库和文件目录指向测试目录。
+3. 上传中文文件名图片，检查未归档目录、重名另存与覆盖、重新加载图片。两次导出同名文件时，应保留原文件并生成带序号的副本。
+4. 确认 `/data/postmark.db` 不可直接读取，缺失图片返回 404。缓存清理仅在迁移完成且用户确认后安排，下次启动时执行，会清掉 WebView 回退数据。
+
+### R4 数据库验收
+
+Rust 服务独占端口后打开当前数据根下的 `postmark.db`。新库按 [v1.sql](src-tauri/src/db/v1.sql) 建表，已有 v1 库直接读取，高于 v1 的库拒绝打开。打开失败时数据库接口返回 503，状态页显示原因。数据库结构版本与首次导入标记相互独立。
+
+接口沿用 [R1 第 07–11 项](docs/p0-d-r1.md)。正式首页的 `js/dbclient.js` 在未完成迁移时提交 `/api/db/migrate`，按 localStorage 内容全量替换未标记完成的库。已有完成标记的库直接加载。状态页只读取迁移状态。
+
+可在项目 Rust 构建环境下进入 `src-tauri`，执行 `cargo test --locked --bin postmark db::tests::`。这组用例使用内存库。真实文件兼容性另用旧版备份副本对照业务表顺序、五类回收站、历史、成就、设置与迁移报告，并检查错误来源请求返回 403。
+
+### 开发与打包
+
+使用 Node.js 22.13+、PowerShell 7 和 Windows Rust 1.90+ MSVC 工具链。构建脚本从项目内 `.rust/cargo/bin/cargo.exe` 调用 Cargo，打安装包还需在同一工具链安装 tauri-cli。服务端迁移依赖及构建基线见 [P0-D R2 选型](docs/p0-d-r2.md)。
+
+```powershell
+npm ci
+npm run build:tauri             # 便携版，输出到 .rust/target/release/
+npm run build:tauri -- -Bundle  # NSIS 安装包
+npm run start:server            # 仅开发排错，Ctrl+C 停止
 ```
 
-启动前会自动跑一次完整性检查（`node doctor.js --preflight`），缺文件或依赖时直接给出修复命令，
-不再等到 `MODULE_NOT_FOUND`。也可以手动执行：
+开发服务启动前会运行完整性检查，也可以手动执行：
 
 ```bash
 npm run doctor
@@ -240,50 +267,14 @@ npm run clean:temp -- --apply
 `--include-tmp-scripts`。`js/css/geo/base/node_modules/.git`
 等一律保护，遇到符号链接/目录联接会直接拒绝删除。运行前请先关闭应用。
 
-`npm start` 由 `scripts/start.js` 包装，做两件事：
-
-**1）数据只有一份。** 固定使用项目内 `.userdata/` profile —— 受限身份写不了 `%APPDATA%`，
-而普通身份默认写 `%APPDATA%`，两边各一份就得反复导出/导入。现在两种身份、每次启动都是同一份数据：
-
-- 首次运行：把 `%APPDATA%\postmark-system` 里的记录复制过来（只读复制，原数据不动）；
-- 之后若系统 profile 反而更新（例如用过 `npm run start:electron`），会先把它备份到
-  `_recovery/profile-backup-<时间>/` 再同步过来，不会出现"这次的记录不见了"。
-
-**2）窗口真的出来才算成功。** 受限环境里可能"进程活着但窗口永远不显示"。包装脚本设置
-`POSTMARK_STARTUP_REPORT=<临时文件>`，`main.js` 在 `boot` / `server` / `shown` / `error`
-节点回执，**只有 `ready-to-show` 之后 `win.isVisible()` 为真才回 `shown`**；收不到就换下一种参数：
-
-| 顺序 | 启动参数 | 适用情形 |
-| --- | --- | --- |
-| ① | `--user-data-dir=<项目>/.userdata` | 正常环境（Chromium 沙箱保留） |
-| ② | 再加 `--no-sandbox` | GPU 子进程建不出来：`GPU process launch failed: error_code=18`（18 = `SBOX_ERROR_CREATE_PROCESS`）→ `GPU process isn't usable. Goodbye.`；或受限身份下沙箱初始化整体被拒（静默退出、`0x80000003`） |
-| ③ | 再加 `--disable-gpu-sandbox` | 只想关 GPU 沙箱、保留渲染进程沙箱时的兜底 |
-
-成功的方式记进 profile 的 `.start-memory.json`，下次直接用它、不再重复试错。
-启动前会检查 19876 端口是否被占用（换端口会让 Local Storage 的 origin 变化，记录看起来像丢了）。
-`npm run start:electron` 是排错用的直连入口，它仍走 `%APPDATA%` —— 日常请统一用 `npm start`。
-
-打包：
-
-```bash
-npm run build            # Windows 便携版（portable，输出到 release/）
-npm run build:installer  # Windows 安装包
-```
-
-打包时会保留 `node_modules` 中的 `echarts` / `xlsx` / `jsbarcode` / `iconv-lite`。
-对比已改为纯 JS（`csv-compare.js`），不需要 `asarUnpack` 任何可执行文件。
-随包的 `base/` 和 `geo/` 只读，参考库更新与爬取结果写入数据目录。
-
----
-
 ## 目录结构
 
 ```
 postmark/
-├── main.js               # Electron 主进程：内置 HTTP 服务器、目录解析、生命周期
-├── preload.js            # contextBridge 预加载脚本（仅暴露平台信息）
+├── src-tauri/            # Tauri 外壳、启动错误页、Windows 安装包配置
+├── server.js             # 过渡期 Node HTTP 服务
 ├── icon.png              # 应用图标（窗口 / 关于页 / 浏览器标签）
-├── build/icon.ico        # Windows 打包图标（electron-builder）
+├── src-tauri/icons/      # Windows 应用图标
 ├── package.json          # 版本、依赖与打包配置
 ├── index.html            # 单页应用入口
 ├── css/style.css         # 主题变量（浅色 / 深色）与全部界面样式
@@ -387,7 +378,7 @@ Tauri 便携版默认使用程序旁的 `data/`。NSIS 安装版、调试版及�
 
 **共享备份包**只导出业务表、回收站、编辑历史、成就与图片，另带版本及参考库签名。设置、密钥、日志、会话和缓存都不进入包。导出文件和既有备份请单独保管。随程序分发的 `resources/app/base/` 与 `resources/app/geo/` 保持只读。第一次确认更新参考库时在 `exports/reference/` 生成可写副本，后续优先使用这份副本，升级不会覆盖它。
 
-从旧 Tauri 自动切换到便携目录且目标库尚不存在时，使用 SQLite 一致快照复制旧库并检查完整性。首次启动将旧 `images/`、`output/images/`、`output/backup/` 和报告等复制到对应目录，逐文件校验 SHA-256，跳过旧临时文件。旧环境变量 `POSTMARK_IMAGES_DIR` 和 `POSTMARK_OUTPUT_DIR` 仅用作迁移来源。原文件保留，遇到同名不同内容会停止，处理冲突后重启可重试。成功后数据根的 `.layout-v1` 防止重复导入。旧浏览器 profile 保留到启动器退役。
+从旧 Tauri 自动切换到便携目录且目标库尚不存在时，使用 SQLite 一致快照复制旧库并检查完整性。首次启动将旧 `images/`、`output/images/`、`output/backup/` 和报告等复制到对应目录，逐文件校验 SHA-256，跳过旧临时文件。旧环境变量 `POSTMARK_IMAGES_DIR` 和 `POSTMARK_OUTPUT_DIR` 仅用作迁移来源。原文件保留，遇到同名不同内容会停止，处理冲突后重启可重试。成功后数据根的 `.layout-v1` 防止重复导入。旧浏览器 profile 不再自动复制或清理。需要迁移旧 Local Storage 时先关闭应用，用 `npm run migrate:webview2 -- --source=data/browser-chrome` 预览。默认目标为安装版，便携版请加 `--target=<便携目录>/data/cache/webview`。核对路径和记录数后在原命令末尾加 `--apply`。该工具只处理 Local Storage，不合并 SQLite。
 
 在「数据安全 → 备份与恢复 → 清空缓存」确认后，下次完全重启时清理 `cache/` 并重建目录。此前请核对迁移报告并备份，缓存中的旧 localStorage 回退副本也会被清除。地图和坐标按需重新获取，参考库从当前 CSV 重建。
 
@@ -592,7 +583,7 @@ node scripts/test-crawler-concurrency.js  # 邮管局省份并发：参数校验
                                           # 结果顺序、POST 串行、取消、去重与 CSV 兼容（桩件模拟网络）
 node scripts/test-compare-base-old.js  # 对比逻辑：base_old 中已有的「撤销」记录不计入新增网点
 node scripts/test-intelligent-compare.js  # 智能判别子系统单测（内联 fixture）
-node scripts/test-server-routes.js     # 主进程 HTTP 路由（用桩件加载真实 main.js）
+node scripts/test-server-routes.js     # HTTP 路由（独立端口启动 server.js）
 node scripts/test-report-modal.js      # 报告弹窗渲染与日志折叠（DOM 垫片）
 node scripts/gen-crawler-cities.js     # 由 js/data.js 重新生成 crawler-cities.js
 node scripts/recover-localstorage.js   # 从 profile 的 leveldb 导出收藏记录（只读）
@@ -655,7 +646,7 @@ node scripts/check-fixture.js <测试脚本> FIXTURE_BODY   # 检查测试页面
 
 ```bash
 node scripts/verify-packaged-artifacts.js [releaseDir]  # 校验打包文件、对比模块与 iconv-lite 完整性
-node scripts/smoke-packaged.js [exeDir]                 # 需先 build 并让 exe 保持运行
+node scripts/smoke-packaged.js [exeDir]                 # 需先构建并运行 Tauri 便携版
 ```
 
 ---

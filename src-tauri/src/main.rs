@@ -1,23 +1,14 @@
-// 发布版不弹控制台窗口；调试版保留，方便看 Node 服务器的日志。
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-//! 新一代集邮管理系统 — Tauri 2 外壳
-//! ====================================
-//! 职责刻意压到最小：拉起已存在的 Node 服务器，然后把窗口指向它。
-//! 之所以能这么薄，是因为服务器逻辑早已从 Electron 的 main.js 抽到 server.js，
-//! 与外壳完全解耦 —— 换外壳不需要碰任何业务代码。
-//!
-//! 窗口加载的是 **http://127.0.0.1:19876**，而不是 Tauri 的自定义协议。
-//! 这一点是刚需：Local Storage 按 origin 隔离，只有让页面跑在真正的
-//! http://127.0.0.1:19876 上，既有记录才是可见的；用 tauri:// 之类的
-//! 自定义协议会得到另一个 origin，数据会"变成空的"。
-
+mod db;
+mod files;
+mod logs;
 mod server;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 fn data_root(local: &Path) -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("POSTMARK_DATA_DIR").filter(|p| !p.is_empty()) {
@@ -42,50 +33,93 @@ fn data_root(local: &Path) -> Result<PathBuf> {
     Ok(local.join("data"))
 }
 
+#[cfg(windows)]
+fn first_instance() -> Result<bool> {
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
+    let name: Vec<u16> = "Local\\com.postmark.system\0".encode_utf16().collect();
+    // 保留句柄直到进程退出，Windows 会在异常退出后自动释放。
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(GetLastError() != ERROR_ALREADY_EXISTS)
+    }
+}
+
+fn layout(key: &str) -> &'static str {
+    include_str!("../../data-layout.conf").lines()
+        .find_map(|line| line.strip_prefix(key)).expect("缺少目录配置")
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    if !first_instance()? {
+        return Ok(());
+    }
     tauri::Builder::default()
         .setup(|app| {
-            let handle = app.handle();
+            let local = server::normalize_resource_dir(&app.path().app_local_data_dir()?);
+            let mut log = logs::Log::new(&local.join("data"), layout("logs="));
+            let mut profile = None;
+            let startup = (|| -> Result<server::ServerHandle> {
+                let data = server::normalize_resource_dir(&data_root(&local)?);
+                log = logs::Log::new(&data, layout("logs="));
+                log.append(b"\n[tauri] Starting server\n").context("无法写入服务日志")?;
+                let resources = server::normalize_resource_dir(&app.path().resource_dir()?);
+                let service = server::start(&log, &data, &resources)?;
+                profile = Some(data.join(layout("webview=")));
+                Ok(service)
+            })();
 
-            let local = server::normalize_resource_dir(&handle.path().app_local_data_dir()?);
-            let data = server::normalize_resource_dir(&data_root(&local)?);
-            let resource_dir = server::normalize_resource_dir(&handle.path().resource_dir()?);
-            let profile = include_str!("../../data-layout.conf")
-                .lines().find_map(|line| line.strip_prefix("webview="))
-                .context("缺少 WebView 缓存路径")?;
-            let webview = data.join(profile);
-            let server = server::start(&resource_dir, &data, &local)?;
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview);
-            println!(
-                "[tauri] 服务器{}: {}",
-                if server.reused() { "（复用已有实例）" } else { "" },
-                server.url()
-            );
-
-            // ---- 建窗口 ----
-            let url = server.url();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
-                .data_directory(webview)
+            let (url, init) = match startup {
+                Ok(service) => {
+                    let url = WebviewUrl::External(service.url().parse()?);
+                    app.manage(std::sync::Mutex::new(Some(service)));
+                    (url, "window.__POSTMARK_TAURI__ = true;".to_owned())
+                }
+                Err(err) => {
+                    let reason = format!("{err:#}");
+                    let status = match log.append(format!("[tauri] {reason}\n").as_bytes()) {
+                        Ok(()) => "日志文件".to_owned(),
+                        Err(e) => format!("日志写入失败（{e}）"),
+                    };
+                    let message = format!("{reason}\n\n{status}：{}", log.path.display());
+                    (WebviewUrl::App("index.html".into()),
+                     format!("window.startupError = {};", serde_json::to_string(&message)?))
+                }
+            };
+            let mut window = WebviewWindowBuilder::new(app, "main", url)
+                .initialization_script(&init)
                 .title("新一代集邮管理系统")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(1024.0, 700.0)
-                // 启动即最大化；inner_size 只是还原时的窗口尺寸
                 .maximized(true)
-                .center()
-                .build()
-                .map_err(|err| {
-                    eprintln!("[tauri] 创建主窗口失败：{err:?}");
-                    err
-                })
-                .context("创建主窗口失败")?;
-
-            // 交给 Tauri 托管：应用退出时 ServerHandle::drop 会结束 node 进程。
-            app.manage(server);
-
+                .center();
+            if let Some(webview) = profile {
+                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview);
+                window = window.data_directory(webview);
+            } else {
+                window = window.incognito(true);
+            }
+            window.build().context("创建主窗口失败")?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // 只在主窗口确实销毁后停服，避免取消关闭时断开服务。
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                if let Some(state) = window.try_state::<std::sync::Mutex<Option<server::ServerHandle>>>() {
+                    let service = state.lock().unwrap().take();
+                    if let Some(service) = service {
+                        service.stop();
+                    }
+                }
+            }
         })
         .run(tauri::generate_context!())
         .context("Tauri 应用启动失败")?;
-
     Ok(())
 }

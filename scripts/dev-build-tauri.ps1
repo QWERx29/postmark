@@ -97,8 +97,9 @@ try {
   if (Test-Path $exe) {
     $mb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
     Write-Host "`n构建成功: $exe ($mb MB)" -ForegroundColor Green
-    Write-Host "直接运行前，请把 resources\ 放到 exe 同级："
-    Write-Host "  copy-item '$SrcTauri\resources' '$env:CARGO_TARGET_DIR\release\resources' -Recurse -Force"
+    $releaseDir = Split-Path -Parent $exe
+    Copy-Item -LiteralPath (Join-Path $SrcTauri 'resources') -Destination $releaseDir -Recurse -Force
+    Write-Host "已同步运行资源到 $releaseDir\resources"
   }
 } finally {
   if ($registryProc -and -not $registryProc.HasExited) {
