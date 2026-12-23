@@ -262,6 +262,7 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 }
 /* 3) 撑满内容区、页面内部自己滚动（表格类页面，顶栏和分页固定） */
 #records-page,
+#scenic-page,
 #meter-page,
 #maintenance-page {
   display: none;
@@ -825,12 +826,13 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 /* ===== Loading Overlay ===== */
 #loading-overlay {
   position: fixed; inset: 0; z-index: var(--z-loading);
-  background: rgba(255,255,255,.9);
+  background: var(--bg);
   display: flex; align-items: center; justify-content: center;
   transition: opacity .4s, visibility .4s;
 }
 #loading-overlay:not(.active) { opacity: 0; visibility: hidden; pointer-events: none; }
 .loading-content { text-align: center; }
+.loading-title { margin-bottom: 24px; color: var(--text); font-size: var(--fs-4xl); font-weight: 600; letter-spacing: 1px; }
 .loading-content p { margin-top: 16px; color: var(--text-4); font-size: var(--fs-lg); }
 .spinner {
   width: 40px; height: 40px; margin: 0 auto;
@@ -838,6 +840,9 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   border-radius: var(--r-circle); animation: spin .8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
 
 /* ===== Responsive ===== */
 @media (max-width: 900px) {
@@ -921,6 +926,27 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   min-width: 88px;
   max-width: 220px;
 }
+#scenic-toolbar #f-scenic-search {
+  flex: 1 1 140px;
+  min-width: 88px;
+  max-width: 220px;
+}
+#scenic-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+#scenic-toolbar #f-scenic-sort { width: 112px; }
+#scenic-toolbar #btn-scenic-sort-dir {
+  height: 30px;
+  min-width: 70px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 #meter-actions {
   display: flex;
   align-items: center;
@@ -963,6 +989,64 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   border-radius: var(--r-1);
   overflow: hidden;
   min-height: 0;
+}
+#scenic-table-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-1);
+  overflow: hidden;
+  min-height: 0;
+}
+#scenic-table { table-layout: fixed; flex-shrink: 0; }
+#scenic-tbody-scroll {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+#scenic-tbody-scroll::-webkit-scrollbar { width: 4px; }
+#scenic-tbody-scroll::-webkit-scrollbar-thumb { background: var(--surface-4); border-radius: var(--r-1); }
+#scenic-pager-info { min-width: 0; }
+#scenic-form-overlay .modal-container { width: 94%; max-width: 900px; }
+#sf-office-group { position: relative; }
+.scenic-id-wrap { display: flex; align-items: center; gap: 6px; }
+.scenic-id-wrap .form-input { flex: 1; min-width: 0; }
+.scenic-id-wrap .btn-small { flex: 0 0 auto; white-space: nowrap; }
+.scenic-id-hint { font-size: var(--fs-sm); color: var(--text-4); line-height: 1.5; }
+.scenic-office-row { display: flex; gap: 8px; }
+.scenic-office-row .form-input { flex: 1; min-width: 0; }
+.scenic-office-row #sf-office-code,
+.scenic-office-row #mf-office-code { flex: 0 0 130px; }
+.scenic-id-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scenic-name-cell,
+.scenic-office-cell,
+.scenic-date-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scenic-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.scenic-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scenic-date-cell { font-variant-numeric: tabular-nums; }
+.scenic-office-loc {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scenic-ops-cell { white-space: nowrap; }
+.scenic-kind-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--r-1);
+  line-height: 16px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--pk-color, var(--surface-3));
+  color: var(--pk-ink, #fff);
 }
 /* 「全部记录」顶部：分页信息 + 上一页 / 下一页 */
 .records-pager {
@@ -1016,13 +1100,16 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 .rec-status-tag.is-fake { background: var(--fake-soft); color: var(--fake); }
 #records-tbody .rec-actions,
 #meter-table .rec-actions,
-#meter-table-body .rec-actions { white-space: nowrap; }
+#meter-table-body .rec-actions,
+#scenic-tbody .rec-actions { white-space: nowrap; }
 #records-tbody .rec-actions .btn-edit:hover,
 #meter-table .rec-actions .btn-edit:hover,
-#meter-table-body .rec-actions .btn-edit:hover { border-color: var(--info); color: var(--info); }
+#meter-table-body .rec-actions .btn-edit:hover,
+#scenic-tbody .rec-actions .btn-edit:hover { border-color: var(--info); color: var(--info); }
 #records-tbody .rec-actions .btn-del:hover,
 #meter-table .rec-actions .btn-del:hover,
-#meter-table-body .rec-actions .btn-del:hover { border-color: var(--accent); color: var(--accent); }
+#meter-table-body .rec-actions .btn-del:hover,
+#scenic-tbody .rec-actions .btn-del:hover { border-color: var(--accent); color: var(--accent); }
 /* 「全部记录」首列是勾选框；「邮资机戳」没有勾选列，故只作用于记录表 */
 #records-table th:first-child,
 #records-tbody td:first-child { width: 32px; text-align: center; }
@@ -1149,6 +1236,10 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 /* ===== 表单 ===== */
 .form-row { display: flex; gap: 12px; margin-bottom: 14px; }
 .form-row.triple > .form-group { flex: 1; min-width: 0; }
+/* 网点位置：网点四项（名称/邮编/机构号/类型状态）并排一行 */
+.form-row.quad > .form-group { flex: 1; min-width: 0; }
+/* 假邮局说明等：网点位置区块内的独立提示行（原贴在状态下拉框右侧） */
+#entry-form .form-section > .status-hint { margin: 0 0 12px; font-size: var(--fs-xs); color: var(--text-4); line-height: 1.5; }
 /* 批量编辑：状态 / 机构号两列一行 */
 #batch-form .form-row.pair > .form-group { flex: 1 1 0; min-width: 0; }
 /* 邮局类型/状态单独占一行，下拉框不拉满整行 */
@@ -1309,26 +1400,6 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   gap: 12px;
   padding: 4px 24px 0;
 }
-
-/* ===== 邮政编码提示 ===== */
-.postal-hint {
-  font-size: var(--fs-sm);
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 4px 10px;
-  border-radius: var(--r-1);
-  margin-bottom: 6px;
-  line-height: 1.5;
-}
-
-/* ===== 机构号提示（小字，只提醒不拦截保存） ===== */
-.instcode-hint {
-  font-size: var(--fs-sm);
-  color: var(--text-4);
-  line-height: 1.5;
-  margin-top: 4px;
-}
-.instcode-hint.is-warn { color: var(--warn); }
 
 /* 机构号输入框：绿 = 名称匹配到的机构号；橙 = 未匹配 / 与匹配结果不同 */
 #f-instcode.instcode-matched {
@@ -2077,10 +2148,11 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 }
 
 /* ============================================================
-   邮件管理（占位页面）
+   占位页面（邮件管理 / 风景/文化日戳）
    ============================================================ */
 #mail-container { display: flex; flex-direction: column; }
-.mail-placeholder {
+.mail-placeholder,
+.scenic-placeholder {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2090,8 +2162,10 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
   text-align: center;
 }
 .mail-placeholder-ico { font-size: var(--fs-num); color: var(--text-6); }
-.mail-placeholder-title { font-size: var(--fs-xl); font-weight: 600; color: var(--text-3); }
-.mail-placeholder-desc { font-size: var(--fs-md); color: var(--text-5); }
+.mail-placeholder-title,
+.scenic-placeholder-title { font-size: var(--fs-xl); font-weight: 600; color: var(--text-3); }
+.mail-placeholder-desc,
+.scenic-placeholder-desc { font-size: var(--fs-md); color: var(--text-5); }
 
 /* 「查询」页：17TRACK 的输入框 / 按钮沿用项目表单与主按钮样式 */
 #mail-track-card .toolbar-row { max-width: 560px; margin-bottom: 0; }
@@ -3566,6 +3640,56 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
 .po-detail-link:hover { text-decoration: underline; }
 
 /* ============================================================
+   ===== P2-03-05 网点级统一关联展示 =====
+   ============================================================ */
+.po-detail-assoc-head {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-4);
+}
+.po-detail-assoc-chip {
+  display: inline-block;
+  margin: 2px 6px 2px 0;
+  padding: 2px 9px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  cursor: pointer;
+  text-align: left;
+}
+.po-detail-assoc-chip:hover { background: var(--accent-soft-2); border-color: var(--accent-border-2); }
+.po-detail-assoc-legacy {
+  display: inline-block;
+  margin: 2px 6px 2px 0;
+  padding: 2px 9px;
+  border: 1px dashed var(--border-2);
+  border-radius: var(--r-1);
+  color: var(--text-4);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.po-detail-assoc-thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.po-detail-assoc-thumb {
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-1);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  position: relative;
+  flex: 0 0 auto;
+}
+.po-detail-assoc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ============================================================
    ===== 邮戳图片：正方形照片画廊 =====
    ============================================================ */
 /* 日戳图片 / 邮资机图片两个标签页 */
@@ -4421,6 +4545,26 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
   background: var(--surface-3);
 }
 
+/* ---- 图片管理 · 网点关联弹窗（P2-03-04） ---- */
+.maint-tag-office { background: var(--accent-soft-3); color: var(--accent-strong); }
+.maint-tag-stopped { background: var(--warn-soft); color: var(--warn); }
+.maint-link-field { margin-top: 14px; }
+.maint-link-label { display: block; font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 6px; }
+.maint-link-current { font-size: var(--fs-sm); color: var(--text); margin-bottom: 8px; min-height: 1.5em; }
+.maint-link-current .maint-tag { margin-left: 0; margin-right: 6px; }
+.maint-link-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.maint-link-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.maint-link-sort { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); }
+.maint-link-sort .form-input { width: 5em; }
+.maint-link-office-current { color: var(--accent-strong); }
+
 /* 多行对话框文案（导入去重 / 恢复确认等）：保留换行 */
 #dialog-message { white-space: pre-line; }
 #dialog-actions { flex-wrap: wrap; }
@@ -4506,7 +4650,8 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
 .records-filter-checks .checkbox-label { margin: 0; }
 #records-tbody .rec-actions .btn-detail:hover,
 #meter-table .rec-actions .btn-detail:hover,
-#meter-table-body .rec-actions .btn-detail:hover {
+#meter-table-body .rec-actions .btn-detail:hover,
+#scenic-tbody .rec-actions .btn-detail:hover {
   border-color: var(--info);
   color: var(--info);
 }
@@ -4542,6 +4687,18 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
 @media (max-width: 640px) {
   .record-detail-overlay { padding: 12px; }
   .record-drawer { max-height: 92vh; }
+}
+/* 关联记录嵌套弹窗：覆盖在日戳详情（overlay-1=900）之上、大图查看（overlay-2=950）之下 */
+.record-assoc-overlay { z-index: 925; }
+/* 照片分组标签：日戳 / 风景·文化日戳 / 邮资机戳 */
+.record-photo-group { margin: 0 0 14px; }
+.record-photo-group:last-child { margin-bottom: 0; }
+.record-photo-group-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-4);
+  margin: 0 0 8px;
+  padding-left: 2px;
 }
 .record-drawer-head {
   display: flex;
@@ -4649,7 +4806,8 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
   line-height: 16px;
 }
 /* 「已停用」是备注标记，与种类标签并排显示，灰色区别于六类戳的彩色 */
-.record-detail-photo-tag .photo-stopped-badge {
+.record-detail-photo-tag .photo-stopped-badge,
+.record-detail-photo-tag .photo-meter-badge {
   flex: 0 0 auto;
   max-width: 100%;
   padding: 0 5px;
@@ -5784,7 +5942,6 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
    深色模式补充：少数仍写死色值的组件在这里覆盖
    ============================================================ */
 html[data-theme="dark"] #header { box-shadow: var(--shadow-2); }
-html[data-theme="dark"] #loading-overlay { background: rgba(20,24,22,.88); }
 html[data-theme="dark"] .modal-overlay { background: rgba(0,0,0,.62); }
 html[data-theme="dark"] .omap-attrib { background: rgba(28,33,30,.88); color: var(--text-3); }
 html[data-theme="dark"] .omap-attrib a { color: var(--info); }
@@ -7160,6 +7317,8 @@ html[data-theme="dark"] .gs-panel { box-shadow: var(--shadow-3); }
   #entry-form.modal-body { padding: 12px 16px 0; }
   #entry-form .form-row.triple { flex-wrap: wrap; }
   #entry-form .form-row.triple > .form-group { flex: 1 1 160px; }
+  #entry-form .form-row.quad { flex-wrap: wrap; }
+  #entry-form .form-row.quad > .form-group { flex: 1 1 160px; }
   #entry-form .form-row.status-row { flex-wrap: wrap; gap: 8px; }
   #entry-form .form-row.status-row > .form-group { flex: 1 1 160px; }
   #entry-form .form-row.status-row > .status-hint {

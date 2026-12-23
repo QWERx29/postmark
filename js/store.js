@@ -947,7 +947,7 @@ const RecordStore = {
     return this.getStamps(record).map(s => this.formatStamp(s)).join(separator || '、');
   },
 
-  /** 只显示戳号（不含材质），用于「全部记录」列表 */
+  /** 只显示戳号（不含材质），用于「日戳记录」列表 */
   formatStampNumbers(record, separator) {
     const labels = this.getStamps(record)
       .map(s => normalizeStampNumber(s.number) || '无戳号');

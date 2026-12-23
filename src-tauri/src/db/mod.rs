@@ -11,13 +11,16 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-const VERSION: i64 = 1;
-const TABLES: [(&str, &str); 5] = [
+const VERSION: i64 = 3;
+const TABLES: [(&str, &str); 8] = [
     ("records", "postmark_records"),
     ("meters", "postmark_meter_records"),
     ("mails", "postmark_mail_items"),
     ("returns", "postmark_return_items"),
     ("wishes", "postmark_wish_items"),
+    ("scenics", "postmark_scenics"),
+    ("offices", "postmark_offices"),
+    ("images", "postmark_images"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +47,7 @@ pub(crate) fn backup_tables(state: &Database) -> anyhow::Result<Option<Value>> {
     let tx = db.transaction()?;
     if migration_status(&tx)?["done"] != true { return Ok(None); }
     let mut tables = json!({});
-    let trash = ["trash", "trashMeters", "trashMails", "trashReturns", "trashWishes"];
+    let trash = ["trash", "trashMeters", "trashMails", "trashReturns", "trashWishes", "trashScenics", "trashOffices", "trashImages"];
     for ((kind, _), name) in TABLES.into_iter().zip(trash) {
         tables[kind] = Value::Array(Table { kind, trash: false }.rows(&tx)?);
         tables[name] = Value::Array(Table { kind, trash: true }.rows(&tx)?);
@@ -93,6 +96,18 @@ fn configure(mut db: Connection) -> anyhow::Result<Connection> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("v1.sql"))?;
         tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+    }
+    if version < 2 {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(include_str!("v2.sql"))?;
+        tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
+    }
+    if version < 3 {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(include_str!("v3.sql"))?;
+        tx.pragma_update(None, "user_version", 3)?;
         tx.commit()?;
     }
     Ok(db)

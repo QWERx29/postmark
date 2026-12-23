@@ -53,6 +53,8 @@
   /** 网点候选下拉（懒建） */
   let suggestionsEl = null;
   let officeDebounce = null;
+  /** 当前表单选中网点的稳定 id（OfficeLinks）；新增或改动机构号后为空 */
+  let officeId = '';
 
   /** 当前表单里已保存的邮资机戳图片相对路径 */
   let meterPhotos = [];
@@ -68,7 +70,6 @@
       sortSel: $('f-meter-sort'),
       sortDirBtn: $('btn-meter-sort-dir'),
       addBtn: $('btn-meter-add'),
-      seedBtn: $('btn-meter-seed'),
       exportBtn: $('btn-meter-export'),
       importBtn: $('btn-meter-import'),
       importFile: $('f-meter-import-file'),
@@ -87,6 +88,7 @@
       districtContainer: $('mf-district-container'),
       officeGroup: $('mf-office-group'),
       fOffice: $('mf-print-office'),
+      fOfficeCode: $('mf-office-code'),
       fModel: $('mf-model'),
       fNo: $('mf-no'),
       fUpper: $('mf-upper'),
@@ -333,22 +335,33 @@
     const out = [];
     const seen = new Set();
 
-    function push(name, postalCode, province, city, district, from) {
+    function push(id, code, name, postalCode, province, city, district, from) {
       if (!name) return;
-      const key = `${name}|${province || ''}|${city || ''}|${district || ''}`;
+      const c = String(code || '').replace(/\s+/g, '');
+      const key = c ? 'c:' + c : `n:${name}|${province || ''}|${city || ''}|${district || ''}`;
       if (seen.has(key)) return;
       seen.add(key);
-      out.push({ name, postalCode, province, city, district, from });
+      out.push({ id: id || '', code: c, name, postalCode, province, city, district, from });
     }
 
-    // 1) 自己录入过的日戳记录
+    // 0) 已保存的网点关联（优先，带稳定 id）
+    if (typeof OfficeLinks !== 'undefined') {
+      OfficeLinks.getAll().forEach(o => {
+        if (f.province && o.province && o.province !== f.province) return;
+        if (f.city && o.city && o.city !== f.city) return;
+        if (kw && !`${o.name} ${o.code}`.toLowerCase().includes(kw)) return;
+        push(o.id, o.code, o.name, '', o.province, o.city, o.district, '已保存网点');
+      });
+    }
+
+    // 1) 自己录入过的日戳记录（带机构号，选中后建立网点关联）
     if (typeof RecordStore !== 'undefined') {
       RecordStore.getAll().forEach(r => {
         if (f.province && r.province !== f.province) return;
         if (f.city && r.city !== f.city) return;
         if (f.district && r.district && r.district !== f.district) return;
         if (kw && !String(r.postOffice || '').toLowerCase().includes(kw)) return;
-        push(r.postOffice, r.postalCode, r.province, r.city, r.district, '日戳记录');
+        push('', r.institutionCode, r.postOffice, r.postalCode, r.province, r.city, r.district, '日戳记录');
       });
     }
 
@@ -363,7 +376,7 @@
         let found = PODatabase.search({ ...base, district: f.district });
         // 参考库的区县写法未必与行政区划表一致：按区县查空了就放宽到市，别让候选整片空掉
         if (found.length === 0 && f.district) found = PODatabase.search(base);
-        found.forEach(r => push(r.name, r.postalCode, r.province, r.city, r.district, '参考库'));
+        found.forEach(r => push('', r.code, r.name, r.postalCode, r.province, r.city, r.district, '参考库'));
       } catch (e) { /* 参考库还没水合时忽略，候选为空即可 */ }
     }
 
@@ -385,7 +398,7 @@
       const loc = locParts.join('/');
       item.innerHTML =
         `<span class="po-si-name">${esc(c.name)}</span>` +
-        `<span class="po-si-code">${esc(c.postalCode || '')}</span>` +
+        `<span class="po-si-code">${esc(c.code || c.postalCode || '')}</span>` +
         `<span class="po-si-loc">${esc(loc)}${c.from ? ' · ' + esc(c.from) : ''}</span>`;
       // mousedown：抢在 blur 之前处理，否则先收起就没得点了
       item.addEventListener('mousedown', (e) => { e.preventDefault(); applyCandidate(c); });
@@ -407,6 +420,8 @@
     }
     if (c.district && !getDistrictValue()) setDistrictValue(c.district);
     els.fOffice.value = c.name;
+    els.fOfficeCode.value = c.code || '';
+    officeId = c.id || '';
     hideSuggestions();
   }
 
@@ -545,18 +560,15 @@
     const total = MeterStore.count();
     const term = searchTerm.trim();
 
-    const seeded = (MeterStore.lastSeed && MeterStore.lastSeed.added > 0)
-      ? `（已从日戳记录移植 ${MeterStore.lastSeed.added} 条）`
-      : '';
-    // 总数由分页条统一显示，这里只补它没有的信息：筛选结果数、移植提示。
-    // 两者都没有时留空，`.records-pager-meta > span:empty` 会把它收起。
+    // 总数由分页条统一显示，这里只补筛选结果数；无筛选时留空
+    // （`.records-pager-meta > span:empty` 会把它收起）。
     els.count.textContent = hasActiveFilter(term)
       ? `筛选出 ${list.length} / 共 ${total} 条`
-      : seeded;
+      : '';
 
     if (list.length === 0) {
       els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-5);padding:20px;">${
-        total === 0 ? '暂无邮资机戳，可点「+ 新增」录入，或「从日戳记录移植」' : '没有匹配的记录'
+        total === 0 ? '暂无邮资机戳，可点「+ 新增」录入' : '没有匹配的记录'
       }</td></tr>`;
       renderPager(1, 1, 0);
       return;
@@ -735,6 +747,8 @@
     setDistrictValue(isEdit ? rec.district : '');
 
     els.fOffice.value = isEdit ? rec.printOffice : '';
+    els.fOfficeCode.value = isEdit ? (rec.officeCode || '') : '';
+    officeId = isEdit ? (rec.officeId || '') : '';
     els.fModel.value = isEdit ? rec.meterModel : '';
     els.fNo.value = isEdit ? rec.meterNo : '';
     els.fUpper.value = isEdit ? rec.meterUpperRing : '';
@@ -766,6 +780,7 @@
   function closeForm() {
     if (!formOpen) return false;
     formOpen = false;
+    officeId = '';
     closeCalendar();
     hideSuggestions();
     meterPhotos = [];
@@ -779,7 +794,9 @@
     if (e) e.preventDefault();
     const prov = els.fProvince.value;
     const city = els.fCity.value;
+    const district = getDistrictValue().trim();
     const printOffice = els.fOffice.value.trim();
+    const code = els.fOfficeCode.value.replace(/\s+/g, '');
 
     if (!prov) { await Dialog.alert('请选择省/自治区/直辖市'); return; }
     if (!city) { await Dialog.alert('请选择市'); return; }
@@ -788,12 +805,31 @@
       els.fOffice.focus();
       return;
     }
+    if (!/^\d{8}$/.test(code)) {
+      await Dialog.alert('请填写 8 位机构号（网点编号）。');
+      els.fOfficeCode.focus();
+      return;
+    }
+
+    // 找到或建立网点关联（机构号唯一；已存在则复用原 id）
+    let office = null;
+    if (typeof OfficeLinks !== 'undefined') {
+      office = officeId ? OfficeLinks.getById(officeId) : null;
+      if (!office) office = OfficeLinks.getByCode(code);
+      if (!office) {
+        office = OfficeLinks.add({ code, name: printOffice, province: prov, city, district });
+        if (!office) { await Dialog.alert('网点关联保存失败：机构号可能已存在或无效。'); return; }
+      }
+    }
 
     const data = {
       province: prov,
       city,
-      district: getDistrictValue().trim(),
+      district,
       printOffice,
+      officeId: office ? office.id : '',
+      officeCode: office ? (office.code || code) : code,
+      officeName: office ? (office.name || printOffice) : printOffice,
       meterModel: els.fModel.value.trim(),
       meterNo: els.fNo.value.trim(),
       meterUpperRing: els.fUpper.value.trim(),
@@ -815,32 +851,26 @@
       pageNo = 1;
       MeterStore.add(data);
     }
-    closeForm();
-  }
 
-  // ============================================================
-  // 从日戳记录移植
-  // ============================================================
-  async function handleSeed() {
-    const p = MeterStore.previewSeed();
-    if (p.pending === 0) {
-      await Dialog.alert(p.done > 0
-        ? `没有新的可移植记录（已移植 ${p.done} 条）。`
-        : '日戳记录里还没有勾选「有邮资机」的记录。');
-      return;
+    // P2-03：保存后把本记录图片登记到 ImageLinks 并关联网点（网点解析不到则跳过；已存在则不覆盖）。
+    // 邮资机戳图片统一归 kind=meter。
+    if (office && office.id && typeof ImageLinks !== 'undefined' && typeof ImageLinks.add === 'function') {
+      meterPhotos.forEach((relPath) => {
+        const p = String(relPath || '').trim();
+        if (!p) return;
+        ImageLinks.add({
+          relPath: p,
+          name: p.split('/').pop() || p,
+          officeId: office.id,
+          officeCode: office.code || '',
+          officeName: office.name || printOffice,
+          kind: 'meter',
+          stampKind: '',
+        });
+      });
     }
-    const ok = await Dialog.confirm(
-      `将把 ${p.pending} 条日戳记录里的邮资机信息复制到本表：\n` +
-      '省 / 市 / 县 / 打印网点 / 型号 / 编号 / 表头 / 下环 / 打印日期（取盖销日期）。\n\n' +
-      '日戳记录本身不会被修改，已移植过的不重复；\n' +
-      '注意：日戳记录里没有「上环」和「备注」，移植后为空，可在本表补充。\n\n' +
-      '确定移植吗？'
-    );
-    if (!ok) return;
-    const r = MeterStore.seedFromRecords();
-    pageNo = 1;
-    render();
-    await Dialog.alert(`已移植 ${r.added} 条，跳过 ${r.skipped} 条（之前已移植）。`);
+
+    closeForm();
   }
 
   // ============================================================
@@ -966,7 +996,6 @@
     }
 
     els.addBtn.addEventListener('click', () => openForm(null));
-    els.seedBtn.addEventListener('click', handleSeed);
     els.exportBtn.addEventListener('click', handleExport);
     els.importBtn.addEventListener('click', () => els.importFile.click());
     els.importFile.addEventListener('change', handleImportFile);
@@ -987,6 +1016,8 @@
     });
     els.fOffice.addEventListener('focus', refreshSuggestions);
     els.fOffice.addEventListener('blur', () => { setTimeout(hideSuggestions, 200); });
+    // 手动改动机构号：清除已选网点 id，保存时按新机构号重新解析关联
+    els.fOfficeCode.addEventListener('input', () => { officeId = ''; });
 
     // 打印日期：日历弹窗（统一组件，含年历切换）
     els.dateInput.addEventListener('click', toggleCalendar);
@@ -1018,7 +1049,7 @@
       });
     }
 
-    // 数据变化（含移植 / 导入 / 别处改动）时刷新列表
+    // 数据变化（含导入 / 别处改动）时刷新列表
     MeterStore.onChange(() => { if (els.page.style.display !== 'none') render(); });
 
     render();

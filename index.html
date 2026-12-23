@@ -83,7 +83,11 @@
         <div class="nav-group-body" id="nav-group-records">
           <button type="button" class="nav-item" id="btn-show-records" data-page="records">
             <svg class="nav-ico" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
-            <span>全部记录</span>
+            <span>日戳记录</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-show-scenic" data-page="scenic">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="6.5" r="1.6"/><path d="M3 17.5l5-7 3.2 4 2.3-2.6 5.5 5.6"/><path d="M3.5 20c1.5-.7 3-.7 4.5 0s3 .7 4.5 0 3-.7 4.5 0 3 .7 4.5 0"/></svg>
+            <span>风景/文化日戳</span>
           </button>
           <button type="button" class="nav-item" id="btn-show-meter" data-page="meter">
             <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6.5 9.5h6.5M6.5 14.5h4"/><path d="M16.5 5v14"/></svg>
@@ -231,7 +235,7 @@
 
 <div id="main-container">
   <div id="overview">
-    <div class="ov-item is-clickable" data-ov="records" role="button" tabindex="0" title="在「全部记录」中查看全部日戳">
+    <div class="ov-item is-clickable" data-ov="records" role="button" tabindex="0" title="在「日戳记录」中查看全部日戳">
       <span class="ov-label">收集日戳</span>
       <span class="ov-value" id="ov-stamps">0</span>
     </div>
@@ -295,17 +299,9 @@
     <form id="entry-form" class="modal-body">
       <input type="hidden" id="f-save-id">
 
-      <!-- 快捷操作：复制上一条 / 最近网点 -->
-      <div class="form-quick-actions">
-        <span class="quick-actions-label">快捷填充</span>
-        <button type="button" id="f-copy-last" class="btn-small" title="把上一条记录的内容填入本表单">复制上一条</button>
-        <button type="button" id="f-recent-office" class="btn-small" title="从最近录入的网点中选择">最近网点</button>
-        <div id="f-recent-list" class="recent-office-list" hidden></div>
-      </div>
-
-      <!-- 位置信息 -->
+      <!-- 网点位置（原「位置」+「网点」合并；网点四项并排一行，压缩表单高度避免滚动） -->
       <div class="form-section">
-        <div class="form-section-title">位置</div>
+        <div class="form-section-title">网点位置</div>
         <div class="form-row triple">
           <div class="form-group">
             <label>省/自治区/直辖市 <span class="required">*</span></label>
@@ -324,12 +320,7 @@
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- 邮局信息 -->
-      <div class="form-section">
-        <div class="form-section-title">网点</div>
-        <div class="form-row triple">
+        <div class="form-row quad">
           <div class="form-group postoffice-group">
             <label>邮局名称 <span class="required">*</span></label>
             <input type="text" id="f-postoffice" class="form-input" placeholder="如: 中南海邮政支局" required autocomplete="off">
@@ -337,17 +328,11 @@
           <div class="form-group postalcode-group">
             <label>邮政编码 <span class="required">*</span></label>
             <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required>
-            <div id="f-postalcode-hint" class="postal-hint" style="display:none;"></div>
           </div>
           <div class="form-group instcode-group">
             <label>机构号 <span class="required">*</span></label>
             <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8">
-            <div id="f-instcode-hint" class="instcode-hint" style="display:none;"></div>
           </div>
-        </div>
-
-        <!-- 邮局类型 / 状态 -->
-        <div class="form-row status-row">
           <div class="form-group status-group">
             <label>邮局类型/状态</label>
             <select id="f-status" class="form-select" title="选择「投递部」用于录入投递日戳；「假邮局」= 仍在营业但不在参考库">
@@ -359,8 +344,8 @@
               <option value="fake">假邮局</option>
             </select>
           </div>
-          <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
         </div>
+        <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
       </div>
 
       <!-- 日戳信息 -->
@@ -399,42 +384,6 @@
             </div>
             <div id="f-stamp-list"></div>
           </div>
-        </div>
-      </div>
-
-      <!-- 其他戳种：邮资机 / 风景（文化）日戳 -->
-      <div class="form-section">
-        <div class="form-section-title">其他戳种</div>
-        <label class="checkbox-label">
-          <input type="checkbox" id="f-has-meter"> 有邮资机
-        </label>
-        <div id="f-meter-fields" class="form-row triple" style="display:none;">
-          <div class="form-group">
-            <label>邮资机型号</label>
-            <input type="text" id="f-meter-model" class="form-input" placeholder="型号">
-          </div>
-          <div class="form-group">
-            <label>邮资机编号</label>
-            <input type="text" id="f-meter-no" class="form-input" placeholder="编号">
-          </div>
-          <div class="form-group">
-            <label>表头</label>
-            <input type="text" id="f-meter-header" class="form-input" placeholder="表头文字">
-          </div>
-          <div class="form-group">
-            <label>下环</label>
-            <input type="text" id="f-meter-lower" class="form-input" placeholder="下环文字">
-          </div>
-        </div>
-
-        <div class="entry-option-divider"></div>
-
-        <label class="checkbox-label">
-          <input type="checkbox" id="f-has-scenic"> 有风景（文化）日戳
-        </label>
-        <div id="f-scenic-fields" style="display:none;">
-          <div id="f-scenic-list"></div>
-          <button type="button" id="f-add-scenic" class="btn-small">+ 添加名称</button>
         </div>
       </div>
 
@@ -666,6 +615,183 @@
   </div>
 </div>
 
+<!-- ===== 风景/文化日戳页面（P2-03-01：独立数据表 scenics，无图片） ===== -->
+<div id="scenic-page" style="display:none;">
+  <div id="scenic-header" class="page-head">
+    <h2>风景/文化日戳</h2>
+    <div class="page-head-actions">
+      <button id="btn-scenic-back" class="btn-secondary">← 返回</button>
+    </div>
+  </div>
+  <div id="scenic-toolbar" class="toolbar-row toolbar-row-single">
+    <select id="f-scenic-kind" class="form-select" aria-label="种类筛选">
+      <option value="">全部种类</option>
+      <option value="scenic">风景日戳</option>
+      <option value="culture">文化日戳</option>
+    </select>
+    <select id="f-scenic-province" class="form-select" aria-label="省份筛选">
+      <option value="">全部省份</option>
+    </select>
+    <select id="f-scenic-city" class="form-select" aria-label="城市筛选" disabled>
+      <option value="">全部城市</option>
+    </select>
+    <input type="text" id="f-scenic-search" class="form-input" placeholder="搜索编号 / 戳名 / 网点 / 日期 / 备注..." autocomplete="off">
+    <select id="f-scenic-sort" class="form-select" title="选择排序要素" aria-label="排序要素"></select>
+    <button type="button" id="btn-scenic-sort-dir" class="btn-small" title="切换升序 / 降序">↑ 升序</button>
+    <div id="scenic-actions">
+      <button id="btn-scenic-add" class="btn-small" title="新增一条风景 / 文化日戳">+ 新增</button>
+    </div>
+  </div>
+  <div id="scenic-pager" class="records-pager" hidden>
+    <span class="records-pager-meta">
+      <span id="scenic-pager-info"></span>
+      <span id="scenic-count"></span>
+    </span>
+    <div class="records-pager-actions">
+      <button type="button" id="btn-scenic-prev" class="btn-small" title="上一页">← 上一页</button>
+      <button type="button" id="btn-scenic-next" class="btn-small" title="下一页">下一页 →</button>
+    </div>
+  </div>
+  <div id="scenic-table-wrapper">
+    <table id="scenic-table" class="data-table">
+      <thead>
+        <tr>
+          <th style="width:120px;">编号</th>
+          <th>戳名</th>
+          <th style="width:130px;">盖销日期</th>
+          <th>归属网点</th>
+          <th style="width:150px;">操作</th>
+        </tr>
+      </thead>
+    </table>
+    <div id="scenic-tbody-scroll">
+      <table id="scenic-table-body" class="data-table">
+        <colgroup>
+          <col style="width:120px;">
+          <col>
+          <col style="width:130px;">
+          <col>
+          <col style="width:150px;">
+        </colgroup>
+        <tbody id="scenic-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 风景/文化日戳 新增 / 编辑 模态框 ===== -->
+<div id="scenic-form-overlay" class="modal-overlay">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2 id="scenic-form-title">新增风景/文化日戳</h2>
+      <button type="button" class="modal-close" id="sf-cancel-top">&times;</button>
+    </div>
+    <form id="scenic-form" class="modal-body">
+      <div class="form-row triple">
+        <div class="form-group">
+          <label>种类 <span class="required">*</span></label>
+          <select id="sf-kind" class="form-select">
+            <option value="scenic">风景日戳</option>
+            <option value="culture">文化日戳</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>编号 <span class="required">*</span></label>
+          <div class="scenic-id-wrap">
+            <input type="text" id="sf-id" class="form-input" maxlength="10" inputmode="numeric" placeholder="10 位编号" autocomplete="off">
+            <button type="button" id="sf-id-auto" class="btn-small" title="按种类与机构号自动取最小未占用编号">自动取号</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>戳名 <span class="required">*</span></label>
+          <input type="text" id="sf-name" class="form-input" placeholder="请输入日戳名称" autocomplete="off">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>编号规则</label>
+        <div id="sf-id-hint" class="scenic-id-hint">编号 10 位：前 8 位为网点机构号，后 2 位为序号。</div>
+      </div>
+
+      <div class="form-group" id="sf-date-group">
+        <label>盖销日期</label>
+        <div class="date-wrap">
+          <div class="date-input" id="sf-date-input">
+            <span class="date-text" id="sf-date-text">请选择日期</span>
+            <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+          </div>
+          <div class="cal-popup" id="sf-cal-popup">
+            <div class="cal-head">
+              <button type="button" class="cal-btn" id="sf-cal-prev">‹</button>
+              <span class="cal-title" id="sf-cal-title"></span>
+              <button type="button" class="cal-btn" id="sf-cal-next">›</button>
+            </div>
+            <div class="cal-dow">
+              <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+            </div>
+            <div class="cal-grid" id="sf-cal-grid"></div>
+          </div>
+          <select id="sf-date-hour" class="hour-select" title="盖销小时"></select>
+        </div>
+      </div>
+
+      <div class="form-row triple">
+        <div class="form-group">
+          <label>省/自治区/直辖市 <span class="required">*</span></label>
+          <select id="sf-province" class="form-select"></select>
+        </div>
+        <div class="form-group">
+          <label>市 <span class="required">*</span></label>
+          <select id="sf-city" class="form-select" disabled>
+            <option value="">请先选择省份</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>县/区/县级市</label>
+          <div id="sf-district-container">
+            <select id="sf-district" class="form-select" disabled>
+              <option value="">请先选择市</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group" id="sf-office-group">
+        <label>归属网点 <span class="required">*</span></label>
+        <div class="form-row scenic-office-row">
+          <input type="text" id="sf-office" class="form-input" placeholder="网点名称（可输入关键字选择已保存网点）" autocomplete="off">
+          <input type="text" id="sf-office-code" class="form-input" maxlength="8" inputmode="numeric" placeholder="8 位机构号" autocomplete="off">
+        </div>
+      </div>
+
+      <!-- 风景/文化日戳图片（与「日戳图片」同一套上传 / 存储方式，绑定风景记录 photos 字段） -->
+      <div class="form-section">
+        <label class="checkbox-label" style="cursor:default;">
+          <span>风景/文化日戳图片</span>
+          <span class="photo-count" id="sf-photo-count"></span>
+        </label>
+        <div id="sf-photo-area" class="photo-area">
+          <div id="sf-photo-list" class="photo-list"></div>
+          <div class="photo-actions">
+            <button type="button" id="sf-photo-add" class="btn-small">+ 上传图片</button>
+            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选，上传后自动保存</span>
+          </div>
+          <input type="file" id="sf-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>备注</label>
+        <textarea id="sf-notes" class="form-textarea" rows="2" placeholder="备注信息（选填，支持 Markdown）"></textarea>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="sf-cancel" class="btn-cancel">取消</button>
+        <button type="submit" id="sf-submit" class="btn-primary">保存</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- ===== 邮资机戳页面 (独立数据表，与日戳记录互不影响) ===== -->
 <div id="meter-page" style="display:none;">
   <div id="meter-header" class="page-head">
@@ -689,7 +815,6 @@
     <button type="button" id="btn-meter-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
     <div id="meter-actions">
       <button id="btn-meter-add" class="btn-small" title="新增一条邮资机戳">+ 新增</button>
-      <button id="btn-meter-seed" class="btn-small" title="把日戳记录里已填写的邮资机信息复制到本表">从日戳记录移植</button>
       <button id="btn-meter-export" class="btn-small" title="导出为 JSON">导出</button>
       <button id="btn-meter-import" class="btn-small" title="从 JSON 导入">导入 JSON</button>
       <input type="file" id="f-meter-import-file" accept=".json" style="display:none">
@@ -752,6 +877,9 @@
     </button>
     <button type="button" class="gallery-tab" data-gallery-tab="meter" role="tab" aria-selected="false">
       邮资机图片<span class="gallery-tab-count" id="gallery-tab-count-meter">0</span>
+    </button>
+    <button type="button" class="gallery-tab" data-gallery-tab="scenic" role="tab" aria-selected="false">
+      风景/文化日戳<span class="gallery-tab-count" id="gallery-tab-count-scenic">0</span>
     </button>
   </div>
   <div id="gallery-toolbar" class="toolbar-row">
@@ -919,9 +1047,17 @@
       <div class="maint-card">
         <div class="maint-card-head">
           <h3>数据库与迁移</h3>
+          <div class="maint-card-actions toolbar-row">
+            <button type="button" id="btn-migrate-legacy" class="btn-primary">迁移旧数据</button>
+          </div>
         </div>
         <p class="maint-hint" id="maint-db-info">—</p>
+        <p class="maint-hint">
+          「迁移旧数据」把旧邮资机戳、风景 / 文化日戳，以及日戳 / 邮资机记录里的图片引用，迁移为网点级登记。
+          按来源与实际内容幂等，可重复执行；解析不到网点或标签冲突的会列为待确认，不会覆盖已有数据，也不会删除或改写源记录。建议先备份再迁移。
+        </p>
         <div class="maint-list" id="maint-migration-report"></div>
+        <div class="maint-list" id="maint-legacy-migration-result" hidden></div>
       </div>
 
       <div class="maint-card">
@@ -1097,7 +1233,10 @@
 
       <div class="form-group" id="mf-office-group">
         <label>打印网点 <span class="required">*</span></label>
-        <input type="text" id="mf-print-office" class="form-input" placeholder="请输入网点名称" autocomplete="off">
+        <div class="form-row scenic-office-row">
+          <input type="text" id="mf-print-office" class="form-input" placeholder="网点名称（可输入关键字选择已保存网点）" autocomplete="off">
+          <input type="text" id="mf-office-code" class="form-input" maxlength="8" inputmode="numeric" placeholder="8 位机构号" autocomplete="off">
+        </div>
       </div>
 
       <div class="form-row triple">
@@ -1266,6 +1405,23 @@
       <button type="button" id="record-detail-coord" class="btn-secondary" title="设置地图定位（原始号码 / 经纬度）">定位</button>
       <button type="button" id="record-detail-edit" class="btn-primary">编辑记录</button>
       <button type="button" id="record-detail-ok" class="btn-cancel">关闭</button>
+    </div>
+  </aside>
+</div>
+
+<!-- ===== 关联记录嵌套弹窗（覆盖在日戳详情上，关闭后回到日戳详情） ===== -->
+<div id="record-assoc-overlay" class="record-detail-overlay record-assoc-overlay">
+  <aside class="record-drawer" role="dialog" aria-modal="true" aria-labelledby="record-assoc-title">
+    <div class="record-drawer-head">
+      <div class="record-drawer-heading">
+        <h2 id="record-assoc-title">关联记录</h2>
+        <div id="record-assoc-sub" class="record-drawer-sub"></div>
+      </div>
+      <button type="button" class="modal-close" id="record-assoc-close">&times;</button>
+    </div>
+    <div class="record-drawer-body" id="record-assoc-body"></div>
+    <div class="record-drawer-actions">
+      <button type="button" id="record-assoc-ok" class="btn-cancel">关闭</button>
     </div>
   </aside>
 </div>
@@ -2222,7 +2378,7 @@
       <option value="">全部区县</option>
     </select>
     <label class="crawler-check omap-ref-toggle" id="omap-ref-wrap"
-           title="选到区县后可用：把参考库里该区县还没收集的网点也画到地图上">
+           title="选到区县后可用（不设区县的地区选到市即可）：把参考库里该区县还没收集的网点也画到地图上">
       <input type="checkbox" id="omap-ref-toggle" disabled> 含未收集网点
     </label>
     <select id="omap-status" class="form-select">
@@ -2590,8 +2746,9 @@
 
 <div id="loading-overlay" class="active">
   <div class="loading-content">
+    <div class="loading-title">新一代集邮管理系统</div>
     <div class="spinner"></div>
-    <p>正在加载地图数据...</p>
+    <p>正在加载数据…</p>
   </div>
 </div>
 
@@ -2852,9 +3009,6 @@
         <h3>邮件查询</h3>
       </div>
       <div class="tool-card-body">
-        <p class="tool-desc">
-          输入运单号后查询，结果由 17TRACK 在线服务返回（需联网）。
-        </p>
         <!--单号输入框。-->
         <div class="toolbar-row">
           <input type="text" id="YQNum" class="form-input" maxlength="50" placeholder="输入运单号，如 RR123456789CN" autocomplete="off" />
@@ -3646,6 +3800,8 @@
 <script src="js/dbclient.js"></script>
 <script src="js/store.js"></script>
 <script src="js/trash.js"></script>
+<script src="js/office-links.js"></script>
+<script src="js/image-store.js"></script>
 <script src="js/theme.js"></script>
 <script src="js/export-utils.js"></script>
 <script src="js/markdown.js"></script>
@@ -3655,6 +3811,7 @@
 <script src="js/returnstore.js"></script>
 <script src="js/wishstore.js"></script>
 <script src="js/meterstore.js"></script>
+<script src="js/scenicstore.js"></script>
 <script src="js/postodb.js"></script>
 <script src="js/postal-store.js"></script>
 <script src="js/stats.js"></script>
@@ -3791,6 +3948,7 @@ const Dialog = {
 <script src="js/return-list.js"></script>
 <script src="js/wish-list.js"></script>
 <script src="js/meter-list.js"></script>
+<script src="js/scenic-list.js"></script>
 <script src="js/gallery.js"></script>
 <script src="js/image-editor.js"></script>
 <script src="js/form.js"></script>

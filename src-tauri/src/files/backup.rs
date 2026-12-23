@@ -5,8 +5,9 @@ use std::io::{Read, Write};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 const MB: usize = 1024 * 1024;
-const TABLES: [&str; 10] = ["records", "meters", "mails", "returns", "wishes",
-    "trash", "trashMeters", "trashMails", "trashReturns", "trashWishes"];
+const TABLES: [&str; 16] = ["records", "meters", "mails", "returns", "wishes", "scenics", "offices", "images",
+    "trash", "trashMeters", "trashMails", "trashReturns", "trashWishes", "trashScenics", "trashOffices", "trashImages"];
+const DATA_TABLES: usize = 8;
 static BACKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, thiserror::Error)]
@@ -131,6 +132,7 @@ fn delete(dir: &Path, body: Value) -> Result<Value> {
 
 fn normalize(mut src: Value) -> Value {
     let mut out = json!({"hasWishes":src.get("wishes").is_some(),"hasAchievements":src.get("achievements").is_some(),
+        "hasScenics":src.get("scenics").is_some(),"hasOffices":src.get("offices").is_some(),"hasImages":src.get("images").is_some(),
         "achievements":null,"history":null});
     for key in TABLES {
         out[key] = if src[key].is_array() { src[key].take() } else { json!([]) };
@@ -193,7 +195,7 @@ fn create(site: &Site, mut body: Value, snapshot: bool) -> Result<Value> {
         counts[key] = json!(tables[key].as_array().map_or(0, Vec::len));
     }
     let images = if snapshot { vec![] } else { walk(&site.paths.images)? };
-    if images.is_empty() && TABLES[..5].iter().all(|key| counts[*key] == 0) {
+    if images.is_empty() && TABLES[..DATA_TABLES].iter().all(|key| counts[*key] == 0) {
         return Err(bad(if snapshot { "当前没有可保存的数据" } else { "当前没有可备份的数据" }));
     }
     let dir = &site.paths.backups;

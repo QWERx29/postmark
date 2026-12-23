@@ -29,6 +29,8 @@
     postmark_trash_mails: 'mails',
     postmark_trash_returns: 'returns',
     postmark_trash_wishes: 'wishes',
+    postmark_trash_scenics: 'scenics',
+    postmark_trash_offices: 'offices',
   };
 
   function dbMode() {

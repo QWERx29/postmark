@@ -34,9 +34,9 @@ const StatsView = (function () {
 
     tbody.innerHTML = rows.map((r, i) => {
       const barWidth = Math.min(r.rate, 100);
-      // 整行可点击：跳到「全部记录」并按该省筛选（app.js 里用事件委托处理）
+      // 整行可点击：跳到「日戳记录」并按该省筛选（app.js 里用事件委托处理）
       return `<tr class="rank-row" data-province="${r.name}" tabindex="0"
-          title="在「全部记录」中查看${r.name}的日戳">
+          title="在「日戳记录」中查看${r.name}的日戳">
         <td>${i + 1}</td>
         <td>${r.name}</td>
         <td class="rank-collected">${r.collected}</td>

@@ -153,6 +153,8 @@
       mails: () => (typeof MailStore !== 'undefined' ? MailStore : null),
       returns: () => (typeof ReturnStore !== 'undefined' ? ReturnStore : null),
       wishes: () => (typeof WishStore !== 'undefined' ? WishStore : null),
+      scenics: () => (typeof ScenicStore !== 'undefined' ? ScenicStore : null),
+      offices: () => (typeof OfficeLinks !== 'undefined' ? OfficeLinks : null),
     };
     try { return map[name] ? map[name]() : null; } catch (e) { return null; }
   }
@@ -197,6 +199,8 @@
     const mails = getStore('mails');
     const returns = getStore('returns');
     const wishes = getStore('wishes');
+    const scenics = getStore('scenics');
+    const offices = getStore('offices');
     const trashOf = (store) => (store && typeof store.getTrash === 'function' ? store.getTrash() : []);
     return {
       records: records ? records.getAll() : [],
@@ -204,6 +208,8 @@
       mails: mails ? mails.getAll() : [],
       returns: returns ? returns.getAll() : [],
       wishes: wishes ? wishes.getAll() : [],
+      scenics: scenics ? scenics.getAll() : [],
+      offices: offices ? offices.getAll() : [],
       achievements: achievementsSnapshot(),
       trash: records && typeof records.getTrash === 'function' ? records.getTrash() : [],
       // 其余四张表的回收站也一起备份：否则恢复后删掉的邮件 / 愿望找不回来
@@ -211,6 +217,8 @@
       trashMails: trashOf(mails),
       trashReturns: trashOf(returns),
       trashWishes: trashOf(wishes),
+      trashScenics: trashOf(scenics),
+      trashOffices: trashOf(offices),
       history: records?._loadHistory?.() || null,
     };
   }
@@ -223,12 +231,16 @@
       mails: Array.isArray(t.mails) ? t.mails.length : 0,
       returns: Array.isArray(t.returns) ? t.returns.length : 0,
       wishes: Array.isArray(t.wishes) ? t.wishes.length : 0,
+      scenics: Array.isArray(t.scenics) ? t.scenics.length : 0,
+      offices: Array.isArray(t.offices) ? t.offices.length : 0,
       achievements: achievementsUnlockedCount(t.achievements),
       trash: Array.isArray(t.trash) ? t.trash.length : 0,
       trashMeters: Array.isArray(t.trashMeters) ? t.trashMeters.length : 0,
       trashMails: Array.isArray(t.trashMails) ? t.trashMails.length : 0,
       trashReturns: Array.isArray(t.trashReturns) ? t.trashReturns.length : 0,
       trashWishes: Array.isArray(t.trashWishes) ? t.trashWishes.length : 0,
+      trashScenics: Array.isArray(t.trashScenics) ? t.trashScenics.length : 0,
+      trashOffices: Array.isArray(t.trashOffices) ? t.trashOffices.length : 0,
     };
   }
 
@@ -294,6 +306,20 @@
         : mergeStore(store, t[key]);
     });
 
+    // 风景/文化日戳与网点关联是后加的两张表：旧备份包 / 旧快照没有这两项，
+    // 覆盖恢复时保留现有数据，不能把用户已录入的日戳清空。
+    [['scenics', 'hasScenics'], ['offices', 'hasOffices']].forEach(([key, flag]) => {
+      const store = getStore(key);
+      if (!store) return;
+      if (replace && t[flag] !== true) {
+        report[key] = { written: 0, skipped: true, reason: '备份包不含该表' };
+      } else {
+        report[key] = replace
+          ? { written: store.replaceAll(t[key]) }
+          : mergeStore(store, t[key]);
+      }
+    });
+
     const wishes = getStore('wishes');
     if (wishes) {
       // 旧备份包 / 旧快照没有 wishes 字段：覆盖恢复时保留现有愿望，不清空
@@ -334,7 +360,8 @@
     }
 
     // 其余四张表的回收站。覆盖恢复时和日戳回收站一样整体替换（服务端已把缺的字段补成空数组）。
-    [['meters', 'trashMeters'], ['mails', 'trashMails'], ['returns', 'trashReturns'], ['wishes', 'trashWishes']]
+    [['meters', 'trashMeters'], ['mails', 'trashMails'], ['returns', 'trashReturns'], ['wishes', 'trashWishes'],
+      ['scenics', 'trashScenics'], ['offices', 'trashOffices']]
       .forEach(([storeKey, trashKey]) => {
         const store = getStore(storeKey);
         if (!store || typeof store.replaceTrash !== 'function') return;
@@ -385,8 +412,8 @@
     const images = state.images && Array.isArray(state.images.files) ? state.images.files : [];
     const imageBytes = images.reduce((s, f) => s + (Number(f.size) || 0), 0);
 
-    // 回收站横跨五张表：日戳记录 + 邮资机戳 / 邮件 / 国际退信 / 愿望清单
-    const trashSum = ['records', 'meters', 'mails', 'returns', 'wishes'].reduce((sum, key) => {
+    // 回收站横跨各张表：日戳记录 + 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 风景文化日戳 / 网点
+    const trashSum = ['records', 'meters', 'mails', 'returns', 'wishes', 'scenics', 'offices'].reduce((sum, key) => {
       const store = getStore(key);
       return sum + (store && typeof store.trashCount === 'function' ? store.trashCount() : 0);
     }, 0);
@@ -394,6 +421,7 @@
     const cards = [
       { label: '日戳记录', value: records ? records.count() : 0 },
       { label: '邮资机戳', value: meters ? meters.count() : 0 },
+      { label: '风景/文化日戳', value: getStore('scenics') ? getStore('scenics').count() : 0 },
       { label: '邮件', value: mails ? mails.count() : 0 },
       { label: '国际退信', value: returns ? returns.count() : 0 },
       { label: '愿望清单', value: wishes && typeof wishes.count === 'function' ? wishes.count() : 0 },
@@ -534,6 +562,8 @@
     trash_mails: '回收站 · 邮件',
     trash_returns: '回收站 · 退信',
     trash_wishes: '回收站 · 愿望',
+    trash_scenics: '回收站 · 风景文化',
+    trash_offices: '回收站 · 网点',
     record_history: '编辑历史',
     achievements: '成就状态',
     settings: '设置与偏好',
@@ -584,6 +614,58 @@
     }).join('');
   }
 
+  /** P2-03-06：手动受控迁移旧数据（邮资机 / 风景文化 / 图片网点级登记）。
+   *  三类迁移都按来源与实际内容幂等，可重复执行；解析不到网点或标签冲突的列为待确认，
+   *  不覆盖已有数据、不删除或改写源记录。建议先备份。 */
+  async function runLegacyMigration() {
+    if (!window.PostmarkDB || typeof window.PostmarkDB.isDb !== 'function' || !window.PostmarkDB.isDb()) {
+      await Dialog.alert('当前为 localStorage 回退模式，无法执行迁移。请先完成数据库迁移。');
+      return;
+    }
+    if (!await Dialog.confirm('把旧邮资机戳、风景 / 文化日戳，以及日戳 / 邮资机记录里的图片引用迁移为网点级登记？\n\n按来源与实际内容幂等，可重复执行；不会删除或改写源记录，解析不到网点或标签冲突的会列为待确认。建议先备份。')) return;
+    const result = { meter: null, scenic: null, image: null, errors: [] };
+    if (typeof MeterStore !== 'undefined' && typeof MeterStore.seedFromRecords === 'function') {
+      try { result.meter = MeterStore.seedFromRecords(); } catch (e) { result.errors.push('邮资机：' + e.message); }
+    }
+    if (typeof ScenicStore !== 'undefined' && typeof ScenicStore.migrateFromRecords === 'function') {
+      try { result.scenic = ScenicStore.migrateFromRecords(); } catch (e) { result.errors.push('风景 / 文化：' + e.message); }
+    }
+    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.migrateFromRecords === 'function') {
+      try { result.image = ImageLinks.migrateFromRecords(); } catch (e) { result.errors.push('图片：' + e.message); }
+    }
+    renderLegacyMigrationResult(result);
+  }
+
+  /** 渲染旧数据迁移结果（#maint-legacy-migration-result） */
+  function renderLegacyMigrationResult(result) {
+    if (!els || !els.legacyMigrationResult) return;
+    els.legacyMigrationResult.hidden = false;
+    const row = (name, meta) => '<div class="maint-row"><span class="maint-row-main"><span class="maint-row-name">' + esc(name) + '</span><span class="maint-row-meta">' + meta + '</span></span></div>';
+    const parts = [];
+    if (result.meter) {
+      const m = result.meter;
+      parts.push(row('邮资机戳移植', '新增 ' + (m.added || 0) + ' 条 · 跳过（已移植）' + (m.skipped || 0) + ' 条 · 机戳总数 ' + (m.total || 0)));
+    }
+    if (result.scenic) {
+      const s = result.scenic;
+      if (s.error) {
+        parts.push(row('风景 / 文化日戳', '迁移未执行：' + esc(s.error)));
+      } else if (s.auto === false) {
+        parts.push(row('风景 / 文化日戳', '此前已迁移过，本次跳过（网点 + 名称去重亦保证不重复）'));
+      } else {
+        parts.push(row('风景 / 文化日戳', '新增 ' + (s.migrated || 0) + ' 条 · 去重跳过 ' + (s.skipped || 0) + ' 条 · 待确认 ' + (s.pending || []).length + ' 条' + ((s.conflicts || []).length ? ' · 冲突 ' + (s.conflicts || []).length + ' 条' : '')));
+      }
+    }
+    if (result.image) {
+      const im = result.image;
+      parts.push(row('图片网点级登记', '扫描 ' + (im.scanned || 0) + ' 张 · 新增挂接 ' + (im.added || 0) + ' 张 · 已存在复用 ' + (im.reused || 0) + ' 张 · 待确认（解析不到网点）' + (im.pending || []).length + ' 张' + ((im.conflicts || []).length ? ' · 冲突 ' + (im.conflicts || []).length + ' 张' : '')));
+    }
+    if (result.errors.length) {
+      parts.push(row('出错', result.errors.map((e) => esc(e)).join('；')));
+    }
+    els.legacyMigrationResult.innerHTML = parts.length ? parts.join('') : '<div class="maint-empty">没有可迁移的旧数据。</div>';
+  }
+
   async function refreshBackupPanel() {
     try {
       await loadImages();
@@ -612,7 +694,7 @@
     if (state.busy) return;
     const tables = gatherTables();
     const counts = countsOf(tables);
-    if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes === 0) {
+    if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes + counts.scenics + counts.offices === 0) {
       await Dialog.alert('当前没有可备份的数据。');
       return;
     }
@@ -630,8 +712,8 @@
       }
       const ok = await Dialog.confirm(
         `备份完成：${res.name}\n\n`
-        + `六表：日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
-        + `愿望清单 ${res.counts.wishes} 条 · 成就状态：${achievementsText(res.counts.achievements)}\n`
+        + `日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 风景文化 ${res.counts.scenics || 0} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
+        + `愿望清单 ${res.counts.wishes} 条 · 网点关联 ${res.counts.offices || 0} 条 · 成就状态：${achievementsText(res.counts.achievements)}\n`
         + `图片：${res.images.count} 张（${fmtBytes(res.images.bytes)}）\n`
         + `文件大小：${fmtBytes(res.size)}\n\n是否立即下载到本机？`
       );
@@ -729,8 +811,8 @@
     const lines = [
       `备份包：${(manifest && manifest.app) || '本应用'}  v${(manifest && manifest.version) || '?'}`,
       `创建时间：${fmtDateTime(manifest && manifest.createdAt)}`,
-      `六表：日戳 ${counts.records || 0} / 邮资机 ${counts.meters || 0} / 邮件 ${counts.mails || 0} / 退信 ${counts.returns || 0}`,
-      `愿望清单：${counts.wishes || 0} 条 · 成就状态：${achievementsText(counts.achievements)}`,
+      `日戳 ${counts.records || 0} / 邮资机 ${counts.meters || 0} / 风景文化 ${counts.scenics || 0} / 邮件 ${counts.mails || 0} / 退信 ${counts.returns || 0}`,
+      `愿望清单：${counts.wishes || 0} 条 · 网点关联：${counts.offices || 0} 条 · 成就状态：${achievementsText(counts.achievements)}`,
       `图片：${images && images.count != null ? images.count : '?'} 张`
         + (images && images.bytes != null ? `（${fmtBytes(images.bytes)}）` : ''),
     ];
@@ -771,7 +853,7 @@
       const msg = `${restoreSummaryText(manifest, data.tables, data.images)}${warnings}\n\n`
         + '请选择恢复方式：\n'
         + '· 合并：保留现有记录，只补入备份里没有的（同 id 跳过）\n'
-        + '· 覆盖：清空现有六表后整表恢复（图片同名覆盖）';
+        + '· 覆盖：清空现有各表后整表恢复（图片同名覆盖）';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') {
@@ -781,7 +863,7 @@
 
       if (choice === 'replace') {
         const ok = await Dialog.confirm(
-          '覆盖恢复会清空当前的六张表（含愿望清单与成就状态，回收站也会被备份内容替换），\n'
+          '覆盖恢复会清空当前的各张表（含愿望清单、风景/文化日戳、网点关联与成就状态，回收站也会被备份内容替换），\n'
           + '并把同名图片替换成备份里的版本。\n\n确定继续？'
         );
         if (!ok) { await discardRestore(data.token); return; }
@@ -810,13 +892,18 @@
           ? `日戳记录：整表写入 ${report.records.written} 条`
           : `日戳记录：新增 ${report.records.added || 0}，更新 ${report.records.updated || 0}，跳过 ${report.records.skipped || 0}`);
       }
-      ['meters', 'mails', 'returns'].forEach((key) => {
+      ['meters', 'mails', 'returns', 'scenics', 'offices'].forEach((key) => {
         const r = report[key];
         if (!r) return;
-        const label = key === 'meters' ? '邮资机戳' : (key === 'mails' ? '邮件' : '国际退信');
-        lines.push(r.written != null
-          ? `${label}：整表写入 ${r.written} 条`
-          : `${label}：新增 ${r.added || 0}，跳过 ${r.skipped || 0}`);
+        const label = key === 'meters' ? '邮资机戳' : (key === 'mails' ? '邮件' : (key === 'returns' ? '国际退信'
+          : (key === 'scenics' ? '风景/文化日戳' : '网点关联')));
+        if (r.skipped === true) {
+          lines.push(`${label}：备份包不含该表，已保留现有数据`);
+        } else {
+          lines.push(r.written != null
+            ? `${label}：整表写入 ${r.written} 条`
+            : `${label}：新增 ${r.added || 0}，跳过 ${r.skipped || 0}`);
+        }
       });
       if (report.wishes) {
         lines.push(report.wishes.skipped === true
@@ -865,14 +952,14 @@
       const counts = countsOf(tables);
       const msg = `快照：${name}\n`
         + `创建时间：${fmtDateTime(data && data.createdAt)}\n`
-        + `六表：日戳 ${counts.records} / 邮资机 ${counts.meters} / 邮件 ${counts.mails} / 退信 ${counts.returns}\n`
-        + `愿望清单：${counts.wishes} 条 · 成就状态：${achievementsText(counts.achievements)}\n\n`
-        + '快照只包含六张表，不含图片。请选择恢复方式：';
+        + `日戳 ${counts.records} / 邮资机 ${counts.meters} / 风景文化 ${counts.scenics} / 邮件 ${counts.mails} / 退信 ${counts.returns}\n`
+        + `愿望清单：${counts.wishes} 条 · 网点关联：${counts.offices} 条 · 成就状态：${achievementsText(counts.achievements)}\n\n`
+        + '快照只包含数据表，不含图片。请选择恢复方式：';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') return;
       if (choice === 'replace') {
-        const ok = await Dialog.confirm('覆盖恢复会清空当前的六张表（含愿望清单与成就状态），确定继续？');
+        const ok = await Dialog.confirm('覆盖恢复会清空当前的各张表（含愿望清单、风景/文化日戳、网点关联与成就状态），确定继续？');
         if (!ok) return;
         await snapshotBeforeDestructive('before-restore-snapshot');
       }
@@ -929,6 +1016,16 @@
       MeterStore.getAll().forEach(add);
       // 回收站里的机戳同样还引用着图片，彻底删除前不该被当成孤儿
       if (typeof MeterStore.getTrash === 'function') MeterStore.getTrash().forEach(add);
+    }
+    // 风景 / 文化日戳记录也绑定图片（P2-03 风景上传写入风景记录 photos），漏掉它们会把已绑定图片误判为孤儿
+    if (typeof ScenicStore !== 'undefined' && typeof ScenicStore.getAll === 'function') {
+      ScenicStore.getAll().forEach(add);
+      if (typeof ScenicStore.getTrash === 'function') ScenicStore.getTrash().forEach(add);
+    }
+    // 图片-网点关联表（images）：已登记的图片（即便尚未关联网点）不算孤儿，
+    // 否则「孤儿清理」会误删正常待挂接的图片。解除关联也会保留记录（officeId 置空）。
+    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.getAll === 'function') {
+      ImageLinks.getAll().forEach((r) => { if (r.relPath) set.add(r.relPath); });
     }
     return set;
   }
@@ -1010,10 +1107,17 @@
 
   function imageCardHtml(file, idx) {
     const used = imageUsed(file);
+    const link = primaryLinkOf(file);
     const tags = [];
     if (!used) tags.push('<span class="maint-tag maint-tag-orphan">未引用</span>');
     if (used) tags.push('<span class="maint-tag maint-tag-used">已引用</span>');
     if (file.source === 'legacy') tags.push('<span class="maint-tag maint-tag-legacy">旧目录</span>');
+    if (link && link.officeId) {
+      tags.push(`<span class="maint-tag maint-tag-office" title="已关联网点">${esc(link.officeName || link.officeCode || '网点')}</span>`);
+    }
+    const kindLabel = kindLabelOf(link && link.kind);
+    if (kindLabel) tags.push(`<span class="maint-tag" title="戳种类别">${esc(kindLabel)}</span>`);
+    if (link && link.stopped) tags.push('<span class="maint-tag maint-tag-stopped">已停用</span>');
 
     return `
       <div class="maint-image-card${used ? '' : ' is-orphan'}" data-idx="${idx}">
@@ -1097,9 +1201,24 @@
   }
 
   async function deleteImage(file) {
+    // 显式删除前检查所有引用、回收站及已登记的未关联图片，避免误删待挂接图片
+    const reasons = [];
+    const refs = state.refs || referencedSet();
+    if (refs.has(file.relPath)) reasons.push('被记录 / 邮资机戳引用（含回收站）');
+    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.getByRelPath === 'function') {
+      const links = ImageLinks.getByRelPath(file.relPath) || [];
+      if (links.length) {
+        const linked = links.filter((l) => l.officeId);
+        reasons.push(linked.length
+          ? `已关联 ${linked.length} 个网点`
+          : '已登记图片关联（尚未关联网点，待挂接）');
+      }
+    }
+    const warn = reasons.length
+      ? `\n\n注意：${reasons.join('；')}。\n删除后这些引用会显示「图片缺失」。`
+      : '';
     const ok = await Dialog.confirm(
-      `确定删除图片文件？\n\n${file.relPath}\n\n`
-      + '删除后无法恢复；引用它的记录会显示「图片缺失」。'
+      `确定删除图片文件？\n\n${file.relPath}\n\n删除后无法恢复。${warn}`
     );
     if (!ok) return;
     try {
@@ -1107,7 +1226,12 @@
         relPath: file.relPath,
         legacy: file.source === 'legacy',
       });
-      if (!res.deleted) await Dialog.alert('文件已不存在，列表已刷新。');
+      if (!res.deleted) {
+        await Dialog.alert('文件已不存在，列表已刷新。');
+      } else if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.getByRelPath === 'function') {
+        // 文件已删除，同步清掉图片关联记录，避免指向不存在的文件
+        ImageLinks.getByRelPath(file.relPath).forEach((l) => ImageLinks.remove(l.id));
+      }
       await refreshImages();
     } catch (e) {
       await Dialog.alert('删除失败：' + e.message);
@@ -1217,6 +1341,26 @@
     await refreshImages();
   }
 
+  // ---- 网点关联（P2-03-04） ----
+  /** 取这张图的主关联记录（getByRelPath 首条）；无则 null */
+  function primaryLinkOf(file) {
+    if (typeof ImageLinks === 'undefined' || typeof ImageLinks.getByRelPath !== 'function') return null;
+    const links = ImageLinks.getByRelPath(file.relPath) || [];
+    return links.length ? links[0] : null;
+  }
+
+  /** 戳种类别标签：kind 为自由字符串（6 个戳种 id | 'meter' | ''）；未标记返回空 */
+  function kindLabelOf(kind) {
+    const id = String(kind || '').trim();
+    if (!id) return '';
+    if (id === 'meter') return '邮资机';
+    if (typeof PhotoKind !== 'undefined' && typeof PhotoKind.get === 'function') {
+      const def = PhotoKind.get(id);
+      if (def) return def.label;
+    }
+    return id;
+  }
+
   // ---- 预览 ----
   function openPreview(file) {
     if (!els || !els.previewOverlay) return;
@@ -1247,19 +1391,23 @@
   // ============================================================
   // 回收站
   // ============================================================
-  /** 回收站覆盖的五张表；key 同时是 getStore 的键 */
+  /** 回收站覆盖的各张表；key 同时是 getStore 的键 */
   const TRASH_GROUPS = [
     { key: 'records', label: '日戳记录' },
     { key: 'meters', label: '邮资机戳' },
+    { key: 'scenics', label: '风景/文化日戳' },
     { key: 'mails', label: '邮件' },
     { key: 'returns', label: '国际退信' },
     { key: 'wishes', label: '愿望清单' },
+    { key: 'offices', label: '网点关联' },
   ];
 
   /** 回收站里一行的标题（各表字段不同） */
   function trashRowTitle(key, r) {
     if (key === 'records') return r.postOffice || '(无名称)';
     if (key === 'meters') return r.printOffice || r.meterNo || '(未命名机戳)';
+    if (key === 'scenics') return r.name || r.id || '(未命名日戳)';
+    if (key === 'offices') return r.name || r.code || '(未命名网点)';
     if (key === 'mails') return r.mailNo || '(无号码邮件)';
     if (key === 'returns') return [r.countryZh, r.mailNo].filter(Boolean).join(' · ') || '(未命名退信)';
     if (key === 'wishes') return r.name || '(未命名愿望)';
@@ -1276,6 +1424,13 @@
     if (key === 'meters') {
       return [r.meterModel ? `${r.meterModel} ${r.meterNo || ''}`.trim() : '', loc,
         r.printDate ? `打印 ${r.printDate}` : ''].filter(Boolean).join(' · ');
+    }
+    if (key === 'scenics') {
+      const kind = r.kind === 'culture' ? '文化' : (r.kind === 'scenic' ? '风景' : '');
+      return [`编号 ${r.id || '—'}`, kind, loc].filter(Boolean).join(' · ');
+    }
+    if (key === 'offices') {
+      return [`机构号 ${r.code || '—'}`, loc].filter(Boolean).join(' · ');
     }
     if (key === 'mails') {
       const status = typeof MailStore !== 'undefined' && MailStore.STATUS_LABEL
@@ -1364,9 +1519,13 @@
   async function restoreTrash(tableKey, id) {
     const store = getStore(tableKey);
     if (!store || typeof store.restore !== 'function') return;
-    if (store.restore(id)) {
+    let r = null;
+    try { r = store.restore(id); } catch (e) { r = null; }
+    if (r === true) {
       renderTrash();
       renderSummary();
+    } else if (r && r.conflict) {
+      await Dialog.alert('恢复失败：编号已被占用，记录仍保留在回收站。');
     } else {
       await Dialog.alert('恢复失败：记录不在回收站里。');
     }
@@ -1416,6 +1575,8 @@
       summary: $('maint-summary'),
       dbInfo: $('maint-db-info'),
       migrationReport: $('maint-migration-report'),
+      btnMigrateLegacy: $('btn-migrate-legacy'),
+      legacyMigrationResult: $('maint-legacy-migration-result'),
       backupDir: $('maint-backup-dir'),
       backupList: $('maint-backup-list'),
       snapshotList: $('maint-snapshot-list'),
@@ -1495,6 +1656,7 @@
       } catch (e) { await Dialog.alert(e.message); }
     });
     if (els.btnBackupCreate) els.btnBackupCreate.addEventListener('click', createPackage);
+    if (els.btnMigrateLegacy) els.btnMigrateLegacy.addEventListener('click', runLegacyMigration);
     if (els.btnBackupSnapshot) els.btnBackupSnapshot.addEventListener('click', saveSnapshot);
 
     // 快照批量删除：全选只作用于当前列表里的快照，逐个勾选的状态存在 state.snapSelected
@@ -1544,6 +1706,7 @@
     }
     if (els.btnImageRefresh) els.btnImageRefresh.addEventListener('click', refreshImages);
     if (els.btnImageMigrate) els.btnImageMigrate.addEventListener('click', migrateLegacyImages);
+
     if (els.imageMore) {
       els.imageMore.addEventListener('click', () => {
         state.imageShown += IMAGE_PAGE_SIZE;
@@ -1586,6 +1749,17 @@
         renderImages();
       });
     }
+
+    // 图片关联变化（关联 / 解除 / 戳种 / 停用 / 排序）→ 图片页的网点标签、引用标记跟着变。
+    // 只重算本地引用集合并重绘，不重新请求文件列表。
+    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.onChange === 'function') {
+      ImageLinks.onChange(() => {
+        if (!els || !els.page) return;
+        if (state.tab !== 'images') return;
+        state.refs = referencedSet();
+        renderImages();
+      });
+    }
   }
 
   // ============================================================
@@ -1621,7 +1795,8 @@
     try {
       const tables = gatherTables();
       const counts = countsOf(tables);
-      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes;
+      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes
+        + counts.scenics + counts.offices;
       if (total === 0) return null;
 
       // 成就状态里的 lastEvalAt / lastBaseSig 每次评估都会变，不参与「数据没变」判定
@@ -1655,7 +1830,8 @@
     try {
       const tables = gatherTables();
       const counts = countsOf(tables);
-      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes;
+      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes
+        + counts.scenics + counts.offices;
       if (total === 0) return { skipped: true };
       return await postJson(API.backupSnapshot, { tables, reason: reason || 'before-destructive' });
     } catch (e) {

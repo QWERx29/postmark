@@ -11,7 +11,8 @@
  * 工具栏的省 / 市 / 区县三级下拉按行政区划筛选；选中市或区县时，
  * 地图会聚焦到该行政区（有边界数据时），只在这个范围内看点位的分布。
  * 选到区县后还可以打开「含未收集网点」：把参考库里该区县尚未收集的网点
- * 也画到地图上（坐标按 11185 名称查询补，查不到的弹窗手动匹配，见 js/office-refs.js）。
+ * 也画到地图上；不设区县的白名单地区（见 REF_WHOLE_CITY_WHITELIST）选到市
+ * 即可，按全市范围查询（坐标按 11185 名称查询补，查不到的弹窗手动匹配，见 js/office-refs.js）。
  * 点位构建统一走 js/geo-points.js。
  *
  * 三种底图共用同一套筛选 / 选中 / 未定位记录逻辑：
@@ -181,6 +182,37 @@ const OfficeMapPage = (function () {
   /** 直辖市与港澳：市名与省同名，省图已经覆盖整个范围，不再单独聚焦 */
   const FOCUS_SKIP_CITY = new Set(['北京', '天津', '上海', '重庆', '香港', '澳门']);
 
+  /**
+   * 「含未收集网点」按全市范围可用的白名单（省 → 地级选项名）。
+   * 这些地区不设区县、在项目里列为地级选项（新疆兵团市、海南直辖县级单位、
+   * 湖北 / 河南省直辖县级单位等），选到市即可；区县下拉对它们不生效，
+   * 一律按全市范围。普通地级市仍须选到区县。
+   */
+  const REF_WHOLE_CITY_WHITELIST = {
+    '新疆维吾尔自治区': [
+      '石河子市', '阿拉尔市', '图木舒克市', '五家渠市', '北屯市',
+      '铁门关市', '双河市', '可克达拉市', '昆玉市', '胡杨河市',
+    ],
+    '海南省': [
+      '儋州市', '三沙市', '五指山市', '琼海市', '文昌市', '万宁市', '东方市',
+      '定安县', '屯昌县', '澄迈县', '临高县', '白沙黎族自治县', '昌江黎族自治县',
+      '乐东黎族自治县', '陵水黎族自治县', '保亭黎族苗族自治县', '琼中黎族苗族自治县',
+    ],
+    '湖北省': ['仙桃市', '潜江市', '天门市', '神农架林区'],
+    '河南省': ['济源市'],
+    '广东省': ['东莞市', '中山市'],
+    '甘肃省': ['嘉峪关市'],
+  };
+
+  /** 该省 + 市是否属于白名单地区（不设区县，一律按全市范围） */
+  function isWholeCity(provinceName, cityName) {
+    const city = clean(cityName);
+    if (!city) return false;
+    const key = provinceKey(provinceName);
+    return Object.keys(REF_WHOLE_CITY_WHITELIST)
+      .some((name) => provinceKey(name) === key && REF_WHOLE_CITY_WHITELIST[name].includes(city));
+  }
+
   /** 记录 / 参考库里的「市」对应的 adcode；直辖市与港澳返回空（边界在省级文件里） */
   function cityAdcodeOf(provinceName, cityName) {
     if (typeof PostmarkData === 'undefined' || !provinceName || !cityName) return '';
@@ -205,7 +237,8 @@ const OfficeMapPage = (function () {
     if (!province) return null;
 
     const city = clean(filters.city);
-    const district = clean(filters.district);
+    // 白名单地区一律按全市范围，区县条件不生效
+    const district = isWholeCity(filters.province, city) ? '' : clean(filters.district);
     if (!city && !district) return null;
     // 直辖市只选了「市」时省图就是全部范围，不重复聚焦
     if (!district && city && provinceKey(city) === provinceKey(province)) return null;
@@ -260,7 +293,7 @@ const OfficeMapPage = (function () {
   // ============================================================
   // 筛选
   // ============================================================
-  /** 已撤销的网点不在图上展示（记录本身仍保留在「全部记录」里） */
+  /** 已撤销的网点不在图上展示（记录本身仍保留在「日戳记录」里） */
   function isClosed(record) {
     return clean(record && record.status) === 'closed';
   }
@@ -270,7 +303,8 @@ const OfficeMapPage = (function () {
     const keyword = filters.keyword.toLowerCase();
     const province = filters.province ? provinceKey(filters.province) : '';
     const city = clean(filters.city);
-    const district = clean(filters.district);
+    // 白名单地区一律按全市范围，区县条件不生效
+    const district = isWholeCity(filters.province, city) ? '' : clean(filters.district);
 
     return all.filter((r) => {
       if (!r || typeof r !== 'object') return false;
@@ -292,31 +326,39 @@ const OfficeMapPage = (function () {
   // ============================================================
   const REF_SOURCE_LABEL = { lookup: '11185', amap: '高德匹配', manual: '手填' };
 
-  /** 开关的适用范围：只有选到区县才有「该区县内所有网点」 */
+  /**
+   * 开关的适用范围：普通地级市要选到区县才有「该区县内所有网点」；
+   * 白名单地区（不设区县）选到市即可，区县不生效，一律按全市范围。
+   * 全国 / 全省（只选了省）返回 null，开关禁用。
+   */
   function refScope() {
     const province = clean(filters.province);
+    const city = clean(filters.city);
+    if (!province) return null;
+    if (city && isWholeCity(province, city)) return { province, city, district: '' };
     const district = clean(filters.district);
-    if (!province || !district) return null;
-    return { province, city: clean(filters.city), district };
+    if (!district) return null;
+    return { province, city, district };
   }
 
   function refScopeKey(scope) {
     return scope ? [scope.province, scope.city, scope.district].join('|') : '';
   }
 
-  /** 开关可用性：没选区县时禁用并关掉，避免留着一个看不见的筛选 */
+  /** 开关可用性：没选区县（白名单地区没选市）时禁用并关掉，避免留着一个看不见的筛选 */
   function syncRefToggle() {
     const input = $('omap-ref-toggle');
     const wrap = $('omap-ref-wrap');
     if (!input) return;
 
-    const usable = Boolean(refScope());
+    const scope = refScope();
+    const usable = Boolean(scope);
     input.disabled = !usable;
     if (wrap) {
       wrap.classList.toggle('is-disabled', !usable);
       wrap.title = usable
-        ? '把参考库里该区县还没收集的网点也画到地图上；查不到坐标的会弹出「手动匹配」'
-        : '选到区县后可用';
+        ? `把参考库里该${scope.district ? '区县' : '市'}还没收集的网点也画到地图上；查不到坐标的会弹出「手动匹配」`
+        : '选到区县后可用（不设区县的地区选到市即可）';
     }
 
     if (!usable && refOn) {
@@ -426,7 +468,9 @@ const OfficeMapPage = (function () {
     if (result.error === 'request-failed') {
       refStatus = '11185 查询失败，已跳过自动匹配';
     } else if (result.total === 0) {
-      refStatus = '参考库里没有这个区县的网点（可能还没导入 base）';
+      refStatus = scope.district
+        ? '参考库里没有这个区县的网点（可能还没导入 base）'
+        : '参考库里没有这个市的网点（base 里可能缺市字段，或还没导入）';
     } else {
       refStatus = '';
     }
@@ -1102,7 +1146,7 @@ const OfficeMapPage = (function () {
     }).join('');
 
     const more = missingRecords.length > shown.length
-      ? `<p class="omap-empty">还有 ${missingRecords.length - shown.length} 条未列出，可在「全部记录」里筛选补录</p>`
+      ? `<p class="omap-empty">还有 ${missingRecords.length - shown.length} 条未列出，可在「日戳记录」里筛选补录</p>`
       : '';
 
     list.innerHTML = rows + more;
@@ -1327,15 +1371,17 @@ const OfficeMapPage = (function () {
     sel.disabled = names.length === 0;
   }
 
-  /** 区县下拉：随市变化重建；市没选或该市没有下级区县时禁用 */
+  /** 区县下拉：随市变化重建；市没选、该市没有下级区县、或是白名单全市范围时禁用 */
   function fillDistrictSelect() {
     const sel = $('omap-district');
     if (!sel) return;
 
-    const names = districtNames(clean(filters.city));
+    const wholeCity = isWholeCity(filters.province, filters.city);
+    if (wholeCity) filters.district = '';
+    const names = wholeCity ? [] : districtNames(clean(filters.city));
     if (filters.district && !names.includes(filters.district)) filters.district = '';
 
-    sel.innerHTML = '<option value="">全部区县</option>'
+    sel.innerHTML = `<option value="">${wholeCity ? '全市（不分区县）' : '全部区县'}</option>`
       + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
     sel.value = filters.district || '';
     sel.disabled = names.length === 0;

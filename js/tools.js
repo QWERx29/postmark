@@ -1665,6 +1665,136 @@
 
   let poDetailOpen = false;
   let poDetailRecord = null;
+  let poDetailAssocBound = false;
+
+  // ---- P2-03-05 网点级统一关联展示 ----
+  // 图片大图沿用记录详情的全局查看器 #record-photo-overlay（z-index 950，低于网点详情 modal 1000），
+  // 故从网点详情打开关联详情 / 大图前先关闭网点详情，保证可见；戳类用 RecordDetail 现有详情。
+  function assocPhotoUrl(relPath) {
+    return '/images/' + String(relPath == null ? '' : relPath)
+      .split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  }
+
+  function openAssocPhoto(relPath) {
+    const overlay = $('record-photo-overlay');
+    const img = $('record-photo-img');
+    if (!overlay || !img) return;
+    img.src = assocPhotoUrl(relPath);
+    img.alt = String(relPath == null ? '' : relPath);
+    overlay.classList.add('active');
+  }
+
+  function handleAssocClick(e) {
+    const meterBtn = e.target.closest('[data-assoc-meter]');
+    if (meterBtn) {
+      const id = meterBtn.getAttribute('data-assoc-meter');
+      closePODetail();
+      if (window.RecordDetail && window.RecordDetail.openMeter) window.RecordDetail.openMeter(id);
+      return;
+    }
+    const scenicBtn = e.target.closest('[data-assoc-scenic]');
+    if (scenicBtn) {
+      const id = scenicBtn.getAttribute('data-assoc-scenic');
+      closePODetail();
+      if (window.RecordDetail && window.RecordDetail.openScenic) window.RecordDetail.openScenic(id);
+      return;
+    }
+    const photoBtn = e.target.closest('[data-assoc-photo]');
+    if (photoBtn) {
+      closePODetail();
+      openAssocPhoto(photoBtn.getAttribute('data-assoc-photo'));
+    }
+  }
+
+  function assocLine(label, itemsHtml, emptyText, valueClass) {
+    const cls = valueClass ? ' ' + valueClass : '';
+    const value = (itemsHtml && itemsHtml.length)
+      ? itemsHtml.join('')
+      : `<span class="po-detail-empty">${escText(emptyText || '暂无')}</span>`;
+    return `<div class="po-detail-line">`
+      + `<span class="po-detail-label">${escText(label)}</span>`
+      + `<span class="po-detail-value${cls}">${value}</span></div>`;
+  }
+
+  function renderAssocSections(assoc) {
+    if (!assoc) return '';
+    const out = ['<div class="po-detail-assoc-head">网点关联内容</div>'];
+
+    const meterChips = assoc.meters.map((m) => {
+      const label = [m.meterModel, m.meterNo].filter(Boolean).join(' ') || m.printOffice || m.id;
+      const tip = [m.printDate, m.printOffice].filter(Boolean).join(' · ');
+      return `<button type="button" class="po-detail-assoc-chip" data-assoc-meter="${escAttrText(m.id)}"`
+        + ` title="${escAttrText(tip)}">${escText(label)}</button>`;
+    });
+    assoc.legacyMeters.forEach((lm) => {
+      meterChips.push(`<span class="po-detail-assoc-legacy"`
+        + ` title="仅旧字段标记，尚未录入邮资机戳模块">${escText(lm.text)}</span>`);
+    });
+    out.push(assocLine('邮资机戳', meterChips, '暂无'));
+
+    const scenicChips = assoc.scenics.map((s) => {
+      const kindLabel = s.kind === 'culture' ? '文化' : '风景';
+      const tip = [kindLabel, s.cancelDate].filter(Boolean).join(' · ');
+      return `<button type="button" class="po-detail-assoc-chip" data-assoc-scenic="${escAttrText(s.id)}"`
+        + ` title="${escAttrText(tip)}">${escText(s.name || s.id)}</button>`;
+    });
+    assoc.legacyScenics.forEach((ls) => {
+      ls.names.forEach((name) => {
+        scenicChips.push(`<span class="po-detail-assoc-legacy"`
+          + ` title="仅旧字段标记，尚未录入风景 / 文化日戳模块">${escText(name)}</span>`);
+      });
+    });
+    out.push(assocLine('风景 / 文化日戳', scenicChips, '暂无'));
+
+    // 图片：网点关联图片（ImageLinks）+ 风景 / 文化日戳记录的 photos（P2-03 风景上传，网点派生），按 relPath 去重
+    const photoThumbs = [];
+    const seenRel = new Set();
+    // 风景 / 文化日戳图片角标（任务2）：解析戳种，仅风景 / 文化上角标；颜色与短名沿用 PhotoKind（与画廊、风景列表同一套色值和短名）
+    const scenicKindOf = (img) => {
+      if (typeof PhotoKind === 'undefined' || !PhotoKind.get) return null;
+      const id = (img.stampKind && PhotoKind.get(img.stampKind)) ? img.stampKind
+        : ((img.kind && PhotoKind.get(img.kind)) ? img.kind : '');
+      const pk = id ? PhotoKind.get(id) : null;
+      return (pk && (pk.id === 'scenic' || pk.id === 'culture')) ? pk : null;
+    };
+    const pushPhotoThumb = (relPath, tip, kind) => {
+      if (!relPath || seenRel.has(relPath)) return;
+      seenRel.add(relPath);
+      const hasPK = kind && typeof PhotoKind !== 'undefined';
+      const kindStyle = hasPK ? ` style="${escAttrText(PhotoKind.styleVars(kind))}"` : '';
+      const badge = hasPK ? `<span class="photo-kind-badge">${escText(kind.short || kind.label)}</span>` : '';
+      photoThumbs.push(`<button type="button" class="po-detail-assoc-thumb"${kindStyle} data-assoc-photo="${escAttrText(relPath)}"`
+        + ` title="${escAttrText(tip)}">${badge}<img src="${escAttrText(assocPhotoUrl(relPath))}" alt="" loading="lazy"></button>`);
+    };
+    assoc.images.forEach((img) => {
+      let kindLabel = '';
+      if (img.kind === 'meter') {
+        kindLabel = '邮资机戳';
+      } else if (img.kind === 'scenic') {
+        kindLabel = img.stampKind === 'culture' ? '文化日戳' : '风景日戳';
+      } else if (img.kind === 'record') {
+        const k = (img.stampKind && typeof PhotoKind !== 'undefined' && PhotoKind.get) ? PhotoKind.get(img.stampKind) : null;
+        kindLabel = (k && k.label) ? k.label : '日戳图片';
+      } else if (img.kind && typeof PhotoKind !== 'undefined' && PhotoKind.get) {
+        const k = PhotoKind.get(img.kind);
+        if (k && k.label) kindLabel = k.label;
+      }
+      const tip = [kindLabel, img.stopped ? '已停用' : '', img.relPath].filter(Boolean).join(' · ');
+      pushPhotoThumb(img.relPath, tip, scenicKindOf(img));
+    });
+    assoc.scenics.forEach((s) => {
+      const photos = Array.isArray(s.photos) ? s.photos : [];
+      const kindLabel = s.kind === 'culture' ? '文化' : '风景';
+      const sKind = scenicKindOf({ stampKind: s.kind, kind: '' });
+      photos.forEach((relPath, i) => {
+        const tip = [kindLabel, s.name, photos.length > 1 ? `第 ${i + 1}/${photos.length} 张` : '', relPath].filter(Boolean).join(' · ');
+        pushPhotoThumb(relPath, tip, sKind);
+      });
+    });
+    out.push(assocLine('图片', photoThumbs, '暂无', 'po-detail-assoc-thumbs'));
+
+    return out.join('');
+  }
 
   /** 打开网点详情：地址、开办业务、详情链接、历史归档与收集情况 */
   function openPODetail(rec) {
@@ -1750,6 +1880,19 @@
     }
 
     listEl.innerHTML = rows.join('');
+
+    // P2-03-05：网点级统一关联展示（邮资机戳 / 风景文化日戳 / 图片），重开详情时重新读取最新状态
+    if (typeof OfficeLinks !== 'undefined' && OfficeLinks.getByCode && rec.code) {
+      const office = OfficeLinks.getByCode(String(rec.code).replace(/\s+/g, ''));
+      if (office && typeof OfficeLinks.associations === 'function') {
+        const assoc = OfficeLinks.associations({ officeId: office.id, officeCode: office.code });
+        if (assoc) listEl.insertAdjacentHTML('beforeend', renderAssocSections(assoc));
+      }
+    }
+    if (!poDetailAssocBound) {
+      poDetailAssocBound = true;
+      listEl.addEventListener('click', handleAssocClick);
+    }
 
     poDetailOpen = true;
     overlay.classList.add('active');

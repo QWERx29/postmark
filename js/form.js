@@ -65,9 +65,7 @@ const EntryForm = (function () {
       district:     districtContainer ? districtContainer.querySelector('#f-district') || districtContainer.querySelector('input, select') : null,
       postOffice:   document.getElementById('f-postoffice'),
       postalCode:   document.getElementById('f-postalcode'),
-      postalCodeHint: document.getElementById('f-postalcode-hint'),
       instCode:     document.getElementById('f-instcode'),
-      instCodeHint: document.getElementById('f-instcode-hint'),
       status:     document.getElementById('f-status'),
       statusHint: document.getElementById('f-status-hint'),
       dateInput:    document.getElementById('date-input'),
@@ -80,16 +78,6 @@ const EntryForm = (function () {
       cancelDateHour: document.getElementById('f-canceldate-hour'),
       stampList:    document.getElementById('f-stamp-list'),
       addStampBtn:  document.getElementById('f-add-stamp'),
-      hasMeter:     document.getElementById('f-has-meter'),
-      meterFields:  document.getElementById('f-meter-fields'),
-      meterModel:   document.getElementById('f-meter-model'),
-      meterNo:      document.getElementById('f-meter-no'),
-      meterHeader:  document.getElementById('f-meter-header'),
-      meterLower:   document.getElementById('f-meter-lower'),
-      hasScenic:    document.getElementById('f-has-scenic'),
-      scenicFields: document.getElementById('f-scenic-fields'),
-      scenicList:   document.getElementById('f-scenic-list'),
-      addScenicBtn: document.getElementById('f-add-scenic'),
       notes:        document.getElementById('f-notes'),
       photoArea:    document.getElementById('f-photo-area'),
       photoList:    document.getElementById('f-photo-list'),
@@ -293,7 +281,6 @@ const EntryForm = (function () {
     dom.district.disabled = true;
 
     // 省份变更，隐藏邮政编码提示
-    updatePostalCodeHint();
   }
 
   function updateDistricts() {
@@ -304,7 +291,6 @@ const EntryForm = (function () {
     dom.districtContainer.innerHTML = '';
 
     function onDistrictChange() {
-      updatePostalCodeHint();
       // 区县变化会影响「同名网点」的归属判断，名称已填时重新查一次
       scheduleInstLookup();
     }
@@ -331,26 +317,9 @@ const EntryForm = (function () {
       dom.districtContainer.appendChild(inp);
       dom.district = inp;
     }
-
-    // 同步邮政编码提示
-    updatePostalCodeHint();
   }
 
-  // ============================================================
-  // 邮政编码提示
-  // ============================================================
-  function updatePostalCodeHint() {
-    const prov = dom.province.value;
-    const city = dom.city.value;
-    const dist = getDistrictValue();
-    const hint = PostmarkData.getPostalCodeHint(prov, city, dist);
-    if (hint) {
-      dom.postalCodeHint.textContent = '该地区邮政编码大致为 ' + hint;
-      dom.postalCodeHint.style.display = 'block';
-    } else {
-      dom.postalCodeHint.style.display = 'none';
-    }
-  }
+
 
   // ============================================================
   // ============================================================
@@ -365,12 +334,10 @@ const EntryForm = (function () {
 
   /**
    * 机构号状态：
-   *   - 输入框颜色：绿 = 名称匹配到的机构号；橙 = 查过但没对上（或手填值与匹配结果不同）
-   *   - 小字只保留「机构号前 6 位与邮编不一致」这一条检查提醒，不拦截保存
+   *   - 输入框颜色：绿 = 名称匹配到的机构号；橙 = 查过但没对上（或手填值与匹配结果不同）；不显示文字提醒
    */
   function updateInstCodeHint() {
     syncFakeStatusUI();
-    const el = dom.instCodeHint;
     const input = dom.instCode;
     const code = input ? input.value.trim() : '';
     const hasCode = /^\d{8}$/.test(code);
@@ -382,21 +349,6 @@ const EntryForm = (function () {
     if (input) {
       input.classList.toggle('instcode-matched', isMatched);
       input.classList.toggle('instcode-unmatched', isUnmatched);
-    }
-
-    if (!el) return;
-    const postal = dom.postalCode.value.trim();
-    const mismatch = (typeof OrgCode !== 'undefined' && OrgCode.mismatch)
-      ? OrgCode.mismatch(code, postal)
-      : null;
-    if (mismatch) {
-      el.textContent = `机构号前 6 位 ${mismatch.codePrefix} 与邮编 ${mismatch.postalCode} 不一致，请核对`;
-      el.className = 'instcode-hint is-warn';
-      el.style.display = 'block';
-    } else {
-      el.textContent = '';
-      el.className = 'instcode-hint';
-      el.style.display = 'none';
     }
   }
 
@@ -646,7 +598,6 @@ const EntryForm = (function () {
     if (record.postalCode && !dom.postalCode.value.trim()) {
       dom.postalCode.value = record.postalCode;
     }
-    updatePostalCodeHint();
     // 名称已就位：按名称查一次机构号（异步）
     if (dom.postOffice.value.trim().length >= 2) lookupInstCode();
   }
@@ -772,38 +723,6 @@ const EntryForm = (function () {
   /** 提交 / 草稿用的日戳列表（去掉 DOM 引用） */
   function getStampValues() {
     return collectStampRows().map(r => ({ number: r.number, material: r.material }));
-  }
-
-  // ============================================================
-  // 动态列表: 风景/文化日戳名称
-  // ============================================================
-  function addScenicRow(value) {
-    const row = document.createElement('div');
-    row.className = 'dynamic-row';
-    row.innerHTML = `
-      <input type="text" class="form-input scenic-input" value="${value || ''}" placeholder="风景/文化日戳名称">
-      <button type="button" class="btn-remove" title="删除">×</button>
-    `;
-    row.querySelector('.btn-remove').addEventListener('click', () => row.remove());
-    dom.scenicList.appendChild(row);
-    return row;
-  }
-
-  function getScenicValues() {
-    return Array.from(dom.scenicList.querySelectorAll('.scenic-input'))
-      .map(inp => inp.value.trim())
-      .filter(Boolean);
-  }
-
-  // ============================================================
-  // 条件字段切换
-  // ============================================================
-  function toggleMeterFields() {
-    dom.meterFields.style.display = dom.hasMeter.checked ? 'block' : 'none';
-  }
-
-  function toggleScenicFields() {
-    dom.scenicFields.style.display = dom.hasScenic.checked ? 'block' : 'none';
   }
 
   // ============================================================
@@ -1440,13 +1359,6 @@ const EntryForm = (function () {
       status: dom.status.value,
       cancelDate: getCancelDateValue(),
       stamps: getStampValues().map(s => ({ number: s.number, material: s.material })),
-      hasMeter: dom.hasMeter.checked,
-      meterModel: dom.meterModel.value,
-      meterNo: dom.meterNo.value,
-      meterHeader: dom.meterHeader.value,
-      meterLowerRing: dom.meterLower.value,
-      hasScenic: dom.hasScenic.checked,
-      scenicNames: getScenicValues(),
       notes: dom.notes.value,
       coords: formCoords,
       savedAt: new Date().toISOString(),
@@ -1458,8 +1370,6 @@ const EntryForm = (function () {
     if (!state) return false;
     if (state.postOffice || state.notes) return true;
     if (Array.isArray(state.stamps) && state.stamps.some(s => s && (s.number || s.material))) return true;
-    if (state.hasMeter || state.meterModel || state.meterNo || state.meterHeader || state.meterLowerRing) return true;
-    if (state.hasScenic || (Array.isArray(state.scenicNames) && state.scenicNames.length > 0)) return true;
     return false;
   }
 
@@ -1526,18 +1436,6 @@ const EntryForm = (function () {
       addStampRow(s.number || '', s.material || '', i === 0 && !s.number && !s.material);
     });
 
-    dom.hasMeter.checked = Boolean(state.hasMeter);
-    dom.meterModel.value = state.meterModel || '';
-    dom.meterNo.value = state.meterNo || '';
-    dom.meterHeader.value = state.meterHeader || '';
-    dom.meterLower.value = state.meterLowerRing || '';
-    toggleMeterFields();
-
-    dom.hasScenic.checked = Boolean(state.hasScenic);
-    dom.scenicList.innerHTML = '';
-    (Array.isArray(state.scenicNames) ? state.scenicNames : []).forEach(n => addScenicRow(n));
-    toggleScenicFields();
-
     dom.notes.value = state.notes || '';
     refreshNotesPreview();
 
@@ -1545,7 +1443,6 @@ const EntryForm = (function () {
     instLookupState = null;
     formCoords = coordsFromState(state.coords);
 
-    updatePostalCodeHint();
     updateInstCodeHint();
   }
 
@@ -1576,17 +1473,6 @@ const EntryForm = (function () {
     dom.stampList.innerHTML = '';
     addStampRow('', '', true);
 
-    dom.hasMeter.checked = false;
-    dom.meterModel.value = '';
-    dom.meterNo.value = '';
-    dom.meterHeader.value = '';
-    dom.meterLower.value = '';
-    toggleMeterFields();
-
-    dom.hasScenic.checked = false;
-    dom.scenicList.innerHTML = '';
-    toggleScenicFields();
-
     dom.notes.value = '';
     refreshNotesPreview();
     resetPhotos();
@@ -1601,7 +1487,6 @@ const EntryForm = (function () {
     dom.status.value = keep.status;
     updateInstCodeHint();
     if (keep.cancelDate) setCancelDateValue(keep.cancelDate);
-    updatePostalCodeHint();
 
     dom.postOffice.focus();
   }
@@ -1688,7 +1573,6 @@ const EntryForm = (function () {
     instLookupState = null;
     formCoords = coordsFromRecord(record);
     dom.status.value = record.status || 'open';
-    updatePostalCodeHint();
     updateInstCodeHint();
     if (dom.recentList) dom.recentList.hidden = true;
     dom.postOffice.focus();
@@ -1786,7 +1670,6 @@ const EntryForm = (function () {
 
     // 区县 (可能是 input 或 select)
     setDistrictValue(record.district);
-    updatePostalCodeHint();
 
     dom.postOffice.value = record.postOffice || '';
     dom.status.value = record.status || 'open';
@@ -1807,22 +1690,6 @@ const EntryForm = (function () {
     } else {
       addStampRow('', '', true);
     }
-
-    // 邮资机
-    dom.hasMeter.checked = record.hasPostageMeter || false;
-    dom.meterModel.value = record.meterModel || '';
-    dom.meterNo.value = record.meterNo || '';
-    dom.meterHeader.value = record.meterHeader || '';
-    dom.meterLower.value = record.meterLowerRing || '';
-    toggleMeterFields();
-
-    // 风景戳
-    dom.hasScenic.checked = record.hasScenicPostmark || false;
-    dom.scenicList.innerHTML = '';
-    if (record.scenicNames && record.scenicNames.length > 0) {
-      record.scenicNames.forEach(s => addScenicRow(s));
-    }
-    toggleScenicFields();
 
     // 图片：记录里只存相对路径，界面按路径从 /images/ 取缩略图
     setPhotos(record.photos, record.photoKinds, record.photoStopped);
@@ -1954,6 +1821,19 @@ const EntryForm = (function () {
     // 获取区县值 (select 或 input)
     const dist = getDistrictValue();
 
+    // 表单已不再采集邮资机 / 风景（文化）数据（TODO P2-03-03 销毁旧入口）：
+    // 编辑时原样保留原记录里的旧字段，新建时留空，避免把旧数据覆盖成空值。
+    const _origRec = isEditMode ? (RecordStore.getById(editId) || {}) : {};
+    const preservedMeterScenic = {
+      hasPostageMeter: Boolean(_origRec.hasPostageMeter),
+      meterModel: _origRec.meterModel || '',
+      meterNo: _origRec.meterNo || '',
+      meterHeader: _origRec.meterHeader || '',
+      meterLowerRing: _origRec.meterLowerRing || '',
+      hasScenicPostmark: Boolean(_origRec.hasScenicPostmark),
+      scenicNames: Array.isArray(_origRec.scenicNames) ? _origRec.scenicNames.slice() : [],
+    };
+
     // 构建记录对象
     const record = {
       province: prov,
@@ -1965,13 +1845,7 @@ const EntryForm = (function () {
       status: dom.status.value,
       cancelDate: cd,
       stamps: stampValues,
-      hasPostageMeter: dom.hasMeter.checked,
-      meterModel: dom.hasMeter.checked ? dom.meterModel.value.trim() : '',
-      meterNo: dom.hasMeter.checked ? dom.meterNo.value.trim() : '',
-      meterHeader: dom.hasMeter.checked ? dom.meterHeader.value.trim() : '',
-      meterLowerRing: dom.hasMeter.checked ? dom.meterLower.value.trim() : '',
-      hasScenicPostmark: dom.hasScenic.checked,
-      scenicNames: dom.hasScenic.checked ? getScenicValues() : [],
+      ...preservedMeterScenic,
       photos: getPhotoPaths(),
       photoKinds: getPhotoKinds(),
       photoStopped: getPhotoStopped(),
@@ -2200,7 +2074,6 @@ const EntryForm = (function () {
     if (postalCode) {
       dom.postalCode.value = postalCode;
     }
-    updatePostalCodeHint();
     updateInstCodeHint();
     // 名称与行政区都来自网点参考库：进表单后直接按名称查一次真机构号
     if (name && name.length >= 2 && province && city) lookupInstCode();
@@ -2394,15 +2267,6 @@ const EntryForm = (function () {
     // 添加戳号
     dom.addStampBtn.addEventListener('click', () => addStampRow('', ''));
 
-    // 邮资机条件切换
-    dom.hasMeter.addEventListener('change', toggleMeterFields);
-
-    // 风景戳条件切换
-    dom.hasScenic.addEventListener('change', toggleScenicFields);
-
-    // 添加风景戳名称
-    dom.addScenicBtn.addEventListener('click', () => addScenicRow(''));
-
     // ---- 图片上传 ----
     if (dom.photoAddBtn) {
       dom.photoAddBtn.addEventListener('click', () => dom.photoInput.click());
@@ -2484,20 +2348,6 @@ const EntryForm = (function () {
 
     // 取消：关闭弹窗（新建模式下 closeForm 会先留一份草稿）
     dom.cancelBtn.addEventListener('click', closeForm);
-
-    // 快捷：复制上一条 / 最近网点
-    if (dom.copyLastBtn) dom.copyLastBtn.addEventListener('click', copyLastRecord);
-    if (dom.recentBtn) {
-      dom.recentBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        toggleRecentList();
-      });
-    }
-    document.addEventListener('click', (e) => {
-      if (!dom.recentList || dom.recentList.hidden) return;
-      if (dom.recentList.contains(e.target) || (dom.recentBtn && dom.recentBtn.contains(e.target))) return;
-      dom.recentList.hidden = true;
-    });
 
     // 页面刷新 / 关闭窗口前留一份草稿
     window.addEventListener('beforeunload', () => {

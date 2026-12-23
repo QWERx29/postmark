@@ -15,15 +15,15 @@
   'use strict';
 
   var DISABLED_KEY = 'postmark_db_disabled';
-  var DATA_TABLES = ['records', 'meters', 'mails', 'returns', 'wishes'];
+  var DATA_TABLES = ['records', 'meters', 'mails', 'returns', 'wishes', 'scenics', 'offices', 'images'];
 
   var S = {
     mode: 'legacy',
     error: null,
     migrationError: null,
     userVersion: 0,
-    tables: { records: [], meters: [], mails: [], returns: [], wishes: [] },
-    trash: { records: [], meters: [], mails: [], returns: [], wishes: [] },
+    tables: { records: [], meters: [], mails: [], returns: [], wishes: [], scenics: [], offices: [], images: [] },
+    trash: { records: [], meters: [], mails: [], returns: [], wishes: [], scenics: [], offices: [], images: [] },
     history: { v: 1, entries: {} },
     achievements: null,
     settings: {},

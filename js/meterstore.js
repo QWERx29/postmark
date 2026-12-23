@@ -149,6 +149,7 @@ const MeterStore = {
   /** 表单里的业务字段（缺省补齐与导入校验都以它为准） */
   FIELDS: [
     'province', 'city', 'district', 'printOffice',
+    'officeId', 'officeCode', 'officeName',
     'meterModel', 'meterNo', 'meterUpperRing', 'meterLowerRing', 'meterHeader',
     'printDate', 'notes',
   ],

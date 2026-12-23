@@ -903,7 +903,7 @@
   // ============================================================
 
   const COMMANDS = [
-    { id: 'records', label: '全部记录', desc: '浏览、筛选与批量编辑日戳记录', keys: 'jilu records quanbu liebiao', run: () => click('btn-show-records') },
+    { id: 'records', label: '日戳记录', desc: '浏览、筛选与批量编辑日戳记录', keys: 'jilu records riqi liebiao', run: () => click('btn-show-records') },
     { id: 'add-record', label: '录入日戳', desc: '新增一条日戳记录', keys: 'luru xinzeng add new', run: () => click('btn-add-record') },
     { id: 'wishlist', label: '愿望清单', desc: '要去信求戳的邮局', keys: 'yuanwang wish qiuci', run: () => click('btn-show-wishlist') },
     { id: 'po-search', label: '网点检索', desc: '在参考库中按名称 / 行政区划找网点', keys: 'wangdian jiansuo po search', run: () => click('btn-show-po-search') },
@@ -1884,7 +1884,7 @@
     }
 
     html += '<div class="gs-empty-actions">'
-      + '<button type="button" class="gs-action" data-act="records">在「全部记录」中搜索</button>'
+      + '<button type="button" class="gs-action" data-act="records">在「日戳记录」中搜索</button>'
       + '<button type="button" class="gs-action" data-act="records-all">忽略筛选，只按关键词搜索</button>'
       + '</div></div>';
     els.results.innerHTML = html;
@@ -1898,7 +1898,7 @@
     return q.terms.find((t) => /^\d{4}$/.test(t) && Number(t) >= 1900 && Number(t) <= 2100) || '';
   }
 
-  /** 交给「全部记录」页的关键词：去掉已经变成筛选条件的地名 / 年份 */
+  /** 交给「日戳记录」页的关键词：去掉已经变成筛选条件的地名 / 年份 */
   function pageQuery(q) {
     const yearTerm = findYearTerm(q);
     return q.terms.filter((t) => !q.locationTerms.has(t) && t !== yearTerm);
@@ -1927,7 +1927,7 @@
       ? parsed.terms.filter((t) => t !== yearTerm)
       : pageQuery(parsed);
 
-    // 区县筛选在「全部记录」页是精确匹配（东城 ≠ 东城区），
+    // 区县筛选在「日戳记录」页是精确匹配（东城 ≠ 东城区），
     // 这里改成关键字交给列表搜索框，列表的 haystack 本来就包含区县。
     const district = parsed.filters.district || '';
     if (district) {

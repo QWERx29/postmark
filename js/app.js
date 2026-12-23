@@ -537,6 +537,7 @@
   let postalSearchPageOpen = false;
   let postalCrawlerPageOpen = false;
   let mailPageOpen = false;
+  let scenicPageOpen = false;
   let meterPageOpen = false;
   let galleryPageOpen = false;
   let statisticsPageOpen = false;
@@ -550,6 +551,7 @@
   const postalSearchPage = $('postal-search-page');
   const postalCrawlerPage = $('postal-crawler-page');
   const mailPage = $('mail-page');
+  const scenicPage = $('scenic-page');
   const meterPage = $('meter-page');
   const galleryPage = $('gallery-page');
   const statisticsPage = $('statistics-page');
@@ -690,6 +692,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1488,6 +1491,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1513,6 +1517,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1564,6 +1569,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1601,6 +1607,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1640,6 +1647,7 @@
     if (crawlerPageOpen) hideCrawlerPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1671,6 +1679,7 @@
     if (crawlerPageOpen) hideCrawlerPage();
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1699,6 +1708,44 @@
   $('btn-postal-crawler-back').addEventListener('click', hidePostalCrawlerPage);
 
   // ============================================================
+  // 风景/文化日戳页面（占位；后续按 P2-03-01 接入独立数据）
+  // ============================================================
+  function showScenicPage() {
+    if (tripPageOpen) hideTripPage();
+    scenicPageOpen = true;
+    if (wishlistPageOpen) hideWishlistPage();
+    if (recordsPageOpen) hideRecordsPage();
+    if (toolsPageOpen) hideToolsPage();
+    if (statisticsPageOpen) hideStatisticsPage();
+    if (poSearchPageOpen) hidePOSearchPage();
+    if (crawlerPageOpen) hideCrawlerPage();
+    if (postalSearchPageOpen) hidePostalSearchPage();
+    if (postalCrawlerPageOpen) hidePostalCrawlerPage();
+    if (mailPageOpen) hideMailPage();
+    if (meterPageOpen) hideMeterPage();
+    if (galleryPageOpen) hideGalleryPage();
+    if (maintenancePageOpen) hideMaintenancePage();
+    if (officeMapPageOpen) hideOfficeMapPage();
+    $('main-container').style.display = 'none';
+    $('btn-add-record-fab').style.display = 'none';
+    scenicPage.style.display = 'flex';
+    if (typeof ScenicList !== 'undefined') ScenicList.show();
+    setActiveNav('scenic');
+  }
+
+  function hideScenicPage() {
+    scenicPageOpen = false;
+    scenicPage.style.display = 'none';
+    if (typeof ScenicList !== 'undefined') ScenicList.hide();
+    $('main-container').style.display = '';
+    $('btn-add-record-fab').style.display = '';
+    setActiveNav('overview');
+  }
+
+  $('btn-show-scenic').addEventListener('click', showScenicPage);
+  $('btn-scenic-back').addEventListener('click', hideScenicPage);
+
+  // ============================================================
   // 邮资机戳页面（独立数据表，与日戳记录互不影响）
   // ============================================================
   function showMeterPage() {
@@ -1713,6 +1760,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
     if (officeMapPageOpen) hideOfficeMapPage();
@@ -1750,6 +1798,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (maintenancePageOpen) hideMaintenancePage();
     if (officeMapPageOpen) hideOfficeMapPage();
@@ -1791,6 +1840,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1830,6 +1880,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1866,6 +1917,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -1903,6 +1955,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (officeMapPageOpen) hideOfficeMapPage();
@@ -1937,6 +1990,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -2203,6 +2257,7 @@
     if (crawlerPageOpen) hideCrawlerPage();
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -2277,6 +2332,7 @@
     if (postalSearchPageOpen) hidePostalSearchPage();
     if (postalCrawlerPageOpen) hidePostalCrawlerPage();
     if (mailPageOpen) hideMailPage();
+    if (scenicPageOpen) hideScenicPage();
     if (meterPageOpen) hideMeterPage();
     if (galleryPageOpen) hideGalleryPage();
     if (maintenancePageOpen) hideMaintenancePage();
@@ -2516,6 +2572,8 @@
       if (window.WishList && window.WishList.closeForm()) return;
       // 邮资机戳同理
       if (window.MeterList && window.MeterList.closeForm()) return;
+      // 风景/文化日戳同理
+      if (window.ScenicList && window.ScenicList.closeForm()) return;
       // 网点详情叠在「网点检索」页之上
       if (window.Tools && window.Tools.closePODetail()) return;
       // 邮戳图片：高级筛选叠在画廊页之上，先收它；详情再叠在页面上
@@ -2535,6 +2593,7 @@
       else if (postalSearchPageOpen) hidePostalSearchPage();
       else if (postalCrawlerPageOpen) hidePostalCrawlerPage();
       else if (mailPageOpen) hideMailPage();
+      else if (scenicPageOpen) hideScenicPage();
       else if (meterPageOpen) hideMeterPage();
       else if (galleryPageOpen) hideGalleryPage();
       else if (statisticsPageOpen) hideStatisticsPage();
@@ -2871,7 +2930,7 @@
       }
     } finally {
       if (loadingEl) loadingEl.classList.remove('active');
-      if (label) label.textContent = '正在加载地图数据...';
+      if (label) label.textContent = '正在加载数据…';
     }
     stat.pending = stat.total - stat.matched;
     return stat;
@@ -3252,9 +3311,9 @@
       }
     }
 
-    // 「邮资机戳」独立表：首次启动把已有日戳记录里的邮资机信息移植过来，只做一次；
-    // 之后（含用户再改日戳记录）都以本页数据为准，需要补拉时页面上有「从日戳记录移植」
-    if (typeof MeterStore !== 'undefined') MeterStore.autoSeed();
+    // P2-03-06：风景 / 文化旧数据迁移改为手动受控触发（维护 → 数据库与迁移 → 「迁移旧数据」按钮），
+    // 不再在启动时自动执行。邮资机移植（MeterStore.seedFromRecords）与图片网点级登记
+    // （ImageLinks.migrateFromRecords）也由该按钮统一触发；三类迁移均按来源与实际内容幂等，可重复执行。
 
     // 初始化统计面板
     StatsView.init();
@@ -3299,7 +3358,7 @@
     const spbCount = stats.provinces.reduce((s, p) => s + p.spbCount, 0);
     const total = stats.totalCount;
     const hist = PODatabase.historyCount();
-    const histNote = hist ? `\n历史归档 ${hist} 条（可在「网点检索」里勾选查看）。` : '';
+    const histNote = hist ? `其中历史归档 ${hist} 条。` : '';
 
     let msg;
     if (result.error) {
@@ -3310,9 +3369,9 @@
         : 'base 目录下没有网点数据文件，无法自动导入。';
       if (hist) msg += `\n历史归档 ${hist} 条已保留。`;
     } else if (result.skipped) {
-      msg = `网点数据已是最新，当前共 ${total} 条（POST ${postCount} / SPB ${spbCount}）。` + histNote;
+      msg = `网点数据已更新，当前共 ${total} 条（POST ${postCount} / SPB ${spbCount}）` + histNote;
     } else {
-      msg = `已从 base 目录覆盖导入网点数据：本次 ${result.imported} 条，当前共 ${total} 条（POST ${postCount} / SPB ${spbCount}）。` +
+      msg = `已从 base 目录覆盖导入网点数据：本次 ${result.imported} 条，当前共 ${total} 条（POST ${postCount} / SPB ${spbCount}）` +
         histNote;
       if (result.errors > 0) msg += `\n（另有 ${result.errors} 条解析错误）`;
     }

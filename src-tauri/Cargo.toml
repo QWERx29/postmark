@@ -1,6 +1,6 @@
 [package]
 name = "postmark"
-version = "1.1.2"
+version = "2.1.1"
 description = "新一代集邮管理系统 — Tauri 2 外壳"
 edition = "2021"
 rust-version = "1.90"
@@ -42,7 +42,7 @@ sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 # 处理 tauri.conf.json（图标、资源、安装包配置）。

@@ -138,10 +138,11 @@
     return Boolean(it && it.kind === 'meter');
   }
 
-  /** 当前标签下的全部图片（日戳 / 邮资机） */
+  /** 当前标签下的全部图片（日戳 / 风景文化 / 邮资机） */
   function itemsOfTab() {
-    const wantMeter = activeTab === 'meter';
-    return allItems.filter((it) => isMeterItem(it) === wantMeter);
+    if (activeTab === 'meter') return allItems.filter((it) => it.kind === 'meter');
+    if (activeTab === 'scenic') return allItems.filter((it) => it.kind === 'scenic');
+    return allItems.filter((it) => it.kind === 'record');
   }
 
   /** 日戳记录看 postOffice / cancelDate，邮资机戳看 printOffice / printDate */
@@ -171,6 +172,7 @@
       tabBtns: Array.from(document.querySelectorAll('#gallery-tabs [data-gallery-tab]')),
       tabCountRecord: $('gallery-tab-count-record'),
       tabCountMeter: $('gallery-tab-count-meter'),
+      tabCountScenic: $('gallery-tab-count-scenic'),
       province: $('f-gallery-province'),
       city: $('f-gallery-city'),
       district: $('f-gallery-district'),
@@ -229,12 +231,15 @@
   // ============================================================
   function buildItems() {
     const items = [];
+    // 已被记录 photos 覆盖的相对路径：网点关联图片若同路径则跳过，避免同一网点下重复展示
+    const recordRelPaths = new Set();
 
     function pushPhotos(kind, rec) {
       const photos = Array.isArray(rec.photos)
         ? rec.photos.filter((p) => typeof p === 'string' && p.trim())
         : [];
       photos.forEach((relPath, i) => {
+        recordRelPaths.add(relPath);
         items.push({
           kind,
           record: rec,
@@ -259,6 +264,83 @@
     }
     if (typeof MeterStore !== 'undefined') {
       MeterStore.getAll().forEach((rec) => pushPhotos('meter', rec));
+    }
+
+    // P2-03 风景上传：风景 / 文化日戳记录的 photos 摊平进「风景/文化日戳」标签。
+    // 网点归属由风景记录的所属网点派生（不单独登记 ImageLinks）；同路径若也被 ImageLinks
+    // 关联（旧数据），以风景记录为准，ImageLinks 侧会按 recordRelPaths 去重跳过。
+    if (typeof ScenicStore !== 'undefined' && typeof ScenicStore.getAll === 'function') {
+      ScenicStore.getAll().forEach((sc) => {
+        const photos = Array.isArray(sc.photos)
+          ? sc.photos.filter((p) => typeof p === 'string' && p.trim())
+          : [];
+        photos.forEach((relPath, i) => {
+          recordRelPaths.add(relPath);
+          items.push({
+            kind: 'scenic',
+            record: {
+              id: sc.id,
+              postOffice: sc.officeName || '',
+              printOffice: sc.officeName || '',
+              institutionCode: sc.officeCode || '',
+              province: sc.province || '',
+              city: sc.city || '',
+              district: sc.district || '',
+              status: 'open',
+              createdAt: sc.createdAt || '',
+              cancelDate: sc.cancelDate || '',
+              notes: sc.notes || '',
+            },
+            relPath,
+            fileName: fileNameOf(relPath),
+            photoIndex: i + 1,
+            photoCount: photos.length,
+            // P2-03 颜色标记：风景 / 文化日戳记录按戳种类着色（风景紫 / 文化橙），
+            // 复用「日戳图片」的 PhotoKind 上色机制（has-photo-kind 边框 + 戳种角标）
+            photoKindId: sc.kind || '',
+            photoStopped: false,
+            scenicRec: true,
+            scenicName: sc.name || '',
+            scenicKind: sc.kind || '',
+          });
+        });
+      });
+    }
+
+    // P2-03-04：网点关联图片（ImageLinks）摊平进画廊。
+    // 戳种为「邮资机」的归「邮资机图片」标签（邮资机图片保持独立），其余归新增的「风景/文化日戳」标签。
+    // 每张图关联一个网点；网点名称 / 省市区取自 OfficeLinks，网点已删除时退回关联记录里的快照字段。
+    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.getAll === 'function'
+        && typeof OfficeLinks !== 'undefined' && typeof OfficeLinks.getById === 'function') {
+      ImageLinks.getAll().forEach((link) => {
+        if (!link || !link.officeId) return;              // 只展示已关联图片；未关联的留在图片管理入口
+        if (recordRelPaths.has(link.relPath)) return;     // 去重：旧记录 photos 已展示同一路径
+        const office = OfficeLinks.getById(link.officeId) || {};
+        const officeName = office.name || link.officeName || '';
+        const pseudo = {
+          id: link.id,
+          postOffice: officeName,
+          printOffice: officeName,          // 邮资机标签的 itemOffice 读 printOffice
+          institutionCode: link.officeCode || office.code || '',
+          province: office.province || '',
+          city: office.city || '',
+          district: office.district || '',
+          status: office.status || 'open',
+          createdAt: link.createdAt || '',
+        };
+        items.push({
+          kind: link.kind === 'meter' ? 'meter' : 'scenic',
+          record: pseudo,
+          relPath: link.relPath,
+          fileName: fileNameOf(link.relPath),
+          photoIndex: 1,
+          photoCount: 1,
+          // P2-03 颜色标记：网点关联图片按戳种类子类着色（风景 / 文化），无子类时退回 kind
+          photoKindId: link.stampKind || link.kind || '',
+          photoStopped: Boolean(link.stopped),
+          imageLink: link,
+        });
+      });
     }
     return items;
   }
@@ -320,7 +402,7 @@
 
   function advancedFilterCount() {
     let n = 0;
-    if (activeTab === 'record') {
+    if (activeTab === 'record' || activeTab === 'scenic') {
       if (advancedFilter.kind) n++;
       if (advancedFilter.status) n++;
     }
@@ -587,7 +669,9 @@
       els.empty.textContent = totalImages === 0
         ? (activeTab === 'meter'
           ? '暂无邮资机图片。请先在「邮资机戳 → 邮资机戳图片」里上传图片并保存记录。'
-          : '暂无日戳图片。请先在「录入日戳 → 日戳图片」里上传图片并保存记录。')
+          : activeTab === 'scenic'
+            ? '暂无风景/文化日戳图片。请先在「维护 → 图片管理」里上传图片并关联网点。'
+            : '暂无日戳图片。请先在「录入日戳 → 日戳图片」里上传图片并保存记录。')
         : '没有符合条件的图片';
       renderPager(1, 0);
       // 结果变了，原来打开的详情可能已经对不上号
@@ -634,12 +718,15 @@
     if (!els) return;
     let recordCount = 0;
     let meterCount = 0;
+    let scenicCount = 0;
     allItems.forEach((it) => {
-      if (isMeterItem(it)) meterCount++;
+      if (it.kind === 'meter') meterCount++;
+      else if (it.kind === 'scenic') scenicCount++;
       else recordCount++;
     });
     if (els.tabCountRecord) els.tabCountRecord.textContent = recordCount;
     if (els.tabCountMeter) els.tabCountMeter.textContent = meterCount;
+    if (els.tabCountScenic) els.tabCountScenic.textContent = scenicCount;
     if (els.tabBtns) {
       els.tabBtns.forEach((btn) => {
         const on = btn.dataset.galleryTab === activeTab;
@@ -708,6 +795,13 @@
       rows.push(row('下环', r.meterLowerRing, '-'));
       rows.push(row('表头', r.meterHeader, '-'));
       rows.push(row('打印网点', r.printOffice, '-'));
+      rows.push(row('图片文件', it.fileName));
+      rows.push(row('备注', r.notes, '无', { md: true }));
+    } else if (it.scenicRec) {
+      // 风景 / 文化日戳记录的图片：显示戳名与种类，字段与普通日戳记录不同
+      rows.push(row('戳名', it.scenicName, '-'));
+      rows.push(row('种类', it.scenicKind === 'culture' ? '文化日戳' : '风景日戳', '-'));
+      rows.push(row('盖销日期', fmtCancelDate(r.cancelDate), '-'));
       rows.push(row('图片文件', it.fileName));
       rows.push(row('备注', r.notes, '无', { md: true }));
     } else {
@@ -1042,7 +1136,7 @@
       els.tabs.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-gallery-tab]');
         if (!btn) return;
-        const tab = btn.dataset.galleryTab === 'meter' ? 'meter' : 'record';
+        const tab = (btn.dataset.galleryTab === 'meter' || btn.dataset.galleryTab === 'scenic') ? btn.dataset.galleryTab : 'record';
         if (tab === activeTab) return;
         activeTab = tab;
         pageNo = 1;
