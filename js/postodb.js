@@ -455,6 +455,17 @@ const PODatabase = (function () {
     return record.city === record.province && record.district === cityName;
   }
 
+  /**
+   * 剥掉网点名称末尾的状态括注（（暂停）/（撤销）等），口径同 data-health.stripStatusSuffix。
+   * 匹配比对与「填入记录的干净名称」都用它；网点分布地图仍拿原始名判 isPaused，不受影响。
+   */
+  function _cleanOfficeName(name) {
+    let s = String(name == null ? '' : name).trim();
+    const re = /[（(]\s*(?:已?撤销|假期暂停|暂停|停用|歇业|装修中|临时停业|停业)\s*[）)]\s*$/;
+    while (re.test(s)) s = s.replace(re, '').trim();
+    return s;
+  }
+
   function _applyFilter(matches, filter) {
     if (!filter) return matches;
     let result = matches;
@@ -886,7 +897,9 @@ const PODatabase = (function () {
       if (!query || query.length < 2) return [];
       const results = [];
       const meta = _loadMeta();
-      const q = query.toLowerCase();
+      // 比对前剥掉查询里的状态括注：带/不带「（暂停）」的网点都能与干净关键词互相匹配
+      const q = _cleanOfficeName(query).toLowerCase();
+      if (!q) return [];
       for (const p of meta.provinces) {
         if (filter && filter.province && p.name !== filter.province) continue;
         const records = _getProvinceData(p.adcode);
@@ -900,6 +913,9 @@ const PODatabase = (function () {
       }
       return results;
     },
+
+    /** 剥掉网点名称的状态括注（候选显示 / 填入 / 匹配比对用的干净名） */
+    cleanOfficeName: _cleanOfficeName,
 
     /**
      * 综合检索 — 按行政区划 + 关键字 + 来源筛选网点
@@ -922,7 +938,7 @@ const PODatabase = (function () {
         if (code) results = results.filter(r => r.postalCode === code);
       }
       if (q.keyword) {
-        const k = q.keyword.trim().toLowerCase();
+        const k = _cleanOfficeName(q.keyword).trim().toLowerCase();
         if (k) {
           results = results.filter(r =>
             (r.name && r.name.toLowerCase().includes(k)) ||

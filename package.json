@@ -1,6 +1,6 @@
 {
   "name": "postmark-system",
-  "version": "2.1.5",
+  "version": "2.1.6",
   "description": "新一代集邮管理系统 — 桌面版",
   "scripts": {
     "test": "node scripts/test-offline.js",

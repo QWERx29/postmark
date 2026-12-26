@@ -618,7 +618,7 @@ const AchievementPage = (function () {
     renderMapDetail();
 
     const updated = profile.base.lastImportTime ? fmtDate(profile.base.lastImportTime) : '—';
-    setText('ach-map-note', `按当前参考库，更新于 ${updated}。完成度按「可收集网点」算（剔除名称带（暂停）/（撤销）的网点）；参考库更新后完成度可能下降，徽章不回收。`);
+    setText('ach-map-note', `按当前参考库，更新于 ${updated}。完成度按「可收集网点」算（剔除名称带（撤销）的网点；（暂停）等暂停类网点视为正常网点）；参考库更新后完成度可能下降，徽章不回收。`);
   }
 
   /** 点击地图上的区域：全国 → 下钻省份；省级 → 下钻地市；市级 → 选中区县 */

@@ -19,7 +19,7 @@
  *   命中就把该行所在的省 / 市 / 县计入覆盖。这样不用常驻 base 键索引。
  *
  *   完成度 = 可收集网点里被覆盖的数量 ÷ 可收集网点数；
- *   「可收集」= 名称不带（暂停）/（撤销）标注的 POST 网点。
+ *   「可收集」= 名称不带（撤销）标注的 POST 网点（（暂停）等暂停类标注视为正常网点）。
  *   已撤销 / 假邮局 / 参考库没有的网点只算「收集过」，不进分子。
  *
  * 公开接口
@@ -74,9 +74,9 @@ const Profile = (function () {
     return s;
   }
 
-  /** 名称末尾是否带（暂停）/（撤销）状态标注 */
-  function isSuspendedName(value) {
-    return /[（(]\s*(暂停|撤销)\s*[）)]\s*$/.test(clean(value));
+  /** 名称末尾是否带（撤销）状态标注（（暂停）等暂停类标注视为正常网点，不再剔除） */
+  function isRevokedName(value) {
+    return /[（(]\s*(?:已)?撤销\s*[）)]\s*$/.test(clean(value));
   }
 
   function isMunicipality(province) {
@@ -396,7 +396,7 @@ const Profile = (function () {
       const name = normName(rawName);
       if (!name) continue;
 
-      const collectable = !isSuspendedName(rawName);
+      const collectable = !isRevokedName(rawName);
       const provinceItem = bumpRegion(coverage.provinces, province, collectable);
       const cityItem = bumpRegion(coverage.cities, province + SEP + city, collectable);
       const countyItem = bumpRegion(coverage.counties, province + SEP + city + SEP + district, collectable);
@@ -975,7 +975,7 @@ const Profile = (function () {
   return {
     build,
     normName,
-    isSuspendedName,
+    isRevokedName,
     parseCancelDate,
     officeKey,
     effectiveCity,

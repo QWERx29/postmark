@@ -485,6 +485,8 @@ const OfficeMapPage = (function () {
       records: [],
       approx: false,
       ref: true,
+      // 暂停营业的未收集网点：点位描边发灰区分（名称仍保留括注）
+      refPaused: Boolean(typeof OfficeRefs !== 'undefined' && OfficeRefs.isPaused && OfficeRefs.isPaused(po)),
       refPo: po,
       refPostalCode: clean(po.postalCode),
       refAddress: clean(po.address),
@@ -837,17 +839,22 @@ const OfficeMapPage = (function () {
       });
     }
     if (refPoints.length > 0) {
-      // 未收集网点：空心圈，和已收集的实心点区分开
+      // 未收集网点：空心圈，和已收集的实心点区分开；暂停营业的网点描边发灰
+      const refFill = ChartTheme.isDark() ? '#1c211e' : '#ffffff';
+      const refBorder = ChartTheme.isDark() ? '#35c759' : '#00991A';
+      const refPausedBorder = ChartTheme.isDark() ? '#8a938c' : '#9aa0a6';
       series.push({
         name: '未收集网点',
         type: 'scatter',
         coordinateSystem: 'geo',
-        data: refPoints,
+        data: refPoints.map((p) => (p.refPaused
+          ? { ...p, itemStyle: { color: refFill, borderColor: refPausedBorder, borderWidth: 1.4, opacity: 0.9 } }
+          : p)),
         // 大小随筛选层级放大，县级还原减半前的原始大小
         symbolSize: 5 * sizeScale,
         itemStyle: {
-          color: ChartTheme.isDark() ? '#1c211e' : '#ffffff',
-          borderColor: ChartTheme.isDark() ? '#35c759' : '#00991A',
+          color: refFill,
+          borderColor: refBorder,
           borderWidth: 1.4,
           opacity: 0.9,
         },

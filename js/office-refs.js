@@ -60,10 +60,19 @@ const OfficeRefs = (function () {
     return name;
   }
 
-  /** 参考库里带「（撤销）」「（暂停）」这类状态括注的行：不再作为待收集网点 */
+  /** 参考库里带「（撤销）」括注的行：不作为待收集网点（暂停类括注视为正常网点，见 isPaused） */
   function isRetired(row) {
     const name = clean(row && row.name);
-    return /[（(](撤销|已撤销|停用|暂停|歇业)[）)]\s*$/.test(name);
+    return /[（(]\s*(?:已)?撤销\s*[）)]\s*$/.test(name);
+  }
+
+  /**
+   * 参考库里带「（暂停）」这类暂停营业括注的行：仍视为正常网点（参与收集统计），
+   * 但地图上点位描边发灰，与正常网点区分。2026-12-26 起暂停类不再从待收集清单剔除。
+   */
+  function isPaused(row) {
+    const name = clean(row && row.name);
+    return /[（(]\s*(?:假期暂停|暂停|临时停业|停业|装修中|歇业|停用)\s*[）)]\s*$/.test(name);
   }
 
   /**
@@ -186,7 +195,7 @@ const OfficeRefs = (function () {
   // 参考库网点清单
   // ============================================================
   /**
-   * 某区县内参考库里的 POST 网点（当前库，不含历史归档与状态括注行）。
+   * 某区县内参考库里的 POST 网点（当前库，不含历史归档与「（撤销）」括注行；暂停类括注视为正常网点）。
    * @param {{province:string, city?:string, district?:string}} scope
    * @returns {Array<object>}
    */
@@ -271,7 +280,8 @@ const OfficeRefs = (function () {
           province: clean(row.province),
           city: clean(row.city),
           district: clean(row.district),
-          name: clean(row.name),
+          // 查 11185 前剥掉状态括注：11185 里的网点名没有「（暂停）」，用原始名反而更难匹配上
+          name: normName(row.name),
         });
       } catch (e) {
         res = { ok: false, matched: false, reason: 'request-failed', message: e && e.message };
@@ -435,6 +445,7 @@ const OfficeRefs = (function () {
     getCoords,
     setCoords,
     normName,
+    isPaused,
   };
 })();
 

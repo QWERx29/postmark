@@ -35,6 +35,14 @@ const OfficeRefDialog = (function () {
       .replace(/"/g, '&quot;');
   }
 
+  /** 干净网点名：剥掉末尾状态括注（OfficeRefs.normName）；OfficeRefs 不可用时原样返回 */
+  function cleanName(name) {
+    if (typeof OfficeRefs !== 'undefined' && typeof OfficeRefs.normName === 'function') {
+      return OfficeRefs.normName(name);
+    }
+    return String(name == null ? '' : name);
+  }
+
   function setStatus(text, isError) {
     const el = $('oref-status');
     if (!el) return;
@@ -76,7 +84,7 @@ const OfficeRefDialog = (function () {
 
     list.innerHTML = items.map((item, index) => `
       <button type="button" class="omap-item" data-index="${index}">
-        <span class="omap-item-name">${esc(item.po && item.po.name || '(无名称)')}</span>
+        <span class="omap-item-name">${esc(cleanName(item.po && item.po.name) || '(无名称)')}</span>
         <span class="omap-item-meta">${esc(officeMeta(item.po) || '参考库没有地址')}</span>
         <span class="omap-item-action">匹配</span>
       </button>
@@ -105,12 +113,12 @@ const OfficeRefDialog = (function () {
     const po = item.po || {};
 
     const nameEl = $('oref-edit-name');
-    if (nameEl) nameEl.textContent = po.name || '(无名称)';
+    if (nameEl) nameEl.textContent = cleanName(po.name) || '(无名称)';
     const metaEl = $('oref-edit-meta');
     if (metaEl) metaEl.textContent = officeMeta(po) || '参考库没有地址';
 
     const keyword = $('oref-amap-keyword');
-    if (keyword) keyword.value = po.name || '';
+    if (keyword) keyword.value = cleanName(po.name) || '';
     const lat = $('oref-latitude');
     const lng = $('oref-longitude');
     if (lat) lat.value = '';
@@ -234,7 +242,7 @@ const OfficeRefDialog = (function () {
       province: item.po.province,
       city: item.po.city,
       district: item.po.district,
-      postOffice: item.po.name,
+      postOffice: cleanName(item.po.name),
       status: 'open',
     };
 

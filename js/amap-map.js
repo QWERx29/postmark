@@ -1297,6 +1297,8 @@ const AmapMap = (function () {
     const strokeColor = dark ? '#1c211e' : '#ffffff';
     const refBorder = dark ? '#35c759' : '#00991A';
     const refFill = dark ? '#1c211e' : '#ffffff';
+    // 暂停营业的未收集网点：描边发灰，与正常未收集网点（绿圈）区分
+    const refPausedBorder = dark ? '#8a938c' : '#9aa0a6';
 
     points.forEach((point) => {
       if (!point) return;
@@ -1309,6 +1311,8 @@ const AmapMap = (function () {
       const approx = Boolean(point.approx);
       // 未收集网点：与内置地图一致，画成空心圈
       const isRef = Boolean(point.ref);
+      // 暂停营业的未收集网点：描边发灰
+      const isRefPaused = isRef && Boolean(point.refPaused);
       // 半径为原来的一半（与 ECharts 散点同步缩小），再随筛选层级放大
       // （sizeScale 由 office-map.js 传入：全国 1、省 1.3、市 1.6、县 2，县级还原原始大小）
       const radius = (Number(sizeScale) || 1) * (isRef
@@ -1322,7 +1326,7 @@ const AmapMap = (function () {
         marker = new window.AMap.CircleMarker({
           center: [lng, lat],
           radius,
-          strokeColor: isRef ? refBorder : strokeColor,
+          strokeColor: isRef ? (isRefPaused ? refPausedBorder : refBorder) : strokeColor,
           strokeWeight: isRef ? 2 : 1,
           strokeOpacity: 0.9,
           fillColor: isRef ? refFill : (approx ? approxColor : ChartTheme.color(STATUS_COLOR_KEY[point.status] || 'accent')),

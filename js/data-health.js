@@ -61,6 +61,14 @@
     return String(v == null ? '' : v).trim();
   }
 
+  /** 去掉名称末尾的营业状态括注（（暂停）/（撤销）等），与 office-refs.normName 同口径 */
+  function stripStatusSuffix(v) {
+    let s = norm(v);
+    const re = /[（(]\s*(?:已?撤销|假期暂停|暂停|停用|歇业|装修中|临时停业)\s*[）)]\s*$/;
+    while (re.test(s)) s = s.replace(re, '').trim();
+    return s;
+  }
+
   function pad2(n) {
     return String(n).padStart(2, '0');
   }
@@ -135,8 +143,8 @@
   /**
    * 参考库名称索引。参考库没就绪 / 加载失败时返回 null。
    * 只建集合，不逐条调 searchByName —— 十万条参考数据逐条扫会卡住界面。
-   * 只取当前库（不含 base_old 历史归档），并剔除带「（暂停）」「（撤销）」等状态括注的行：
-   * 这些网点已经不是营业状态，不能用来给营业记录作名称匹配。
+   * 只取当前库（不含 base_old 历史归档）。「（撤销）」括注的行仍剔除（已撤并、不在当前库）；
+   * 「（暂停）」等暂停类括注视为正常网点：剥掉括注后按干净名称入索引，供营业记录作名称匹配。
    */
   async function loadBaseNames() {
     if (typeof PODatabase === 'undefined' || !PODatabase) return null;
@@ -152,10 +160,13 @@
       const byProvince = new Set();
       const anywhere = new Set();
       all.forEach((r) => {
-        const name = norm(r && r.name);
+        const raw = norm(r && r.name);
+        if (!raw) return;
+        // 与 office-refs.isRetired 同口径：（撤销）行不作为营业网点入索引
+        if (/[（(]\s*(?:已)?撤销\s*[）)]\s*$/.test(raw)) return;
+        // 暂停类括注是标注，不是网点名称的一部分：剥掉后入索引（视为正常网点）
+        const name = stripStatusSuffix(raw);
         if (!name) return;
-        // 与 office-refs.isRetired / postodb._archiveName 同口径：状态括注是标注，不是网点名称的一部分
-        if (/[（(]\s*(?:已?撤销|假期暂停|暂停|停用|歇业|装修中|临时停业)\s*[）)]\s*$/.test(name)) return;
         anywhere.add(name);
         byProvince.add(`${norm(r.province)}|${name}`);
       });
@@ -283,7 +294,7 @@
     const items = [];
     const map = new Map();
     ctx.records.forEach((r) => {
-      const name = norm(r.postOffice);
+      const name = stripStatusSuffix(r.postOffice);
       if (!name) return;
       const office = [r.province, r.city, r.district, name].map(v => norm(v)).join('|');
       const stamps = [];

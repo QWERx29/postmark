@@ -547,6 +547,13 @@ const EntryForm = (function () {
     return parts.filter((p, i) => p !== parts[i - 1]).join('/');
   }
 
+  /** 展示 / 填入用的干净网点名：剥掉状态括注；PODatabase 不可用时原样返回 */
+  function poCleanOfficeName(name) {
+    return (typeof PODatabase !== 'undefined' && typeof PODatabase.cleanOfficeName === 'function')
+      ? PODatabase.cleanOfficeName(name)
+      : String(name == null ? '' : name);
+  }
+
   function showPOSuggestions(matches) {
     const container = poEnsureSuggestionsEl();
     if (matches.length === 0) { hidePOSuggestions(); return; }
@@ -555,7 +562,7 @@ const EntryForm = (function () {
     matches.slice(0, 8).forEach((m, i) => {
       const item = document.createElement('div');
       item.className = 'po-suggestion-item';
-      item.innerHTML = `<span class="po-si-name">${escHtml(m.name)}</span>` +
+      item.innerHTML = `<span class="po-si-name">${escHtml(poCleanOfficeName(m.name))}</span>` +
         `<span class="po-si-code">${m.postalCode || ''}</span>` +
         `<span class="po-si-loc">${escHtml(poLocationText(m))}</span>`;
       item.addEventListener('mousedown', (e) => {
@@ -593,7 +600,7 @@ const EntryForm = (function () {
     }
     // 邮局名称 — 点击建议强制填入，邮编触发仅空时填入
     if (record.name && (forceName || !dom.postOffice.value.trim())) {
-      dom.postOffice.value = record.name;
+      dom.postOffice.value = poCleanOfficeName(record.name);
     }
     // 邮编 — 仅空时填充
     if (record.postalCode && !dom.postalCode.value.trim()) {

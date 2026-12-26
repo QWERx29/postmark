@@ -334,6 +334,13 @@
     return Array.from(map.values());
   }
 
+  /** 展示 / 填入用的干净网点名：剥掉状态括注；PODatabase 不可用时原样返回 */
+  function poCleanOfficeName(name) {
+    return (typeof PODatabase !== 'undefined' && typeof PODatabase.cleanOfficeName === 'function')
+      ? PODatabase.cleanOfficeName(name)
+      : String(name == null ? '' : name);
+  }
+
   /** 候选面板：名称 / 邮编 / 行政区，mousedown 选中（避免 blur 先收起） */
   function showPOSuggestions(matches, headerText) {
     if (!els || !els.poSuggestions) return;
@@ -344,7 +351,7 @@
     els.poSuggestions.innerHTML = `<div class="po-suggestions-header">${esc(headerText || '本地网点库匹配（点击选择并填入地址 / 邮编）：')}</div>`
       + poMatches.map((m, i) => `
         <div class="po-suggestion-item" data-index="${i}">
-          <span class="po-si-name">${esc(m.name)}</span>
+          <span class="po-si-name">${esc(poCleanOfficeName(m.name))}</span>
           <span class="po-si-code">${esc(m.postalCode || '')}</span>
           <span class="po-si-loc">${esc(poLocationText(m))}</span>
         </div>`).join('');
@@ -365,7 +372,7 @@
     let changed = false;
 
     if (record.name && (forceName || !els.fName.value.trim())) {
-      els.fName.value = record.name;
+      els.fName.value = poCleanOfficeName(record.name);
       changed = true;
     }
 
@@ -436,7 +443,7 @@
         limit: 200000,
         includeHistory: false,
       }) || [];
-      const qLower = q.toLowerCase();
+      const qLower = poCleanOfficeName(q).toLowerCase();
       matches = matches.filter(m => String(m.name || '').toLowerCase().includes(qLower));
     } catch (e) {
       matches = [];
@@ -476,7 +483,7 @@
 
     // 名称已经填了别的网点时，不用邮编结果覆盖；只给候选 / 提示核对
     const typedName = els.fName.value.trim();
-    const matchedName = String(matches[0].name || '').trim() || '未命名网点';
+    const matchedName = poCleanOfficeName(matches[0].name).trim() || '未命名网点';
     if (typedName && typedName !== matchedName) {
       if (matches.length > 1) {
         showPOSuggestions(matches, `邮编 ${c} 对应多个网点（点击选择）：`);
