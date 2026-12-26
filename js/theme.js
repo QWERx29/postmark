@@ -123,6 +123,13 @@
       surface2: '#fafafa',
       axis: '#dddddd',
       split: '#f0f0f0',
+      // 网点类型用色：与 css/style.css 的 --accent / --info / --danger / --warn / --themed / --fake 一致，改色时两处同步
+      accent: '#00991A',
+      info: '#1976d2',
+      danger: '#d33',
+      warn: '#b26a00',
+      themed: '#00796b',
+      fake: '#7b1fa2',
     },
     dark: {
       text: '#dfe6e0',
@@ -136,6 +143,12 @@
       surface2: '#202622',
       axis: '#3a443d',
       split: '#2a312c',
+      accent: '#35c759',
+      info: '#6cb6ff',
+      danger: '#ff7b72',
+      warn: '#e6b45c',
+      themed: '#4db6ac',
+      fake: '#ce93d8',
     },
   };
 

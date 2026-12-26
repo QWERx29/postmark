@@ -277,6 +277,7 @@
       el = document.createElement('input');
       el.type = 'text';
       el.placeholder = '直接输入区/县名称';
+      el.autocomplete = 'off';
       el.addEventListener('input', refreshSuggestionsIfOpen);
     }
     el.id = 'mf-district';

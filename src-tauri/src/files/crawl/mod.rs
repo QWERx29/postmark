@@ -230,7 +230,7 @@ pub(super) fn handles(path: &str) -> bool {
 }
 
 pub(super) async fn handle(site: Arc<Site>, path:&str, params:&str, method:Method, body:Body) -> Response {
-    let writable = matches!(path, "/api/crawl/start"|"/api/crawl/cancel"|"/api/crawl/output-cleanup"|
+    let writable = matches!(path, "/api/crawl/start"|"/api/crawl/cancel"|"/api/crawl/output-cleanup"|"/api/crawl/spb-probe"|
         "/api/postal/crawl/start"|"/api/postal/apply-base"|"/api/tools/uprins"|"/api/orgcode/lookup"|
         "/api/orgcode/lookup-code"|"/api/orgcode/status"|"/api/orgcode/theme-by-postal");
     if method!=Method::GET && !(method==Method::POST && writable) {
@@ -280,6 +280,10 @@ pub(super) async fn handle(site: Arc<Site>, path:&str, params:&str, method:Metho
             ok(json!({"cancelled":job.is_some_and(|j| j.cancel())}))
         }
         "/api/crawl/output-cleanup" => blocking(move || storage::cleanup(&site,body["apply"]==true)).await,
+        "/api/crawl/spb-probe" => match mainland::probe(&site).await {
+            Ok(v)=>ok(v),
+            Err(e)=>fail(StatusCode::BAD_GATEWAY,format!("SPB 更新探查失败：{e:#}")),
+        },
         "/api/postal/crawl/start" => engine.start(site.clone(),"postal",body),
         "/api/postal/apply-base" => blocking(move || postal::apply(&site,&text(&body["jobId"]))).await,
         "/api/tools/uprins" => stamp::parse(&text(&body["url"])).await,

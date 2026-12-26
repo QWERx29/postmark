@@ -188,12 +188,14 @@
       const kind = item.kindId ? PhotoKind.get(item.kindId) : null;
       const kindStyle = kind ? ` style="${escAttr(PhotoKind.styleVars(kind))}"` : '';
       const kindClass = kind ? ' has-photo-kind' : '';
+      // 日戳记录详情里，关联的邮资机图片按 5:2 横条展示（与邮资机详情一致）；日戳 / 风景戳缩略图保持 1:1
+      const meterItemClass = (!isMeter && item.isMeter) ? ' record-detail-photo-item-meter' : '';
       const badge = kind ? `<span class="photo-kind-badge">${esc(kind.label)}</span>` : '';
       const meterBadge = item.isMeter ? '<span class="photo-meter-badge">邮资机</span>' : '';
       const stopBadge = item.stopped ? '<span class="photo-stopped-badge">已停用</span>' : '';
       const tag = hasAnyTag ? `<span class="record-detail-photo-tag">${badge}${meterBadge}${stopBadge}</span>` : '';
       return `
-      <div class="record-detail-photo-item"${kindStyle}>
+      <div class="record-detail-photo-item${meterItemClass}"${kindStyle}>
         ${tag}
         <button type="button" class="record-detail-photo${kindClass}" data-photo-idx="${i}" title="点击看大图">
           <img src="${escAttr(photoUrl(item.relPath))}" alt="${escAttr(item.alt)}" loading="lazy">
@@ -202,6 +204,28 @@
     }).join('');
     html += '</div>';
     return html;
+  }
+
+  // 关联邮资机横条高度对齐：按钮宽 = 实测日戳方形缩略图宽 × 2.5（5:2 比例下高恰等于方形缩略图），
+  // 写入照片容器的 --rd-stamp-thumb-w；ResizeObserver 跟随容器宽度变化（窗口缩放时列宽会变）。
+  let _meterThumbRO = null;
+  function syncMeterThumbWidth(root) {
+    if (_meterThumbRO) { _meterThumbRO.disconnect(); _meterThumbRO = null; }
+    const photos = root && root.querySelector ? root.querySelector('.record-detail-photos') : null;
+    if (!photos) return;
+    const measure = () => {
+      const sq = photos.querySelector('.record-detail-photo-item:not(.record-detail-photo-item-meter) .record-detail-photo');
+      const w = sq ? sq.offsetWidth : 0;
+      if (w > 0) photos.style.setProperty('--rd-stamp-thumb-w', w + 'px');
+    };
+    // openAs 在 render() 之后才激活浮层，延后一帧再测，确保已参与布局
+    requestAnimationFrame(() => {
+      measure();
+      if (window.ResizeObserver) {
+        _meterThumbRO = new ResizeObserver(measure);
+        _meterThumbRO.observe(photos);
+      }
+    });
   }
 
   // P2-03-05 网点级统一关联展示：网点详情（tools.js）与本详情共用 OfficeLinks.associations() 数据源，
@@ -321,15 +345,13 @@
       ].filter(Boolean).join('');
       sectionTitle = '邮资机信息';
     } else {
-      const meter = rec.hasPostageMeter
-        ? [rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing].filter(Boolean).join(' · ')
-        : '';
+      // 旧字段邮资机详情（hasPostageMeter / 型号 / 编号 / 表头 / 下环）不再在「日戳信息」里展示；
+      // 尚未移植记录的旧字段标记仍由「网点关联内容」→「邮资机戳」行只读展示。
       rows = [
         row('机构号', rec.institutionCode),
         row('邮政编码', rec.postalCode),
         row('盖销日期', fmtDate(rec.cancelDate)),
         row('戳号 / 材质', stampText(rec)),
-        rec.hasPostageMeter ? row('邮资机', meter, '（已标记，未填型号 / 编号）') : '',
         row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
         row('录入时间', fmtTime(rec.createdAt)),
         row('备注', rec.notes, '无', { md: true }),
@@ -374,6 +396,9 @@
     body.querySelectorAll('[data-assoc-scenic]').forEach((btn) => {
       btn.addEventListener('click', () => openAssocNested(btn.getAttribute('data-assoc-scenic'), 'scenic'));
     });
+
+    // 关联邮资机横条：高度对齐日戳方形缩略图（见 syncMeterThumbWidth）
+    syncMeterThumbWidth(body);
 
     updateNav();
   }

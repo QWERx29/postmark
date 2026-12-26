@@ -5,7 +5,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use http::{connect, initial_settings, local, migrated, routes, Database};
+pub(crate) use http::{connect, initial_settings, local, migrated, routes, setting_get, setting_set, Database};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};

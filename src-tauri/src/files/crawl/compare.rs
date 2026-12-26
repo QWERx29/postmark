@@ -21,9 +21,10 @@ fn chinese(name: &str) -> String {
 }
 
 fn status(name: &str) -> (String, String) {
-    let markers = re!(r"[（(](暂停|假期暂停|假期营业|装修中|临时停业|撤销)[）)]");
+    // 「（停业）」暂时等价于「（暂停）」，统一按「暂停营业」标记。
+    let markers = re!(r"[（(](暂停|停业|假期暂停|假期营业|装修中|临时停业|撤销)[）)]");
     let mut tags = vec![];
-    for (key, label) in [("暂停","暂停营业"),("假期暂停","假期暂停"),("假期营业","假期营业"),
+    for (key, label) in [("暂停","暂停营业"),("停业","暂停营业"),("假期暂停","假期暂停"),("假期营业","假期营业"),
         ("装修中","装修中"),("临时停业","临时停业"),("撤销","已撤销")] {
         if markers.captures_iter(name).any(|c| &c[1] == key) { tags.push(label); }
     }

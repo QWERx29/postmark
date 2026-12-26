@@ -1358,7 +1358,7 @@
 
   /** 重置区县为文本输入 */
   function resetBatchDistrict() {
-    bf.districtContainer.innerHTML = '<input type="text" id="bf-district" class="form-input" placeholder="保持不变" disabled>';
+    bf.districtContainer.innerHTML = '<input type="text" id="bf-district" class="form-input" placeholder="保持不变" autocomplete="off" disabled>';
     bf.district = $('bf-district');
     bf.district.disabled = true;
   }
@@ -1403,6 +1403,7 @@
           inp.type = 'text';
           inp.className = 'form-input';
           inp.placeholder = '保持不变';
+          inp.autocomplete = 'off';
           inp.disabled = true;
           bf.districtContainer.appendChild(inp);
           bf.district = inp;

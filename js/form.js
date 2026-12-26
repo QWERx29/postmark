@@ -313,6 +313,7 @@ const EntryForm = (function () {
       inp.type = 'text';
       inp.className = 'form-input';
       inp.placeholder = '直接输入区/县名称';
+      inp.autocomplete = 'off';
       inp.addEventListener('input', onDistrictChange);
       dom.districtContainer.appendChild(inp);
       dom.district = inp;
@@ -653,7 +654,7 @@ const EntryForm = (function () {
       materialOptions.push(selectedMaterial);
     }
     row.innerHTML = `
-      <input type="text" class="form-input stamp-input" value="${escAttr(number)}" placeholder="戳号（留空=无戳号）">
+      <input type="text" class="form-input stamp-input" value="${escAttr(number)}" placeholder="戳号（留空=无戳号）" autocomplete="off">
       <select class="form-select stamp-material" title="这把日戳的材质（必选）" aria-required="true">
         <option value="">材质（必选）</option>
         ${materialOptions.map(m => `<option value="${escAttr(m)}"${m === selectedMaterial ? ' selected' : ''}>${escHtml(m)}</option>`).join('')}

@@ -200,6 +200,7 @@ const ImageEditor = (function () {
     angleInput.type = 'number';
     angleInput.className = 'form-input ie-angle-input';
     angleInput.id = 'ie-angle-input';
+    angleInput.autocomplete = 'off';
     angleInput.min = '-180';
     angleInput.max = '180';
     angleInput.step = '1';

@@ -1242,22 +1242,25 @@ const AmapMap = (function () {
   // ============================================================
   // 点位
   // ============================================================
-  function hexToRgb(hex) {
-    const value = String(hex || '').replace('#', '');
-    const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value;
-    const num = parseInt(full, 16);
-    if (!Number.isFinite(num)) return [0, 153, 26];
-    return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-  }
+  /** 点位按网点类型着色：与 office-map.js 的 STATUS_COLOR_KEY 一致，色值由 ChartTheme（theme.js）按主题给出 */
+  const STATUS_COLOR_KEY = {
+    open: 'accent',
+    delivery: 'info',
+    closed: 'danger',
+    themed: 'themed',
+    temporary: 'warn',
+    fake: 'fake',
+  };
 
-  /** 两个十六进制颜色之间线性插值（按条数着色用） */
-  function mixColor(from, to, ratio) {
-    const a = hexToRgb(from);
-    const b = hexToRgb(to);
-    const t = Math.max(0, Math.min(1, Number(ratio) || 0));
-    const mixed = a.map((v, i) => Math.round(v + (b[i] - v) * t));
-    return `rgb(${mixed[0]},${mixed[1]},${mixed[2]})`;
-  }
+  /** 点位绘制层级优先级：与 office-map.js 的 STATUS_LAYER_PRIORITY 一致；高德版换算为 zIndex = 100 + 优先级 × 10 */
+  const STATUS_LAYER_PRIORITY = {
+    temporary: 0,
+    themed: 1,
+    closed: 2,
+    fake: 3,
+    delivery: 4,
+    open: 5,
+  };
 
   function clearMarkers() {
     markers.forEach((marker) => {
@@ -1283,20 +1286,13 @@ const AmapMap = (function () {
     polygons = [];
   }
 
-  function renderMarkers(list) {
+  function renderMarkers(list, sizeScale) {
     clearMarkers();
     if (!map || !window.AMap || typeof window.AMap.CircleMarker !== 'function') return;
 
     const points = Array.isArray(list) ? list : [];
-    // 半径 / 颜色的上限只按真实点位算，估算点不参与
-    const realMax = points.reduce((max, p) => {
-      if (!p || p.approx) return max;
-      return Math.max(max, Number(p.value && p.value[2]) || 1);
-    }, 1);
 
     const dark = isDark();
-    const lowColor = dark ? '#2f6b3c' : '#a5d6a7';
-    const highColor = dark ? '#35c759' : '#00991A';
     const approxColor = dark ? '#7c887e' : '#b0bec5';
     const strokeColor = dark ? '#1c211e' : '#ffffff';
     const refBorder = dark ? '#35c759' : '#00991A';
@@ -1313,12 +1309,13 @@ const AmapMap = (function () {
       const approx = Boolean(point.approx);
       // 未收集网点：与内置地图一致，画成空心圈
       const isRef = Boolean(point.ref);
-      // 半径约为 ECharts 散点直径的一半，视觉上两种底图接近
-      const radius = isRef
-        ? 6
+      // 半径为原来的一半（与 ECharts 散点同步缩小），再随筛选层级放大
+      // （sizeScale 由 office-map.js 传入：全国 1、省 1.3、市 1.6、县 2，县级还原原始大小）
+      const radius = (Number(sizeScale) || 1) * (isRef
+        ? 3
         : (approx
-          ? Math.max(4, Math.min(12, 3.5 + Math.sqrt(count) * 2))
-          : Math.max(5, Math.min(17, 4.5 + Math.sqrt(count) * 3)));
+          ? Math.max(2, Math.min(6, 1.75 + Math.sqrt(count) * 1))
+          : Math.max(2.5, Math.min(8.5, 2.25 + Math.sqrt(count) * 1.5))));
 
       let marker = null;
       try {
@@ -1328,9 +1325,10 @@ const AmapMap = (function () {
           strokeColor: isRef ? refBorder : strokeColor,
           strokeWeight: isRef ? 2 : 1,
           strokeOpacity: 0.9,
-          fillColor: isRef ? refFill : (approx ? approxColor : mixColor(lowColor, highColor, count / realMax)),
+          fillColor: isRef ? refFill : (approx ? approxColor : ChartTheme.color(STATUS_COLOR_KEY[point.status] || 'accent')),
           fillOpacity: isRef ? 1 : (approx ? 0.62 : 0.88),
-          zIndex: approx ? 60 : 100,
+          // 层级：估算点最底（60），六类状态点按优先级 100–150，未收集空心圈最上（160，与 ECharts 版 ref series 在 real series 之上保持一致）
+          zIndex: isRef ? 160 : approx ? 60 : 100 + (STATUS_LAYER_PRIORITY[point.status] || 0) * 10,
           cursor: 'pointer',
           bubble: false,
         });
@@ -1385,7 +1383,8 @@ const AmapMap = (function () {
 
     const meta = document.createElement('div');
     meta.className = 'omap-amap-tip-meta';
-    meta.textContent = `收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
+    const typeText = !point.approx && point.statusLabel ? `${point.statusLabel} · ` : '';
+    meta.textContent = `${typeText}收集 ${Math.max(1, Number(value[2]) || 1)} 条${point.approx ? '（城市中心估算）' : ''}（点击查看）`;
 
     tip.appendChild(head);
     if (!point.ref) tip.appendChild(meta);
@@ -1521,12 +1520,13 @@ const AmapMap = (function () {
    * @param {Array<object>} points GeoPoints.build 的结果（GCJ-02，原样使用）
    * @param {{name:string, adcode:string, bounds?:number[][]}|null} region
    *   当前范围：省级下钻 {name, adcode}，或市 / 区县焦点 {name, adcode, bounds}
+   * @param {number} [sizeScale] 点位大小系数（全国 1、省 1.3、市 1.6、县 2），缺省 1
    */
-  function update(points, region) {
+  function update(points, region, sizeScale) {
     if (!map) return;
     lastRegion = region || null;
     applyTheme();
-    renderMarkers(points);
+    renderMarkers(points, sizeScale);
     const key = regionKey(lastRegion);
     if (key !== lastRegionKey) {
       lastRegionKey = key;

@@ -27,6 +27,30 @@ pub(crate) async fn initial_settings(state: &Database) -> Value {
         .await.unwrap_or_else(|_| json!({}))
 }
 
+/// 读取单个设置项。数据库不可用或键不存在时返回 None。
+pub(crate) async fn setting_get(state: &Database, key: &str) -> Option<String> {
+    let Ok(db) = state else { return None };
+    let db = db.clone().lock_owned().await;
+    let key = key.to_owned();
+    tokio::task::spawn_blocking(move || settings(&db).ok()?.get(&key)
+        .and_then(|v| v.as_str()).map(String::from))
+        .await.ok().flatten()
+}
+
+/// 写入单个设置项（UPSERT，值为空串时删除该行）。
+pub(crate) async fn setting_set(state: &Database, key: &str, value: &str) -> anyhow::Result<()> {
+    let Ok(db) = state else { anyhow::bail!("数据库不可用") };
+    let db = db.clone().lock_owned().await;
+    let key = key.to_owned();
+    let value = value.to_owned();
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let mut values = Map::new();
+        values.insert(key, Value::String(value));
+        write::set_settings(&db, &values, &now())?;
+        Ok(())
+    }).await?
+}
+
 pub(crate) fn migrated(state: &Database) -> bool {
     let Ok(db) = state else { return false };
     migration_status(&db.blocking_lock()).is_ok_and(|s| s["done"] == true)

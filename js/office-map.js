@@ -39,6 +39,67 @@ const OfficeMapPage = (function () {
     fake: '假邮局',
   };
 
+  /** 状态标签的悬停说明，与「全部记录」列表（app.js 的 recordStatusTag）一致 */
+  const STATUS_TAG_TITLE = {
+    delivery: '投递部：只办理投递，不办理营业',
+    closed: '已撤销：该网点已经撤并',
+    themed: '主题邮局：设在景区、以主题文化为特色',
+    temporary: '临时邮局：临时设立、有使用期限的网点',
+    fake: '仍在营业，但不在网点参考库',
+  };
+
+  /** 记录状态小标签 HTML；营业（含未填状态）或未知状态返回空串，样式同「全部记录」（style.css 的 .rec-status-tag.is-*） */
+  function statusTag(status) {
+    const key = status || 'open';
+    const title = STATUS_TAG_TITLE[key];
+    if (!title) return '';
+    return `<span class="rec-status-tag is-${key}" title="${esc(title)}">${STATUS_LABEL[key]}</span>`;
+  }
+
+  /** 点位按网点类型着色：沿用「全部记录」状态标签的颜色（style.css 的 --info / --themed / --warn / --danger / --fake），营业用主题绿 --accent */
+  const STATUS_COLOR_KEY = {
+    open: 'accent',
+    delivery: 'info',
+    closed: 'danger',
+    themed: 'themed',
+    temporary: 'warn',
+    fake: 'fake',
+  };
+
+  /** 点位绘制层级优先级：值越大越靠上（营业 > 投递部 > 假邮局 > 已撤销 > 主题邮局 > 临时邮局），ECharts 与高德版共用同一顺序 */
+  const STATUS_LAYER_PRIORITY = {
+    temporary: 0,
+    themed: 1,
+    closed: 2,
+    fake: 3,
+    delivery: 4,
+    open: 5,
+  };
+
+  /**
+   * 点位由多条记录聚合而成，状态不一致时这样定类型：
+   * 取多数派；平票取盖销日期最新的一条；状态留空按「营业」算。
+   */
+  function pointStatus(records) {
+    const counts = Object.create(null);
+    let latestDate = '';
+    let latestStatus = '';
+    (records || []).forEach((r) => {
+      const s = clean(r && r.status) || 'open';
+      counts[s] = (counts[s] || 0) + 1;
+      const d = String((r && r.cancelDate) || '');
+      if (!latestStatus || d.localeCompare(latestDate) >= 0) {
+        latestDate = d;
+        latestStatus = s;
+      }
+    });
+    let best = latestStatus;
+    Object.keys(counts).forEach((s) => {
+      if (counts[s] > (best ? counts[best] : 0)) best = s;
+    });
+    return best || 'open';
+  }
+
   /** 未定位记录最多列这么多条，避免一次渲染上千行 */
   const MISSING_LIMIT = 100;
   const DEFAULT_CENTER = [104, 35.5];
@@ -228,8 +289,10 @@ const OfficeMapPage = (function () {
 
   /**
    * 由筛选条件推导出的行政区焦点（同步计算，边界在 render 里异步取）。
-   * 区县优先；只选了市时按市聚焦（港澳、东莞这类「市」本身就是县级单位）。
-   * @returns {{provinceAdcode:string, cityAdcode:string, name:string, label:string}|null}
+   * 区县优先；只选了市时按市聚焦（港澳、东莞这类「市」本身就是县级单位）；
+   * 只选了省（或直辖市的「市」与省同名）时返回 provinceLevel 焦点，render 里在全国图上
+   * 找省自身要素，以省界作为视野与闭合边界。
+   * @returns {{provinceAdcode:string, cityAdcode:string, name:string, label:string, provinceLevel?:boolean}|null}
    */
   function focusRequest() {
     if (typeof PostmarkData === 'undefined') return null;
@@ -239,13 +302,21 @@ const OfficeMapPage = (function () {
     const city = clean(filters.city);
     // 白名单地区一律按全市范围，区县条件不生效
     const district = isWholeCity(filters.province, city) ? '' : clean(filters.district);
-    if (!city && !district) return null;
-    // 直辖市只选了「市」时省图就是全部范围，不重复聚焦
-    if (!district && city && provinceKey(city) === provinceKey(province)) return null;
 
     let prov = null;
     try { prov = PostmarkData.getProvinceByName(province); } catch (e) { prov = null; }
     if (!prov || !prov.adcode) return null;
+
+    // 只选了省，或直辖市的「市」与省同名：范围仍是全省，整张省图联动视野
+    if (!district && (!city || provinceKey(city) === provinceKey(province))) {
+      return {
+        provinceAdcode: String(prov.adcode),
+        cityAdcode: '',
+        name: province,
+        label: province,
+        provinceLevel: true,
+      };
+    }
 
     return {
       provinceAdcode: String(prov.adcode),
@@ -253,6 +324,21 @@ const OfficeMapPage = (function () {
       name: district || city,
       label: [province, city, district].filter(Boolean).join(' / '),
     };
+  }
+
+  /**
+   * 点位大小随筛选层级逐级放大：全国 = 1（P1-04 减半后的大小），省 1.3、市 1.6，
+   * 县 / 区 2（正好还原减半前的原始大小）。归一化口径与 focusRequest 一致：
+   * 白名单全市的区县条件不生效；直辖市的「市」与省同名时仍算省级。
+   */
+  function pointSizeScale() {
+    const province = clean(filters.province);
+    if (!province) return 1;
+    const city = clean(filters.city);
+    const district = isWholeCity(filters.province, city) ? '' : clean(filters.district);
+    if (district) return 2;
+    if (city && provinceKey(city) !== provinceKey(province)) return 1.6;
+    return 1.3;
   }
 
   /** 合并两个经纬度范围 [[西, 南], [东, 北]] */
@@ -293,7 +379,7 @@ const OfficeMapPage = (function () {
   // ============================================================
   // 筛选
   // ============================================================
-  /** 已撤销的网点不在图上展示（记录本身仍保留在「日戳记录」里） */
+  /** 已撤销的网点默认不上图；状态下拉选「全部类型」时才展示（记录本身始终保留在「日戳记录」里） */
   function isClosed(record) {
     return clean(record && record.status) === 'closed';
   }
@@ -308,11 +394,18 @@ const OfficeMapPage = (function () {
 
     return all.filter((r) => {
       if (!r || typeof r !== 'object') return false;
-      if (isClosed(r)) return false;
+      if (filters.status === 'all') {
+        // 「全部类型」：已撤销网点也包含在内，不做状态过滤
+      } else if (filters.status) {
+        // 具体类型：按状态精确匹配
+        if (clean(r.status) !== filters.status) return false;
+      } else if (isClosed(r)) {
+        // 默认「全部类型（营业中）」：排除已撤销
+        return false;
+      }
       if (province && provinceKey(r.province) !== province) return false;
       if (city && clean(r.city) !== city) return false;
       if (district && clean(r.district) !== district) return false;
-      if (filters.status && clean(r.status) !== filters.status) return false;
       if (keyword) {
         const hay = `${clean(r.postOffice)} ${clean(r.institutionCode)} ${clean(r.postalCode)}`.toLowerCase();
         if (!hay.includes(keyword)) return false;
@@ -409,12 +502,15 @@ const OfficeMapPage = (function () {
     });
   }
 
-  /** 高德底图的当前范围：焦点有边界就用它的经纬度范围，否则沿用省级下钻 */
+  /** 高德底图的当前范围：焦点有边界（省级联动与市 / 县焦点都给出真实 bounds）就用它的
+   * 经纬度范围；焦点只有 adcode 没有边界（极端几何异常）时给名称让高德按省名查省界；
+   * 否则沿用省级下钻 */
   function amapRegion() {
     const focus = currentFocus;
-    return (focus && focus.bounds)
-      ? { name: focus.label, adcode: focus.adcode, bounds: focus.bounds }
-      : currentRegion;
+    if (focus && focus.bounds) return { name: focus.label, adcode: focus.adcode, bounds: focus.bounds };
+    // 焦点有 adcode 但没边界数组（极端情况）：交给高德按省名查省界
+    if (focus && focus.adcode) return { name: focus.label, adcode: focus.adcode };
+    return currentRegion;
   }
 
   /**
@@ -478,7 +574,7 @@ const OfficeMapPage = (function () {
 
     if (basemap === 'amap') {
       if (typeof AmapMap !== 'undefined' && typeof AmapMap.isMounted === 'function' && AmapMap.isMounted()) {
-        AmapMap.update(allPoints(), amapRegion());
+        AmapMap.update(allPoints(), amapRegion(), pointSizeScale());
       }
     } else {
       drawChart();
@@ -693,15 +789,25 @@ const OfficeMapPage = (function () {
     } catch (e) { /* 首次绘制还没有 geo，用默认值 */ }
     chartMapName = mapName;
 
+    // 点位大小系数：随筛选层级（全国 / 省 / 市 / 县）逐级放大，见 pointSizeScale
+    const sizeScale = pointSizeScale();
     const series = [];
     if (realPoints.length > 0) {
       series.push({
         name: '11185 网点',
         type: 'scatter',
         coordinateSystem: 'geo',
-        data: realPoints,
+        // 每个点按网点类型上色（status 在 render() 里由聚合记录定出）
+        // 数据顺序即绘制层级：按 STATUS_LAYER_PRIORITY 升序，临时在下、营业在上（同 series 内后绘制的点盖在上面）
+        data: [...realPoints]
+          .sort((a, b) => (STATUS_LAYER_PRIORITY[a.status] || 0) - (STATUS_LAYER_PRIORITY[b.status] || 0))
+          .map((p) => ({
+            ...p,
+            itemStyle: { color: ChartTheme.color(STATUS_COLOR_KEY[p.status] || 'accent') },
+          })),
         symbolSize(value) {
-          return Math.max(8, Math.min(34, 7 + Math.sqrt(Number(value[2]) || 1) * 4));
+          // 大小随筛选层级放大（全国 1、省 1.3、市 1.6、县 2），县级正好还原减半前的原始大小
+          return sizeScale * Math.max(4, Math.min(17, 3.5 + Math.sqrt(Number(value[2]) || 1) * 2));
         },
         itemStyle: { opacity: 0.88, borderColor: ChartTheme.color('border'), borderWidth: 1 },
         emphasis: { scale: 1.5 },
@@ -716,7 +822,8 @@ const OfficeMapPage = (function () {
         coordinateSystem: 'geo',
         data: approxPoints,
         symbolSize(value) {
-          return Math.max(6, Math.min(24, 5 + Math.sqrt(Number(value[2]) || 1) * 3));
+          // 大小随筛选层级放大，县级还原减半前的原始大小
+          return sizeScale * Math.max(3, Math.min(12, 2.5 + Math.sqrt(Number(value[2]) || 1) * 1.5));
         },
         itemStyle: {
           color: ChartTheme.isDark() ? '#7c887e' : '#b0bec5',
@@ -736,7 +843,8 @@ const OfficeMapPage = (function () {
         type: 'scatter',
         coordinateSystem: 'geo',
         data: refPoints,
-        symbolSize: 10,
+        // 大小随筛选层级放大，县级还原减半前的原始大小
+        symbolSize: 5 * sizeScale,
         itemStyle: {
           color: ChartTheme.isDark() ? '#1c211e' : '#ffffff',
           borderColor: ChartTheme.isDark() ? '#35c759' : '#00991A',
@@ -780,10 +888,11 @@ const OfficeMapPage = (function () {
           if (p.data.ref) return esc(p.data.name);
           const where = p.data.province ? `${p.data.province} · ` : '';
           const tail = p.data.approx ? '（城市中心估算）' : '';
+          const typeText = !p.data.approx && p.data.statusLabel ? `${p.data.statusLabel} · ` : '';
           const fake = (Array.isArray(p.data.records) ? p.data.records : [])
             .filter((r) => r && r.status === 'fake').length;
           const fakeText = fake ? `，其中假邮局 ${fake} 条` : '';
-          return `${where}${p.data.name}\n收集 ${p.data.value[2]} 条${fakeText}${tail}（点击查看）`;
+          return `${where}${p.data.name}\n${typeText}收集 ${p.data.value[2]} 条${fakeText}${tail}（点击查看）`;
         },
       },
       geo: {
@@ -807,7 +916,7 @@ const OfficeMapPage = (function () {
           label: { show: false },
         },
         select: { disabled: true },
-        // 聚焦的市 / 区县单独描边填色，其余区域照常作背景
+        // 聚焦的市 / 区县（或省级联动时的省）单独描边填色，其余区域照常作背景
         ...(currentFocus && currentFocus.featureName ? {
           regions: [{
             name: currentFocus.featureName,
@@ -830,26 +939,6 @@ const OfficeMapPage = (function () {
       },
       series,
     };
-
-    // 只有真实点位按条数着色；估算点保持灰色
-    if (realPoints.length > 0) {
-      option.visualMap = {
-        min: 1,
-        max: Math.max(1, ...realPoints.map((p) => p.value[2])),
-        calculable: false,
-        orient: 'vertical',
-        right: 8,
-        bottom: 12,
-        itemWidth: 8,
-        itemHeight: 60,
-        text: ['多', '少'],
-        textStyle: { fontSize: 10, color: ChartTheme.color('text4') },
-        inRange: {
-          color: ChartTheme.isDark() ? ['#2f6b3c', '#35c759'] : ['#a5d6a7', '#00991A'],
-        },
-        seriesIndex: 0,
-      };
-    }
 
     c.setOption(option, true);
     c.resize();
@@ -1098,9 +1187,7 @@ const OfficeMapPage = (function () {
 
     list.innerHTML = noPhotoHint + records.map((r) => `
       <button type="button" class="omap-item" data-record-id="${esc(r.id)}">
-        <span class="omap-item-name">${esc(r.postOffice || '(无名称)')}${r.status === 'fake'
-          ? '<span class="rec-status-tag is-fake">假邮局</span>'
-          : ''}</span>
+        <span class="omap-item-name">${esc(r.postOffice || '(无名称)')}${statusTag(r.status)}</span>
         <span class="omap-item-meta">${esc(r.cancelDate || '未记录日期')} · ${esc(r.institutionCode || '无机构号')}</span>
       </button>
     `).join('');
@@ -1228,9 +1315,13 @@ const OfficeMapPage = (function () {
       try {
         // 地图底图先就位：没有任何记录时也要能画出空白地图
         await GeoPoints.ensureChinaMap(datumOfBasemap());
-        // 工具栏选了市 / 区县：先把边界找出来（有边界才聚焦，没有就只按条件筛选）
+        // 工具栏选了省 / 市 / 区县：先把边界找出来（有边界才聚焦，没有就只按条件筛选）
         const request = focusRequest();
-        if (request && typeof GeoPoints.ensureRegionMap === 'function') {
+        // 省级焦点让位于下钻：点省份下钻后 currentRegion 已接管视图（画省图），
+        // 焦点会跟它抢同一视野；未下钻时省级焦点照常走 ensureRegionMap，
+        // 在全国图里找省自身，拿到省界闭合边界（featureName）与真实范围（bounds）
+        const skipFocus = Boolean(request && request.provinceLevel && currentRegion);
+        if (request && !skipFocus && typeof GeoPoints.ensureRegionMap === 'function') {
           const region = await GeoPoints.ensureRegionMap(request, datumOfBasemap());
           focus = region
             ? { ...region, label: request.label }
@@ -1243,6 +1334,12 @@ const OfficeMapPage = (function () {
           await GeoPoints.ensureProvinceMap(currentRegion.adcode, datumOfBasemap());
         }
         list = await GeoPoints.build(records);
+        // 真实点位按聚合记录定类型（含已撤销），供两种底图着色与浮层用；估算点保持灰色，不参与
+        list.forEach((p) => {
+          if (p.approx) return;
+          p.status = pointStatus(p.records);
+          p.statusLabel = STATUS_LABEL[p.status] || '';
+        });
       } catch (e) {
         console.warn('[OfficeMap] 点位构建失败:', e);
         list = [];
@@ -1291,7 +1388,7 @@ const OfficeMapPage = (function () {
         fallbackFromAmap(result && result.message);
         return;
       }
-      AmapMap.update(allPoints(), amapRegion());
+      AmapMap.update(allPoints(), amapRegion(), pointSizeScale());
     } else {
       drawChart();
     }

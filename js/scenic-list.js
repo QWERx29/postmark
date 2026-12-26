@@ -369,6 +369,7 @@
       el = document.createElement('input');
       el.type = 'text';
       el.placeholder = '直接输入区/县名称';
+      el.autocomplete = 'off';
     }
     el.id = 'sf-district';
     el.className = el.tagName === 'SELECT' ? 'form-select' : 'form-input';

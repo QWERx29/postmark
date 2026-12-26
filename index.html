@@ -327,11 +327,11 @@
           </div>
           <div class="form-group postalcode-group">
             <label>邮政编码 <span class="required">*</span></label>
-            <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required>
+            <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required autocomplete="off">
           </div>
           <div class="form-group instcode-group">
             <label>机构号 <span class="required">*</span></label>
-            <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8">
+            <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8" autocomplete="off">
           </div>
           <div class="form-group status-group">
             <label>邮局类型/状态</label>
@@ -581,11 +581,11 @@
         </div>
         <div class="form-group">
           <label>盖销日期从</label>
-          <input type="date" id="rf-date-from" class="form-input">
+          <input type="date" id="rf-date-from" class="form-input" autocomplete="off">
         </div>
         <div class="form-group">
           <label>盖销日期到</label>
-          <input type="date" id="rf-date-to" class="form-input">
+          <input type="date" id="rf-date-to" class="form-input" autocomplete="off">
         </div>
       </div>
 
@@ -1337,7 +1337,7 @@
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="district"> 县/区</label>
           <div id="bf-district-container">
-            <input type="text" id="bf-district" class="form-input" placeholder="保持不变" disabled>
+            <input type="text" id="bf-district" class="form-input" placeholder="保持不变" disabled autocomplete="off">
           </div>
         </div>
       </div>
@@ -1345,7 +1345,7 @@
       <div class="form-row triple">
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="cancelDate"> 盖销日期</label>
-          <input type="text" id="bf-canceldate" class="form-input" placeholder="YYYY.MM.DD.HH" disabled>
+          <input type="text" id="bf-canceldate" class="form-input" placeholder="YYYY.MM.DD.HH" disabled autocomplete="off">
         </div>
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="material"> 材质（应用到所有戳号）</label>
@@ -1791,7 +1791,7 @@
         <!-- 校验模式 -->
         <div class="tool-section-title">校验条码</div>
         <div class="toolbar-row">
-          <input type="text" id="tool-bc-input" class="form-input" placeholder="输入 13 位条码" maxlength="13" style="width:240px;font-family:'Consolas','Courier New',monospace;letter-spacing:2px;">
+          <input type="text" id="tool-bc-input" class="form-input" placeholder="输入 13 位条码" maxlength="13" style="width:240px;font-family:'Consolas','Courier New',monospace;letter-spacing:2px;" autocomplete="off">
           <button id="tool-bc-check" class="btn-primary">校验</button>
         </div>
         <div class="tool-bc-verify" id="tool-bc-verify" style="display:none;">
@@ -1803,12 +1803,12 @@
         <!-- 批量生成模式 -->
         <div class="tool-section-title" style="margin-top:16px;">批量生成</div>
         <div class="toolbar-row">
-          <input type="text" id="tool-bc-gen-kind" class="form-input" placeholder="信函种类(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;">
-          <input type="text" id="tool-bc-gen-region" class="form-input" placeholder="地区代码(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;">
+          <input type="text" id="tool-bc-gen-kind" class="form-input" placeholder="信函种类(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;" autocomplete="off">
+          <input type="text" id="tool-bc-gen-region" class="form-input" placeholder="地区代码(2位)" maxlength="2" style="width:120px;font-family:'Consolas','Courier New',monospace;text-transform:uppercase;" autocomplete="off">
         </div>
         <div class="toolbar-row">
-          <input type="text" id="tool-bc-gen-start" class="form-input" placeholder="起始序列号(8位)" maxlength="8" style="width:180px;font-family:'Consolas','Courier New',monospace;">
-          <input type="number" id="tool-bc-gen-count" class="form-input" placeholder="生成数量" value="5" min="1" max="100" style="width:100px;">
+          <input type="text" id="tool-bc-gen-start" class="form-input" placeholder="起始序列号(8位)" maxlength="8" style="width:180px;font-family:'Consolas','Courier New',monospace;" autocomplete="off">
+          <input type="number" id="tool-bc-gen-count" class="form-input" placeholder="生成数量" value="5" min="1" max="100" style="width:100px;" autocomplete="off">
           <button id="tool-bc-generate" class="btn-primary">生成</button>
         </div>
         <div id="tool-bc-gen-result" style="display:none;margin-top:8px;">
@@ -1839,7 +1839,7 @@
       <div class="tool-card-body">
         <p class="tool-desc">将合法条码号转化为条形码图像，支持 CODE128 / EAN-13 / UPC-A / ITF-14 等格式</p>
         <div class="toolbar-row">
-          <input type="text" id="tool-bc-show-input" class="form-input" placeholder="输入条码号，如 XS123456785CN" style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:15px;letter-spacing:2px;">
+          <input type="text" id="tool-bc-show-input" class="form-input" placeholder="输入条码号，如 XS123456785CN" style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:15px;letter-spacing:2px;" autocomplete="off">
         </div>
         <div class="toolbar-row">
           <select id="tool-bc-show-format" class="form-select" style="width:160px;">
@@ -1947,7 +1947,7 @@
       <div class="tool-card-body">
         <p class="tool-desc">通过扫描的二维码链接解析机戳信息。支持 <code>s.uprins.com</code> 与 <code>m.hzrxsm.com</code> 链接；<code>m.hzrxsm.com</code> 会直接请求其查询接口，返回接口原始 JSON（页面以「概要 + 字段×数据列」表展示）、机戳字段和图片（接口原图，不叠加页面文字），不依赖页面里的 <code>FmAuth</code> 请求头。宣传图模式（<code>/?code=</code>）保留原有字段并补充流水号 / 宣传图名称 / 面额；普通模式（<code>/c/?code=</code>）按 <code>Re</code> 底图编号取 <code>FT0001</code> 记录，无宣传图，宣传图名称显示「无」，流水号和面额暂为空。面额不足 100 分写「N分」，满 100 分写「N.NN元」。图片以 750px 宽居中显示在原始扫描内容下方，每次查询重新获取、不缓存。</p>
         <div class="toolbar-row">
-          <input type="text" id="tool-uprins-input" class="form-input" placeholder="https://s.uprins.com/... 或 http://m.hzrxsm.com/?code=..." style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:14px;">
+          <input type="text" id="tool-uprins-input" class="form-input" placeholder="https://s.uprins.com/... 或 http://m.hzrxsm.com/?code=..." style="flex:1;font-family:'Consolas','Courier New',monospace;font-size:14px;" autocomplete="off">
           <button id="tool-uprins-run" class="btn-primary">查询</button>
           <button id="tool-uprins-clear" class="btn-secondary">清空</button>
         </div>
@@ -2042,10 +2042,10 @@
       </div>
       <div class="stat-goal-body">
         <label class="stat-goal-field">年度目标
-          <input type="number" id="stat-goal-annual" class="form-input" min="0" step="1" placeholder="0">
+          <input type="number" id="stat-goal-annual" class="form-input" min="0" step="1" placeholder="0" autocomplete="off">
         </label>
         <label class="stat-goal-field">月度目标
-          <input type="number" id="stat-goal-monthly" class="form-input" min="0" step="1" placeholder="0">
+          <input type="number" id="stat-goal-monthly" class="form-input" min="0" step="1" placeholder="0" autocomplete="off">
         </label>
         <div class="stat-goal-progress">
           <div class="stat-goal-row"><span>年度进度</span><span id="stat-goal-annual-text">—</span></div>
@@ -2382,7 +2382,8 @@
       <input type="checkbox" id="omap-ref-toggle" disabled> 含未收集网点
     </label>
     <select id="omap-status" class="form-select">
-      <option value="">全部状态</option>
+      <option value="">全部类型（营业中）</option>
+      <option value="all" title="包含已撤销网点">全部类型</option>
       <option value="open">营业</option>
       <option value="delivery">投递部</option>
       <option value="themed">主题邮局</option>
@@ -2451,7 +2452,7 @@
       <select id="tool-po-search-district" class="form-select" disabled>
         <option value="">全部区县</option>
       </select>
-      <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编...">
+      <input type="text" id="tool-po-search-input" class="form-input" placeholder="输入网点名称关键字或邮编..." autocomplete="off">
       <select id="tool-po-search-source" class="form-select">
         <option value="">全部来源</option>
         <option value="post">POST（邮政官网）</option>
@@ -2517,7 +2518,7 @@
           </select>
         </div>
         <div class="toolbar-row">
-          <input type="text" id="trip-cand-filter" class="form-input" placeholder="筛选网点名称 / 邮编 / 地址" style="flex:1;">
+          <input type="text" id="trip-cand-filter" class="form-input" placeholder="筛选网点名称 / 邮编 / 地址" style="flex:1;" autocomplete="off">
           <button type="button" id="trip-cand-refresh" class="btn-secondary" title="重新载入参考库网点">刷新</button>
         </div>
         <div id="trip-cand-list" class="trip-cand-list"></div>
@@ -2562,7 +2563,7 @@
           </div>
           <div class="trip-param">
             <label>每站停留</label>
-            <input type="number" id="trip-dwell" class="form-input trip-num" min="0" max="180" step="1" value="7">
+            <input type="number" id="trip-dwell" class="form-input trip-num" min="0" max="180" step="1" value="7" autocomplete="off">
             <span class="trip-unit">分钟</span>
           </div>
           <div class="trip-param">
@@ -2573,10 +2574,10 @@
 
         <div class="trip-startend">
           <div class="trip-se-wrap">
-            <input type="text" id="trip-start-input" class="form-input" placeholder="起点改成高德地点（车站 / 酒店 / 家）">
+            <input type="text" id="trip-start-input" class="form-input" placeholder="起点改成高德地点（车站 / 酒店 / 家）" autocomplete="off">
           </div>
           <div class="trip-se-wrap">
-            <input type="text" id="trip-end-input" class="form-input" placeholder="终点改成高德地点（车站 / 酒店 / 家）">
+            <input type="text" id="trip-end-input" class="form-input" placeholder="终点改成高德地点（车站 / 酒店 / 家）" autocomplete="off">
           </div>
         </div>
 
@@ -2642,7 +2643,7 @@
             <option value="agency">邮政代办所</option>
           </select>
           <input type="text" id="postal-search-input" class="form-input"
-                 placeholder="输入局名、地址、代号、邮递区号或管辖邮局..." style="flex:1;">
+                 placeholder="输入局名、地址、代号、邮递区号或管辖邮局..." style="flex:1;" autocomplete="off">
           <button id="postal-search-clear" class="btn-secondary">重置</button>
         </div>
 
@@ -2698,13 +2699,13 @@
         <div class="tool-section-title">抓取参数</div>
         <div class="toolbar-row">
           <label class="crawler-field-label">请求间隔</label>
-          <input type="number" id="postal-crawl-delay" class="form-input" value="0.4" min="0" max="30" step="0.1" style="width:80px;">
+          <input type="number" id="postal-crawl-delay" class="form-input" value="0.4" min="0" max="30" step="0.1" style="width:80px;" autocomplete="off">
           <span class="crawler-unit">秒</span>
           <label class="crawler-field-label" style="margin-left:16px;">超时</label>
-          <input type="number" id="postal-crawl-timeout" class="form-input" value="30" min="5" max="120" step="5" style="width:80px;">
+          <input type="number" id="postal-crawl-timeout" class="form-input" value="30" min="5" max="120" step="5" style="width:80px;" autocomplete="off">
           <span class="crawler-unit">秒</span>
           <label class="crawler-field-label" style="margin-left:16px;">重试</label>
-          <input type="number" id="postal-crawl-attempts" class="form-input" value="3" min="1" max="5" step="1" style="width:70px;">
+          <input type="number" id="postal-crawl-attempts" class="form-input" value="3" min="1" max="5" step="1" style="width:70px;" autocomplete="off">
           <span class="crawler-unit">次</span>
           <label class="crawler-check" style="margin-left:16px;" title="只采集校验，不写 CSV">
             <input type="checkbox" id="postal-crawl-dry"> 干跑
@@ -2791,6 +2792,7 @@
         <div class="toolbar-row">
           <button id="btn-crawl-start" class="btn-primary">开始抓取</button>
           <button id="btn-crawl-cancel" class="btn-secondary" disabled>取消</button>
+          <button id="btn-spb-probe" class="btn-secondary">SPB 更新探查</button>
           <span id="crawl-status" class="tool-import-status"></span>
         </div>
 
@@ -2910,16 +2912,16 @@
         <label>抓取节奏</label>
         <div class="toolbar-row crawler-settings-row">
           <label class="crawler-field-label">源间间隔</label>
-          <input type="number" id="crawl-delay" class="form-input" value="1" min="0" max="30" step="0.5">
+          <input type="number" id="crawl-delay" class="form-input" value="1" min="0" max="30" step="0.5" autocomplete="off">
           <span class="crawler-unit">秒</span>
           <label class="crawler-field-label" style="margin-left:16px;">省间间隔</label>
-          <input type="number" id="crawl-inter-delay" class="form-input" value="1" min="0" max="60" step="0.5">
+          <input type="number" id="crawl-inter-delay" class="form-input" value="1" min="0" max="60" step="0.5" autocomplete="off">
           <span class="crawler-unit">秒</span>
         </div>
         <div class="toolbar-row crawler-settings-row">
           <label class="crawler-field-label">邮管局并发</label>
           <input type="number" id="crawl-spb-concurrency" class="form-input" value="2" min="1" max="4" step="1"
-                 title="仅作用于邮管局省份任务；1 = 串行，默认 2，上限 4。单个省份内部仍按页串行请求。">
+                 title="仅作用于邮管局省份任务；1 = 串行，默认 2，上限 4。单个省份内部仍按页串行请求。" autocomplete="off">
           <span class="crawler-unit">个省份</span>
         </div>
         <div class="form-group-hint" id="crawl-concurrency-hint">仅作用于邮管局省份抓取；邮政官网始终串行</div>

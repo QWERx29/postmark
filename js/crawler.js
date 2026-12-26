@@ -812,6 +812,91 @@
         },
       });
     });
+
+    // SPB 更新探查：x = 最近一次抓取的全局最大 uuid（后端存设置表），探 uuid=x+1 判断 SPB 有无新数据。
+    const probeBtn = $('btn-spb-probe');
+    probeBtn.addEventListener('click', async () => {
+      if (activeJob) {
+        await Dialog.alert('已有作业正在运行，请先等待其结束或取消。');
+        return;
+      }
+      probeBtn.disabled = true;
+      setStatus(statusEl, '正在探查 SPB 更新…', '#00991A');
+      let data;
+      try {
+        const res = await fetch('/api/crawl/spb-probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      } catch (e) {
+        probeBtn.disabled = false;
+        setStatus(statusEl, '探查失败: ' + e.message, '#d93025');
+        return;
+      }
+      if (!data.updated) {
+        probeBtn.disabled = false;
+        setStatus(statusEl, `SPB 未更新（最大 uuid = ${data.baseUuid}）`, '#00991A');
+        await Dialog.alert(
+          `SPB 未更新。\n\n当前最大 uuid = ${data.baseUuid}，探查 uuid = ${data.probeUuid} 无数据。`
+        );
+        return;
+      }
+      const rec = data.record || {};
+      const where = [rec.province, rec.city, rec.district].filter(Boolean).join(' / ');
+      const go = await Dialog.confirm(
+        `SPB 已更新！发现新记录（uuid = ${data.probeUuid}）` +
+        (where ? `\n${where}${rec.office ? ' · ' + rec.office : ''}` : '') +
+        `\n\n是否立即抓取全部 SPB 数据？`
+      );
+      if (!go) {
+        probeBtn.disabled = false;
+        setStatus(statusEl, `SPB 已更新（最大 uuid = ${data.baseUuid}）`, '#fa8c16');
+        return;
+      }
+      // 确认抓取：复用爬取流程，只抓 SPB、全部省份（provinces 空数组 = 全部）。
+      startBtn.disabled = true;
+      cancelBtn.disabled = false;
+      settingsBtn.disabled = true;
+      progWrap.style.display = 'flex';
+      progFill.style.width = '0%';
+      progText.textContent = '0 / 全部省份';
+      await runJob({
+        body: {
+          kind: 'crawl',
+          provinces: [],
+          doPost: false,
+          doSpb: true,
+          delay: Number($('crawl-delay').value) || 0,
+          interDelay: Number($('crawl-inter-delay').value) || 0,
+          spbConcurrency: readSpbConcurrency(),
+        },
+        jobLabel: 'SPB 更新抓取',
+        logEl,
+        statusEl,
+        onProgress: (p) => {
+          if (!p || !p.total) return;
+          const pct = Math.round((p.done / p.total) * 100);
+          progFill.style.width = pct + '%';
+          progText.textContent = `${p.done} / ${p.total}${p.label ? ' — ' + p.label : ''}`;
+        },
+        onDone: async (st) => {
+          startBtn.disabled = false;
+          cancelBtn.disabled = true;
+          settingsBtn.disabled = false;
+          probeBtn.disabled = false;
+          if (st && st.state === 'done') {
+            progFill.style.width = '100%';
+            progText.textContent = `完成 — 邮管 ${st.result.totalSpb} 条`;
+            await afterCrawl(st.result);
+          } else {
+            progText.textContent = st ? (st.state === 'cancelled' ? '已取消' : '失败') : '已中断';
+          }
+        },
+      });
+    });
   }
 
   /**

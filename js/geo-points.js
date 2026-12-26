@@ -437,10 +437,10 @@ const GeoPoints = (function () {
   }
 
   /**
-   * 找某个市 / 区县的边界，并把所属地图注册好。
-   * 查找顺序：市级文件（区县边界）→ 省级文件（地市 / 直辖市的区县）。
+   * 找某个市 / 区县（或省级焦点下的省自身）的边界，并把所属地图注册好。
+   * 查找顺序：省级焦点直接在全国图；其余 市级文件（区县边界）→ 省级文件（地市 / 直辖市的区县）。
    *
-   * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string}} target
+   * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string, provinceLevel?:boolean}} target
    * @param {string} [datum] 传 'wgs84' 时返回 WGS84 版地图名与范围（OSM 底图用）
    * @returns {Promise<{mapName:string, featureName:string, adcode:string,
    *   bounds:number[][]|null}|null>}
@@ -454,6 +454,11 @@ const GeoPoints = (function () {
     if (!name) return null;
 
     const candidates = [];
+    // 省级焦点（只选了省）：在全国图里找省自身的要素，拿到省界闭合边界（featureName）
+    // 与真实范围（高德版靠 bounds 缩放；OSM / 内置版靠 regions 画闭合边界）
+    if (target && target.provinceLevel) {
+      candidates.push({ adcode: '100000', mapName: MAP_NAME });
+    }
     // 普通省份的区县边界在市级文件里；直辖市 / 港澳的区县直接在省级文件里
     if (/^\d{6}$/.test(cityAdcode) && cityAdcode !== provinceAdcode) {
       candidates.push({ adcode: cityAdcode, mapName: `city-${cityAdcode}` });

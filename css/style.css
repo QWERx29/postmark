@@ -1009,6 +1009,8 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 #scenic-tbody-scroll::-webkit-scrollbar-thumb { background: var(--surface-4); border-radius: var(--r-1); }
 #scenic-pager-info { min-width: 0; }
 #scenic-form-overlay .modal-container { width: 94%; max-width: 900px; }
+/* 风景盖销日期框固定 320px，与录入日戳表单一致（原 .date-input flex:1 占满整行约 760px，日历弹窗随 anchor 变宽而过大） */
+#sf-date-group .date-input { flex: 0 1 320px; width: 320px; }
 #sf-office-group { position: relative; }
 .scenic-id-wrap { display: flex; align-items: center; gap: 6px; }
 .scenic-id-wrap .form-input { flex: 1; min-width: 0; }
@@ -4764,6 +4766,14 @@ html[data-theme="dark"] .rm-badge-prov       { --tone: #98a2ae; --tone-ink: #b9c
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
 .record-detail-photos-meter .record-detail-photo { aspect-ratio: 5 / 2; }
+/* 日戳记录详情里，关联的邮资机图片按 5:2 横条展示，高度与日戳 / 风景戳缩略图一致：
+   条目占 3 列；按钮宽 = 实测方形缩略图宽 × 2.5（record-detail.js 写入 --rd-stamp-thumb-w），
+   5:2 比例下高恰等于方形缩略图宽；无方形缩略图时回退 108px */
+.record-detail-photo-item-meter { grid-column: span 3; }
+.record-detail-photo-item-meter .record-detail-photo {
+  width: calc(var(--rd-stamp-thumb-w, 108px) * 2.5);
+  aspect-ratio: 5 / 2;
+}
 .record-detail-photo-item {
   display: flex;
   flex-direction: column;
