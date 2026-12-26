@@ -75,10 +75,13 @@ jobs:
           $fail = @()
           $pj = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($pj -ne $expect) { $fail += "package.json: $pj" }
-          $pl = Get-Content package-lock.json -Raw | ConvertFrom-Json
-          if ($pl.version -ne $expect) { $fail += "package-lock.json 根节点: $($pl.version)" }
-          $lockRootProp = $pl.packages.PSObject.Properties | Where-Object { $_.Name -eq '' }
-          if (-not $lockRootProp -or $lockRootProp.Value.version -ne $expect) {
+          # package-lock.json 的 packages 里有空字符串属性名（根项目条目 ""），
+          # ConvertFrom-Json 默认拒绝解析，必须加 -AsHashTable，之后用哈希表索引取值
+          $pl = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashTable
+          if ($pl['version'] -ne $expect) { $fail += "package-lock.json 根节点: $($pl['version'])" }
+          $lockRoot = $null
+          if ($pl['packages']) { $lockRoot = $pl['packages'][''] }
+          if (-not $lockRoot -or $lockRoot['version'] -ne $expect) {
             $fail += 'package-lock.json packages[""]: 缺失或不一致'
           }
           $cargoLine = Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
