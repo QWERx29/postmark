@@ -35,7 +35,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # 检测步骤需要全部 tag
 
@@ -100,7 +100,7 @@ jobs:
           Remove-Item src-tauri\.cargo\config.toml -Force
           Write-Host '已删除 src-tauri\.cargo\config.toml（[source] 替换）'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.meta.outputs.should == 'true'
         with:
           node-version: 22
