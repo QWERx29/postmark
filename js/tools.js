@@ -2262,6 +2262,187 @@
   }
 
   // ============================================================
+  // 工具: 邮资计算器
+  // ============================================================
+  function initPostageTool() {
+    const calc = window.PostageCalc;
+    const destSel = $('tool-postage-destination');
+    const countrySel = $('tool-postage-country');
+    const countryGroup = $('tool-postage-country-group');
+    const codeSel = $('tool-postage-code');
+    const modeSel = $('tool-postage-mode');
+    const weightInput = $('tool-postage-weight');
+    const hintEl = $('tool-postage-hint');
+    const resultEl = $('tool-postage-result');
+    const errorEl = $('tool-postage-error');
+    const totalEl = $('tool-postage-total');
+    const metaEl = $('tool-postage-meta');
+    const breakdownEl = $('tool-postage-breakdown');
+
+    if (!calc || !destSel || !countrySel || !codeSel || !modeSel || !weightInput) return;
+
+    const $opt = (value, text) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      return option;
+    };
+    // 国际目的地：复用项目国家参考库，补上表中单独分组的 4 个属地。
+    const countries = [];
+    if (typeof CountryData !== 'undefined') {
+      CountryData.all().forEach((c) => {
+        if (['CN', 'HK', 'MO', 'TW'].indexOf(c.code) === -1) countries.push({ code: c.code, zh: c.zh });
+      });
+    }
+    calc.EXTRA_DESTINATIONS.forEach((c) => countries.push(c));
+    countries.sort((a, b) => a.zh.localeCompare(b.zh, 'zh-Hans-CN'));
+    countries.forEach((c) => countrySel.appendChild($opt(c.code, c.zh)));
+
+    function fillCodes() {
+      const scope = calc.scopeFor(destSel.value);
+      const previous = codeSel.value;
+      codeSel.innerHTML = '';
+      if (!scope) {
+        codeSel.appendChild($opt('', '请先选择寄达地'));
+        codeSel.disabled = true;
+        return;
+      }
+      codeSel.disabled = false;
+      codeSel.appendChild($opt('', '请选择业务代码'));
+      calc.codesFor(scope).forEach((c) => {
+        codeSel.appendChild($opt(c.code, c.code + ' · ' + c.name));
+      });
+      if (previous && codeSel.querySelector(`option[value="${previous}"]`)) codeSel.value = previous;
+    }
+
+    function fillModes() {
+      const scope = calc.scopeFor(destSel.value);
+      const previous = modeSel.value;
+      modeSel.innerHTML = '';
+      if (!scope) {
+        modeSel.appendChild($opt('', '请先选择寄达地'));
+        modeSel.disabled = true;
+        return;
+      }
+      if (scope === 'domestic') {
+        modeSel.appendChild($opt('', '国内函件不区分'));
+        modeSel.disabled = true;
+        return;
+      }
+      modeSel.disabled = false;
+      modeSel.appendChild($opt('', '请选择运输方式'));
+      (scope === 'hkmt' ? [['surface', '水陆路'], ['air', '航空']]
+        : [['air', '航空'], ['sal', '空运水陆路'], ['surface', '水陆路']]).forEach(([v, t]) => {
+        modeSel.appendChild($opt(v, t));
+      });
+      if (previous && modeSel.querySelector(`option[value="${previous}"]`)) modeSel.value = previous;
+    }
+
+    function setWeightRequirement() {
+      const scope = calc.scopeFor(destSel.value);
+      const code = codeSel.value;
+      let required = true;
+      let perPiece = false;
+      if (scope && code) {
+        const entry = calc.codesFor(scope).find((c) => c.code === code);
+        if (entry) {
+          required = calc.requiresWeight(entry, scope, modeSel.value);
+          perPiece = !required;
+        }
+      }
+      weightInput.disabled = perPiece;
+      weightInput.placeholder = perPiece ? '按件计费，无需填写' : '例如 20';
+      weightInput.title = perPiece ? '该业务按件计费，重量不影响资费' : '请填写邮件重量，单位克';
+      if (perPiece) weightInput.value = '';
+    }
+
+    function render() {
+      resultEl.hidden = true;
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+      totalEl.textContent = '';
+      metaEl.textContent = '';
+      breakdownEl.innerHTML = '';
+
+      const destination = destSel.value;
+      const scope = calc.scopeFor(destination);
+      const code = codeSel.value;
+      const mode = modeSel.value;
+      const weight = weightInput.value;
+      const raw = weight.trim();
+      const res = calc.calculate({
+        code: code,
+        destination: destination,
+        country: countrySel.value,
+        mode: mode,
+        weightG: raw === '' ? null : raw,
+      });
+
+      if (res.ok) {
+        totalEl.textContent = calc.formatYuan(res.totalCents);
+        metaEl.textContent = res.groupLabel;
+        res.lines.forEach((line) => {
+          const row = document.createElement('div');
+          row.className = 'postage-breakdown-row';
+          const name = document.createElement('span');
+          name.className = 'postage-breakdown-name';
+          name.textContent = line.label;
+          const detail = document.createElement('span');
+          detail.className = 'postage-breakdown-detail';
+          detail.textContent = line.detail;
+          const amount = document.createElement('span');
+          amount.className = 'postage-breakdown-amount';
+          amount.textContent = calc.formatYuan(line.cents) + ' 元';
+          row.append(name, detail, amount);
+          breakdownEl.appendChild(row);
+        });
+        resultEl.hidden = false;
+        hintEl.textContent = '资费随寄达地、业务代码、运输方式和重量自动更新。';
+        return;
+      }
+
+      // 必填条件未齐时用说明提示；条件齐但输入无效或组合无资费时给出原因。
+      const missing = !scope || !code || (scope === 'intl' && !countrySel.value)
+        || (scope !== 'domestic' && !mode) || (raw === '' && !weightInput.disabled);
+      if (missing) {
+        hintEl.textContent = '先选择寄达地和业务代码，再填写重量；结果会自动更新。';
+        return;
+      }
+      if (!(Number(raw) > 0) && !weightInput.disabled) {
+        hintEl.textContent = '请输入大于 0 的重量（克）。';
+        return;
+      }
+      hintEl.textContent = '';
+      errorEl.textContent = res.message;
+      errorEl.hidden = false;
+    }
+
+    destSel.addEventListener('change', () => {
+      const scope = calc.scopeFor(destSel.value);
+      countryGroup.hidden = scope !== 'intl';
+      countrySel.disabled = scope !== 'intl';
+      fillCodes();
+      fillModes();
+      setWeightRequirement();
+      render();
+    });
+    countrySel.addEventListener('change', render);
+    codeSel.addEventListener('change', () => {
+      setWeightRequirement();
+      render();
+    });
+    modeSel.addEventListener('change', () => {
+      setWeightRequirement();
+      render();
+    });
+    weightInput.addEventListener('input', render);
+
+    fillCodes();
+    fillModes();
+    setWeightRequirement();
+  }
+
+  // ============================================================
   // 工具5: 随机网点
   // ============================================================
   function initRandomPOTool() {
@@ -2411,6 +2592,7 @@
     initUprinsTool();
     initPOSearchTool();
     initJsonTool();
+    initPostageTool();
     initRandomPOTool();
     initCopyButtons();
   }

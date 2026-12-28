@@ -1994,6 +1994,65 @@ body:has(.modal-overlay.active) #app-content { overflow: hidden; }
 .tool-copy-all { transition: all .15s; }
 .tool-copy-all.copied { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
+/* 邮资计算器 */
+#tool-postage-page .tool-card-body { padding-bottom: 20px; }
+.postage-form .form-row { flex-wrap: wrap; }
+.postage-form .form-group { flex: 1 1 180px; min-width: 0; }
+.postage-form .form-row > #tool-postage-country-group[hidden] { display: none; }
+.postage-hint { min-height: 18px; margin: -2px 0 12px; line-height: 1.5; }
+.postage-result {
+  margin: 12px 0;
+  padding: 14px 16px;
+  background: var(--accent-soft-2);
+  border: 1px solid var(--accent-border-2);
+  border-radius: var(--r-1);
+}
+.postage-result[hidden],
+.postage-error[hidden] { display: none; }
+.postage-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.postage-result-title { color: var(--text-2); font-size: var(--fs-lg); }
+.postage-result-total {
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-num);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.postage-result-unit { margin-left: 4px; font-family: var(--font-sans); font-size: var(--fs-lg); font-weight: 400; }
+.postage-result-meta { margin: 4px 0 10px; color: var(--text-4); font-size: var(--fs-sm); }
+.postage-breakdown { padding-top: 8px; border-top: 1px solid var(--accent-border); }
+.postage-breakdown-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.8fr) minmax(180px, 2fr) auto;
+  align-items: baseline;
+  gap: 8px 14px;
+  padding: 5px 0;
+  font-size: var(--fs-md);
+}
+.postage-breakdown-name { color: var(--text-2); font-weight: 500; }
+.postage-breakdown-detail { color: var(--text-4); font-size: var(--fs-sm); }
+.postage-breakdown-amount { color: var(--text); font-family: var(--font-mono); text-align: right; white-space: nowrap; }
+.postage-error {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: var(--r-1);
+  color: var(--danger);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+.postage-note { margin: 12px 0 0; color: var(--text-4); font-size: var(--fs-sm); line-height: 1.6; }
+@media (max-width: 640px) {
+  .postage-breakdown-row { grid-template-columns: 1fr auto; }
+  .postage-breakdown-detail { grid-column: 1 / -1; grid-row: 2; }
+}
+
 /* 条码校验 */
 .tool-bc-verify {
   padding: 12px 14px;

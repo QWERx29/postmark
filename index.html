@@ -1685,6 +1685,14 @@
         </span>
         <span class="tool-entry-arrow">→</span>
       </button>
+
+      <button type="button" class="tool-entry" data-tool="postage">
+        <span class="tool-entry-text">
+          <strong>邮资计算器</strong>
+          <small>按业务代码、寄达地和重量估算国内、国际及港澳台函件邮资</small>
+        </span>
+        <span class="tool-entry-arrow">→</span>
+      </button>
     </div>
   </div>
 </div>
@@ -1968,6 +1976,84 @@
           <div class="tool-uprins-image-caption">机戳图片</div>
           <img id="tool-uprins-image" class="tool-uprins-image" alt="机戳图片" decoding="async">
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 工具箱 · 邮资计算器 ===== -->
+<div id="tool-postage-page" class="tool-page" style="display:none;">
+  <div class="page-head">
+    <h2>工具箱 · 邮资计算器</h2>
+  <div class="page-head-actions">
+    <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+  </div>
+  </div>
+  <div class="tool-page-container">
+    <div class="tool-card">
+      <div class="tool-card-header">
+        <h3>邮资计算器</h3>
+      </div>
+      <div class="tool-card-body">
+        <p class="tool-desc">按业务代码、寄达地和重量估算函件邮资。资费来自所给的国内、国际及港澳台函件表，不含可选附加业务。</p>
+        <div class="postage-form">
+          <div class="form-row triple">
+            <div class="form-group">
+              <label for="tool-postage-destination">寄达地</label>
+              <select id="tool-postage-destination" class="form-select">
+                <option value="">请选择寄达地</option>
+                <optgroup label="国内">
+                  <option value="local">本埠</option>
+                  <option value="other">外埠</option>
+                </optgroup>
+                <optgroup label="港澳台">
+                  <option value="hk">中国香港</option>
+                  <option value="mo">中国澳门</option>
+                  <option value="tw">中国台湾</option>
+                </optgroup>
+                <optgroup label="国际及地区">
+                  <option value="intl">其他国家或地区</option>
+                </optgroup>
+              </select>
+            </div>
+            <div class="form-group" id="tool-postage-country-group" hidden>
+              <label for="tool-postage-country">国家或地区</label>
+              <select id="tool-postage-country" class="form-select">
+                <option value="">请先选择寄达地</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="tool-postage-code">业务代码</label>
+              <select id="tool-postage-code" class="form-select">
+                <option value="">请先选择寄达地</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row triple">
+            <div class="form-group">
+              <label for="tool-postage-mode">运输方式</label>
+              <select id="tool-postage-mode" class="form-select" disabled>
+                <option value="">请先选择寄达地</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="tool-postage-weight">重量（克）</label>
+              <input type="number" id="tool-postage-weight" class="form-input" min="0" step="any"
+                     inputmode="decimal" placeholder="例如 20" autocomplete="off">
+            </div>
+          </div>
+        </div>
+        <p class="form-hint postage-hint" id="tool-postage-hint">先选择寄达地和业务代码，再填写重量；结果会自动更新。</p>
+        <div id="tool-postage-result" class="postage-result" hidden>
+          <div class="postage-result-head">
+            <span class="postage-result-title">合计</span>
+            <strong class="postage-result-total"><span id="tool-postage-total"></span><span class="postage-result-unit">元</span></strong>
+          </div>
+          <div class="postage-result-meta" id="tool-postage-meta"></div>
+          <div class="postage-breakdown" id="tool-postage-breakdown"></div>
+        </div>
+        <div id="tool-postage-error" class="postage-error" role="status" hidden></div>
+        <p class="postage-note">只计算表内的基本资费、挂号费和约投服务费；保价、回执、存局候领等可选业务未计入。未列明的重量或组合不估算。</p>
       </div>
     </div>
   </div>
@@ -3943,6 +4029,7 @@ const Dialog = {
   }
 };
 </script>
+<script src="js/postage-calc.js"></script>
 <script src="js/tools.js"></script>
 <script src="js/postal-page.js"></script>
 <script src="js/crawler.js"></script>
