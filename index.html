@@ -31,6 +31,7 @@
 <!-- JsBarcode for barcode generation (本地) -->
 <script src="node_modules/jsbarcode/dist/JsBarcode.all.min.js"></script>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/collection-story.css">
 <link rel="stylesheet" href="css/components.css">
 </head>
 <body>
@@ -3748,7 +3749,7 @@
   </div>
 </div>
 
-<!-- ===== 成就：徽章墙 / 点亮地图 / 年度总结 ===== -->
+<!-- ===== 成就：收藏总结 / 点亮地图 / 徽章墙 ===== -->
 <section id="achievements-page" class="achievements-page" hidden aria-label="成就">
   <div class="page-head">
     <h2>成就</h2>
@@ -3761,12 +3762,12 @@
 
   <div class="stat-tabs" id="achievements-tabs">
     <div class="stat-tab-bar" role="tablist">
-      <button type="button" class="stat-tab is-active" data-ach-tab="wall" role="tab" aria-selected="true">徽章墙</button>
+      <button type="button" class="stat-tab is-active" data-ach-tab="year" role="tab" aria-selected="true">收藏总结</button>
       <button type="button" class="stat-tab" data-ach-tab="map" role="tab" aria-selected="false">点亮地图</button>
-      <button type="button" class="stat-tab" data-ach-tab="year" role="tab" aria-selected="false">年度总结</button>
+      <button type="button" class="stat-tab" data-ach-tab="wall" role="tab" aria-selected="false">徽章墙</button>
     </div>
 
-    <div class="stat-tab-panel is-active" data-ach-panel="wall" aria-hidden="false">
+    <div class="stat-tab-panel" data-ach-panel="wall" aria-hidden="true">
       <div class="ach-filter-bar">
         <div class="ach-filter-group" id="ach-filter-state"></div>
         <div class="ach-filter-group" id="ach-filter-cat"></div>
@@ -3793,15 +3794,15 @@
       <p class="ach-note" id="ach-map-note"></p>
     </div>
 
-    <div class="stat-tab-panel" data-ach-panel="year" aria-hidden="true">
+    <div class="stat-tab-panel is-active" data-ach-panel="year" aria-hidden="false">
       <div class="ach-year-head">
-        <label class="ach-year-pick">年份
+        <label class="ach-year-pick">回顾
           <select id="ach-year" class="form-select"></select>
         </label>
-        <button type="button" id="ach-year-poster" class="btn-small" title="把当前年份的总结导出为 PNG 长图">导出海报</button>
+        <button type="button" id="ach-year-poster" class="btn-small" title="将全部篇章合并为一张 PNG">导出完整长图</button>
         <label class="ach-year-share">
           <input type="checkbox" id="ach-year-share">
-          海报分享版（隐藏网点名）
+          分享版（隐藏网点名和照片）
         </label>
         <span class="ach-note" id="ach-year-note"></span>
       </div>
@@ -3908,6 +3909,7 @@
 <script src="js/profile.js"></script>
 <script src="js/achievements.js"></script>
 <script src="js/toast.js"></script>
+<script src="js/collection-story.js"></script>
 <script src="js/achievement-page.js"></script>
 <script src="js/map.js"></script>
 <script src="js/img-naming.js"></script>
