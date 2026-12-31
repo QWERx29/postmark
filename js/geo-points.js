@@ -438,9 +438,11 @@ const GeoPoints = (function () {
 
   /**
    * 找某个市 / 区县（或省级焦点下的省自身）的边界，并把所属地图注册好。
-   * 查找顺序：省级焦点直接在全国图；其余 市级文件（区县边界）→ 省级文件（地市 / 直辖市的区县）。
+   * 查找顺序：省级焦点直接在全国图；区县焦点 市级文件（区县边界）→ 省级文件；
+   * 市级焦点直接走省级文件——市级文件里只有区县要素，拿市名进去找会被词干
+   * 兜底错配到同名词干的下辖区县（乌鲁木齐市 → 乌鲁木齐县这类）。
    *
-   * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string, provinceLevel?:boolean}} target
+   * @param {{provinceAdcode:string|number, cityAdcode?:string|number, name:string, provinceLevel?:boolean, level?:string}} target
    * @param {string} [datum] 传 'wgs84' 时返回 WGS84 版地图名与范围（OSM 底图用）
    * @returns {Promise<{mapName:string, featureName:string, adcode:string,
    *   bounds:number[][]|null}|null>}
@@ -452,6 +454,7 @@ const GeoPoints = (function () {
     const cityAdcode = String((target && target.cityAdcode) || '').trim();
     const name = clean(target && target.name);
     if (!name) return null;
+    const level = clean(target && target.level);
 
     const candidates = [];
     // 省级焦点（只选了省）：在全国图里找省自身的要素，拿到省界闭合边界（featureName）
@@ -459,8 +462,12 @@ const GeoPoints = (function () {
     if (target && target.provinceLevel) {
       candidates.push({ adcode: '100000', mapName: MAP_NAME });
     }
-    // 普通省份的区县边界在市级文件里；直辖市 / 港澳的区县直接在省级文件里
-    if (/^\d{6}$/.test(cityAdcode) && cityAdcode !== provinceAdcode) {
+    // 区县焦点：普通省份的区县边界在市级文件里，直辖市 / 港澳的区县直接在省级文件里。
+    // 市级焦点必须跳过市级文件：全国有 24 个地级市与其下辖区县同名词干
+    // （乌鲁木齐市↔乌鲁木齐县、长沙市↔长沙县、克拉玛依市↔克拉玛依区等），
+    // 市名在市级文件里精确匹配不到，词干兜底会把这些区县错认成市本身；
+    // 市自身的边界在省级文件里，跳过市级文件即不会错配
+    if (/^\d{6}$/.test(cityAdcode) && cityAdcode !== provinceAdcode && level !== 'city') {
       candidates.push({ adcode: cityAdcode, mapName: `city-${cityAdcode}` });
     }
     if (/^\d{6}$/.test(provinceAdcode)) {

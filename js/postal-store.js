@@ -371,8 +371,16 @@ const PostalStore = (function () {
     if (q.keyword) {
       const k = String(q.keyword).trim().toLowerCase();
       if (k) {
-        list = list.filter(r => [r.name, r.address, r.code, r.postalCode, r.jurisdiction, r.city, r.regionLabel, r.typeLabel]
-          .some(v => String(v == null ? '' : v).toLowerCase().includes(k)));
+        // 搜索范围：q.scope 指定字段时只匹配勾选的字段；
+        // 未传 scope 或一个字段都没勾选时，回退为全字段搜索（旧行为）
+        const s = q.scope || null;
+        const scoped = Boolean(s) && Boolean(s.name || s.address || s.code || s.postalCode || s.jurisdiction);
+        const hit = (v) => String(v == null ? '' : v).toLowerCase().includes(k);
+        list = list.filter(scoped
+          ? (r) => (s.name && hit(r.name)) || (s.address && hit(r.address)) ||
+                   (s.code && hit(r.code)) || (s.postalCode && hit(r.postalCode)) ||
+                   (s.jurisdiction && hit(r.jurisdiction))
+          : (r) => [r.name, r.address, r.code, r.postalCode, r.jurisdiction, r.city, r.regionLabel, r.typeLabel].some(hit));
       }
     }
     const limit = q.limit == null ? 500 : q.limit;

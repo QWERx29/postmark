@@ -127,6 +127,24 @@ fn apply(db: &Connection, op: &Value) -> Result<Value> {
     let table = op["table"].as_str().unwrap_or("");
     let action = op["op"].as_str().unwrap_or("");
     let count = match table {
+        // 核验结果可能来自较早打开的页面。持写事务逐条比对原版本，禁止覆盖新编辑或复活已删记录。
+        "records" if action == "update-if-unchanged" => {
+            let rows = op["rows"].as_array().ok_or_else(|| Error::Invalid("缺少待更新记录".into()))?;
+            let expected = op["expected"].as_array().filter(|v| v.len() == rows.len())
+                .ok_or_else(|| Error::Invalid("缺少对应的原记录".into()))?;
+            let mut read = db.prepare("SELECT data FROM records WHERE id=?")?;
+            let mut update = db.prepare("UPDATE records SET data=? WHERE id=?")?;
+            for (row, old) in rows.iter().zip(expected) {
+                let id = row["id"].as_str().filter(|id| !id.is_empty())
+                    .ok_or_else(|| Error::Invalid("待更新记录缺少 id".into()))?;
+                let raw = read.query_row([id], |r| r.get::<_, String>(0)).optional()?;
+                if old["id"] != id || json_or_null(raw) != *old {
+                    return Err(Error::Invalid(format!("记录 {id} 已变化或被删除，请重新载入数据后核验")));
+                }
+                update.execute(params![serde_json::to_string(row)?, id])?;
+            }
+            rows.len()
+        }
         "history" => {
             if !matches!(action, "replace" | "set") {
                 return Err(Error::Invalid("history 只支持 replace".into()));

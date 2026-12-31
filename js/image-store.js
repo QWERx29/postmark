@@ -295,5 +295,17 @@
 
   if (typeof attachTrash === 'function') {
     attachTrash(ImageLinks, { key: IMAGE_TRASH_KEY, name: 'ImageLinks' });
+    // 旧版图片回收站只写 localStorage。迁移标记和补入的数据同批提交，保留原始副本。
+    if (ImageLinks._dbMode() && !window.PostmarkDB.getSetting('postmark_image_trash_migrated')) {
+      try {
+        const legacy = JSON.parse(localStorage.getItem(IMAGE_TRASH_KEY) || '[]');
+        if (Array.isArray(legacy) && legacy.length) {
+          ImageLinks.mergeTrash(legacy);
+          window.PostmarkDB.setSetting('postmark_image_trash_migrated', '1');
+        }
+      } catch (e) {
+        console.warn('[ImageLinks] 旧图片回收站未迁移', e);
+      }
+    }
   }
 })();

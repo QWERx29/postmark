@@ -545,8 +545,9 @@
     } else if (presetWish) {
       // 求戳信：寄达地填邮局地址，内容带上网点与求戳要求
       els.fTo.value = presetWish.address || presetWish.name || '';
-      els.fContent.value = presetWish.content
-        ? `求戳：${presetWish.name || ''}｜${presetWish.content}`
+      const request = WishStore.requestText(presetWish);
+      els.fContent.value = request
+        ? `求戳：${presetWish.name || ''}｜${request}`
         : `求戳：${presetWish.name || ''}`;
       els.fWishId.value = presetWish.id;
     } else {

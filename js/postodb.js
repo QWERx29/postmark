@@ -920,9 +920,10 @@ const PODatabase = (function () {
     /**
      * 综合检索 — 按行政区划 + 关键字 + 来源筛选网点
      * @param {Object} query - { keyword, postalCode, province, city, district, source,
-     *                           limit, includeHistory }
+     *                           limit, includeHistory, scope }
      *        includeHistory 默认 true：历史归档（base_old）一起检索，
      *        这些记录带 historical:true，调用方据此加「历史」标记。
+     *        scope：关键字参与匹配的字段数组（name/address/postalCode）；不传或为空 = 全部字段。
      * @returns {Array}
      */
     search(query) {
@@ -940,11 +941,14 @@ const PODatabase = (function () {
       if (q.keyword) {
         const k = _cleanOfficeName(q.keyword).trim().toLowerCase();
         if (k) {
-          results = results.filter(r =>
-            (r.name && r.name.toLowerCase().includes(k)) ||
-            (r.address && r.address.toLowerCase().includes(k)) ||
-            (r.postalCode && r.postalCode.includes(k))
-          );
+          // scope：关键字参与匹配的字段；不传或空数组 = 全部字段（名称/地址/邮编，旧行为）
+          const fields = (Array.isArray(q.scope) && q.scope.length) ? q.scope : ['name', 'address', 'postalCode'];
+          results = results.filter(r => {
+            if (fields.includes('name') && r.name && r.name.toLowerCase().includes(k)) return true;
+            if (fields.includes('address') && r.address && r.address.toLowerCase().includes(k)) return true;
+            if (fields.includes('postalCode') && r.postalCode && r.postalCode.includes(k)) return true;
+            return false;
+          });
         }
       }
       return results.slice(0, q.limit || 200);

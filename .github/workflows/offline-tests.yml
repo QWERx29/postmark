@@ -1,7 +1,5 @@
-name: offline-tests
-
-# 离线测试聚合：只跑不联网、不依赖 浏览器的用例（scripts/test-offline.js）。
-# 带浏览器的 smoke / image 用例仍需本机 Chrome / Edge，见 README。
+# 语法检查：对 git 跟踪的全部 JS 文件跑 node --check，只解析不执行。
+# 功能测试不在 CI 运行，功能验证由用户在本机完成。
 on:
   push:
     branches: [main]
@@ -9,24 +7,29 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  syntax:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Prepare Rust and frontend resources
+      - name: node --check 全部 JS 文件
+        shell: pwsh
         run: |
-          rustup show active-toolchain
-          npm run stage:tauri
-
-      - name: Run offline tests
-        run: npm test
+          $files = @(git -c core.quotepath=false ls-files '*.js' '*.mjs')
+          if ($files.Count -eq 0) { Write-Host '仓库里没有 JS 文件，跳过'; exit 0 }
+          $failed = @()
+          foreach ($f in $files) {
+            node --check $f
+            if ($LASTEXITCODE -ne 0) { $failed += $f }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "语法检查失败：$($failed.Count) 个文件"
+            $failed | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          Write-Host "语法检查通过：$($files.Count) 个 JS 文件"

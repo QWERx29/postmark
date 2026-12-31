@@ -83,6 +83,7 @@
 
   let detailIndex = -1;
   let detailOpen = false;
+  let comparisonItems = [];
 
   /** 当前页码（1 起）；筛选 / 搜索 / 排序变化时回到第 1 页 */
   let pageNo = 1;
@@ -280,6 +281,7 @@
             kind: 'scenic',
             record: {
               id: sc.id,
+              officeId: sc.officeId || '',
               postOffice: sc.officeName || '',
               printOffice: sc.officeName || '',
               institutionCode: sc.officeCode || '',
@@ -319,6 +321,7 @@
         const officeName = office.name || link.officeName || '';
         const pseudo = {
           id: link.id,
+          officeId: link.officeId,
           postOffice: officeName,
           printOffice: officeName,          // 邮资机标签的 itemOffice 读 printOffice
           institutionCode: link.officeCode || office.code || '',
@@ -746,6 +749,79 @@
   // ============================================================
   // 详情弹窗
   // ============================================================
+  // 只从当前图片所属的同类戳中选择。风景、文化等跨表共用 PhotoKind，
+  // 记录 ID 则必须区分来源；未标种类的图片不能因为在同一页签就被当成同类。
+  function compareKind(it) {
+    if (isMeterItem(it)) return 'meter';
+    if (typeof PhotoKind === 'undefined') return '';
+    return PhotoKind.get(it.imageLink ? it.imageLink.stampKind : it.photoKindId)?.id || '';
+  }
+
+  function compareOffice(it) {
+    const r = it.record;
+    const code = String(r.officeCode || r.institutionCode || '').trim();
+    const area = [r.province, r.city, r.district, itemOffice(it)].map(v => String(v || '').trim());
+    return {
+      id: r.officeId || '',
+      code: !r.instCodePending && r.status !== 'fake' && /^\d{8}$/.test(code) ? code : '',
+      place: area[0] && area[1] && area[3] ? JSON.stringify([...area, r.status === 'fake']) : '',
+    };
+  }
+
+  function compareItemsFor(anchor) {
+    const kind = compareKind(anchor);
+    if (!kind) return [];
+    const office = compareOffice(anchor);
+    const siblings = [], others = [], local = [];
+    const ids = new Set(), codes = new Set();
+    for (const it of allItems) {
+      if (compareKind(it) !== kind) continue;
+      const ref = compareOffice(it);
+      const samePlace = office.place && office.place === ref.place;
+      if (samePlace) {
+        if (ref.id) ids.add(ref.id);
+        if (ref.code) codes.add(ref.code);
+      }
+      if (it.relPath === anchor.relPath) continue;
+      if (it.kind === anchor.kind && !!it.imageLink === !!anchor.imageLink
+          && anchor.record.id && it.record.id === anchor.record.id) {
+        siblings.push(it);
+      } else if (office.id && ref.id) {
+        if (office.id === ref.id) others.push(it);
+      } else if (office.code && ref.code) {
+        // 同号但完整地区与网点名冲突时，不能仅凭号码把两处的图放到一起。
+        if (office.code === ref.code && (!office.place || !ref.place || samePlace)) others.push(it);
+      } else if (samePlace) local.push(it);
+    }
+    // 旧记录缺稳定标识时只接受完整地区和名称相同、没有多个网点标识的候选。
+    if (ids.size <= 1 && codes.size <= 1) others.push(...local);
+    const seen = new Set();
+    return [anchor, ...siblings, ...others].filter(it => {
+      if (seen.has(it.relPath)) return false;
+      seen.add(it.relPath);
+      return true;
+    });
+  }
+
+  function openComparison() {
+    const anchor = viewItems[detailIndex];
+    if (!anchor || comparisonItems[0] !== anchor || comparisonItems.length < 2) return;
+    const label = isMeterItem(anchor) ? '邮资机戳' : PhotoKind.get(compareKind(anchor)).label;
+    const images = comparisonItems.map(it => {
+      // photos 没有逐把戳的映射，多把时不能按照片顺序猜测戳号或材质。
+      const stamps = it.kind === 'record' ? RecordStore.getStamps(it.record) : [];
+      const stamp = stamps.length === 1 ? stamps[0] : {};
+      return {
+        src: photoUrl(it.relPath), file: it.fileName, office: itemOffice(it) || '',
+        date: fmtCancelDate(itemDate(it)), meter: isMeterItem(it),
+        number: stamp.number || '', material: stamp.material || '',
+      };
+    });
+    const tile = els.grid.querySelector('[data-idx="' + detailIndex + '"]');
+    closeDetail();
+    GalleryCompare.open(images, label, tile || $('btn-gallery-back'));
+  }
+
   function renderDetail() {
     const it = viewItems[detailIndex];
     if (!it || !els.detailList) return;
@@ -754,6 +830,11 @@
     const office = itemOffice(it);
 
     els.detailTitle.textContent = office || '邮戳图片';
+    const compare = $('gallery-compare');
+    comparisonItems = compareItemsFor(it);
+    compare.disabled = comparisonItems.length < 2;
+    compare.title = !compareKind(it) ? '请先标记戳种类'
+      : compare.disabled ? '同一记录或网点暂无其他同类戳图片' : '对比同一记录或网点的同类戳';
     if (els.figure) els.figure.classList.remove('gallery-detail-missing');
     // 日戳图片固定 450px 高；邮资机戳图片仍按容器自适应
     els.detailImg.classList.toggle('gallery-detail-img-stamp', !meter);
@@ -842,7 +923,9 @@
 
   /** @returns {boolean} 是否真的关掉了一个打开中的详情弹窗（供 Esc 处理判断） */
   function closeDetail() {
+    if (GalleryCompare.close()) return true;
     if (!detailOpen) return false;
+    comparisonItems = [];
     detailOpen = false;
     detailIndex = -1;
     if (els && els.overlay) els.overlay.classList.remove('active');
@@ -1170,6 +1253,7 @@
 
     // 详情弹窗：× / 关闭 / 点遮罩 / 左右翻页
     const closeBtn = $('gallery-detail-close');
+    $('gallery-compare').addEventListener('click', openComparison);
     const okBtn = $('gallery-detail-ok');
     if (closeBtn) closeBtn.addEventListener('click', closeDetail);
     if (okBtn) okBtn.addEventListener('click', closeDetail);

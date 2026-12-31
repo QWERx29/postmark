@@ -79,6 +79,9 @@ const EntryForm = (function () {
       stampList:    document.getElementById('f-stamp-list'),
       addStampBtn:  document.getElementById('f-add-stamp'),
       notes:        document.getElementById('f-notes'),
+      tagsInput:    document.getElementById('f-tags'),
+      tagChips:     document.getElementById('f-tag-chips'),
+      tagSuggestions: document.getElementById('f-tag-suggestions'),
       photoArea:    document.getElementById('f-photo-area'),
       photoList:    document.getElementById('f-photo-list'),
       photoAddBtn:  document.getElementById('f-photo-add'),
@@ -99,6 +102,150 @@ const EntryForm = (function () {
   /** 备注框的 Markdown 实时预览（编辑回填 / 恢复草稿 / 重置后手动刷新） */
   function refreshNotesPreview() {
     if (typeof Markdown !== 'undefined' && dom.notes) Markdown.refresh(dom.notes);
+  }
+
+  // ============================================================
+  // 收藏标签：录入时自由输入，名称候选来自已保存记录（去重计数）
+  // ============================================================
+  /** 当前表单里的标签（顺序即保存顺序，去重） */
+  let formTags = [];
+
+  function normalizeTagList(list) {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((value) => {
+      const name = String(value == null ? '' : value).trim();
+      if (name && !out.includes(name)) out.push(name);
+    });
+    return out;
+  }
+
+  function getTagValues() {
+    return formTags.slice();
+  }
+
+  /** 写入表单标签并刷新 chips；不清输入框 */
+  function setFormTags(list) {
+    formTags = normalizeTagList(list);
+    renderFormTags();
+  }
+
+  function renderFormTags() {
+    const box = dom.tagChips;
+    if (!box) return;
+    if (formTags.length === 0) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = formTags.map((name, i) => (
+      `<span class="tag-chip">${escHtml(name)}` +
+      `<button type="button" class="tag-chip-remove" data-tag-index="${i}" title="移除标签" aria-label="移除标签 ${escAttr(name)}">&times;</button></span>`
+    )).join('');
+    box.querySelectorAll('.tag-chip-remove').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.tagIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= formTags.length) return;
+        formTags.splice(idx, 1);
+        renderFormTags();
+      });
+    });
+  }
+
+  /** 把输入框里已输入的内容按分隔符拆成标签并加入表单，清空输入框 */
+  function commitTagInput() {
+    const input = dom.tagsInput;
+    if (!input) return;
+    const raw = String(input.value || '');
+    if (!raw.trim()) { input.value = ''; return; }
+    const parts = raw.split(/[,，、;；\n]+/);
+    const next = formTags.slice();
+    parts.forEach((part) => {
+      const name = part.trim();
+      if (name && !next.includes(name)) next.push(name);
+    });
+    formTags = next;
+    input.value = '';
+    renderFormTags();
+    hideTagSuggestions();
+  }
+
+  function hideTagSuggestions() {
+    const el = dom.tagSuggestions;
+    if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+  }
+
+  function showTagSuggestions() {
+    const el = dom.tagSuggestions;
+    const input = dom.tagsInput;
+    if (!el || !input) return;
+    const query = String(input.value || '').split(/[,，、;；]/).pop().trim().toLowerCase();
+    const all = (typeof RecordStore !== 'undefined' && typeof RecordStore.listTagCounts === 'function')
+      ? RecordStore.listTagCounts()
+      : [];
+    const matches = all
+      .filter((item) => !formTags.includes(item.name) && (!query || item.name.toLowerCase().includes(query)))
+      .slice(0, 8);
+    if (matches.length === 0) { hideTagSuggestions(); return; }
+    el.innerHTML = '<div class="po-suggestions-header">已有标签（点击添加）：</div>';
+    matches.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'po-suggestion-item';
+      row.innerHTML = `<span class="po-si-name">${escHtml(item.name)}</span>` +
+        `<span class="po-si-code">${item.count} 条</span>`;
+      row.addEventListener('mousedown', (e) => {
+        e.preventDefault(); // 阻止 blur 先触发
+        const current = String(input.value || '').split(/[,，、;；]/);
+        current.pop();
+        const next = formTags.slice();
+        current.concat([item.name]).forEach((part) => {
+          const name = part.trim();
+          if (name && !next.includes(name)) next.push(name);
+        });
+        formTags = next;
+        input.value = '';
+        renderFormTags();
+        hideTagSuggestions();
+        input.focus();
+      });
+      el.appendChild(row);
+    });
+    el.style.display = 'block';
+  }
+
+  function initTagInput() {
+    const input = dom.tagsInput;
+    if (!input) return;
+    input.addEventListener('input', () => {
+      if (/[,，、;；\n]/.test(input.value)) {
+        // 分隔符之前的部分先落成标签，保留最后一个片段继续输入
+        const parts = input.value.split(/[,，、;；\n]+/);
+        const last = parts.pop() || '';
+        const next = formTags.slice();
+        parts.forEach((part) => {
+          const name = part.trim();
+          if (name && !next.includes(name)) next.push(name);
+        });
+        formTags = next;
+        input.value = last;
+        renderFormTags();
+      }
+      showTagSuggestions();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault(); // 回车只提交标签，不提交整张表单
+        commitTagInput();
+        return;
+      }
+      if (e.key === 'Backspace' && !input.value && formTags.length > 0) {
+        formTags.pop();
+        renderFormTags();
+      }
+    });
+    input.addEventListener('focus', showTagSuggestions);
+    input.addEventListener('blur', () => {
+      setTimeout(hideTagSuggestions, 200);
+      commitTagInput();
+    });
   }
 
   // ============================================================
@@ -1368,6 +1515,7 @@ const EntryForm = (function () {
       cancelDate: getCancelDateValue(),
       stamps: getStampValues().map(s => ({ number: s.number, material: s.material })),
       notes: dom.notes.value,
+      tags: getTagValues(),
       coords: formCoords,
       savedAt: new Date().toISOString(),
     };
@@ -1377,6 +1525,7 @@ const EntryForm = (function () {
   function hasDraftContent(state) {
     if (!state) return false;
     if (state.postOffice || state.notes) return true;
+    if (Array.isArray(state.tags) && state.tags.length > 0) return true;
     if (Array.isArray(state.stamps) && state.stamps.some(s => s && (s.number || s.material))) return true;
     return false;
   }
@@ -1446,6 +1595,7 @@ const EntryForm = (function () {
 
     dom.notes.value = state.notes || '';
     refreshNotesPreview();
+    setFormTags(state.tags || []);
 
     instCodeManual = false;
     instLookupState = null;
@@ -1483,6 +1633,8 @@ const EntryForm = (function () {
 
     dom.notes.value = '';
     refreshNotesPreview();
+    setFormTags([]);
+    if (dom.tagsInput) dom.tagsInput.value = '';
     resetPhotos();
 
     // 恢复省 / 市 / 日期；区/县每次重新选，邮编与机构号留空由下一张填写
@@ -1704,6 +1856,8 @@ const EntryForm = (function () {
 
     dom.notes.value = record.notes || '';
     refreshNotesPreview();
+    setFormTags(record.tags || []);
+    if (dom.tagsInput) dom.tagsInput.value = '';
   }
 
   /** 两条记录是否指同一个网点（省 + 市 + 县 + 邮局名） */
@@ -1842,6 +1996,9 @@ const EntryForm = (function () {
       scenicNames: Array.isArray(_origRec.scenicNames) ? _origRec.scenicNames.slice() : [],
     };
 
+    // 把标签输入框里还没回车的片段也一并收进记录
+    commitTagInput();
+
     // 构建记录对象
     const record = {
       province: prov,
@@ -1857,6 +2014,7 @@ const EntryForm = (function () {
       photos: getPhotoPaths(),
       photoKinds: getPhotoKinds(),
       photoStopped: getPhotoStopped(),
+      tags: getTagValues(),
       notes: dom.notes.value.trim(),
     };
 
@@ -2107,6 +2265,9 @@ const EntryForm = (function () {
       dom.title.textContent = '录入日戳记录';
       dom.saveId.value = '';
       dom.form.reset();
+      setFormTags([]);
+      if (dom.tagsInput) dom.tagsInput.value = '';
+      hideTagSuggestions();
       dom.meterFields.style.display = 'none';
       dom.scenicFields.style.display = 'none';
       dom.stampList.innerHTML = '';
@@ -2203,6 +2364,9 @@ const EntryForm = (function () {
 
     // 默认添加一行戳号（留空即「无戳号」）
     addStampRow('', '', true);
+
+    // 收藏标签：自由输入 + 已有标签候选
+    initTagInput();
 
     // ---- 事件绑定 ----
 

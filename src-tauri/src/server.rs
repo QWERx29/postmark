@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::{response::Html, routing::get, Router};
+use axum::{response::{Html, IntoResponse}, routing::{get, post}, Router};
 use tauri::async_runtime;
 use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::oneshot;
@@ -57,7 +57,36 @@ fn listen(address: SocketAddr) -> io::Result<TcpListener> {
 }
 
 fn routes() -> Router {
-    Router::new().route("/status.html", get(|| async { Html(include_str!("status.html")) }))
+    Router::new()
+        .route("/status.html", get(|| async { Html(include_str!("status.html")) }))
+        .route("/api/open-external", post(open_external_handler))
+}
+
+/// WebView2 不响应 target="_blank" 的新窗口请求，前端 js/external-link.js 拦截外链后
+/// 改调本路由，由 Rust 端交给系统默认浏览器。页面由本服务同源提供
+/// （http://127.0.0.1:19876），走 HTTP 而非 Tauri IPC：Tauri 把 navigate 后的 http
+/// 来源视为「远程」，对自定义命令 open_external 返回 "not allowed by ACL"
+/// （src-tauri 无 capability 放行远程来源），故外链改走这里。
+async fn open_external_handler(request: axum::extract::Request) -> axum::response::Response {
+    // 与数据库接口一致：只接受本机同源请求。
+    if !crate::db::local(request.headers()) {
+        return (axum::http::StatusCode::FORBIDDEN, "只接受本机同源请求").into_response();
+    }
+    let bytes = match axum::body::to_bytes(request.into_body(), 4096).await {
+        Ok(b) => b,
+        Err(_) => return (axum::http::StatusCode::BAD_REQUEST, "请求体过大").into_response(),
+    };
+    let url = String::from_utf8_lossy(&bytes).trim().to_string();
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return (axum::http::StatusCode::BAD_REQUEST, "仅支持打开 http/https 外部链接").into_response();
+    }
+    // Windows 下 explorer 会把 http(s) URL 转交默认浏览器；CreateProcess 不经 cmd 解析，
+    // URL 里的 & 等字符不会被 shell 截断。
+    match std::process::Command::new("explorer").arg(&url).spawn() {
+        Ok(_) => axum::http::StatusCode::OK.into_response(),
+        Err(e) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("无法调用系统默认浏览器：{e}")).into_response(),
+    }
 }
 
 pub struct ServerHandle {

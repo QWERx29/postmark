@@ -107,7 +107,7 @@ rows、ids 非数组按空数组处理，replace 因而可能清表。提交前�
 | 编号 | 方法与路径 | 输入 | 成功或业务响应 | 错误或 reason |
 | --- | --- | --- | --- | --- |
 | 21 | POST★ `/api/tools/uprins` | `{url}`，HTTP(S) 的 s.uprins.com 或 hzrxsm.com（含 m、www，需 code） | `{ok:true,text,fields,image}`，fields 为 `[{key,label,value}]` 或 null，image 为图片 data URL 或 null | 400 链接非法，422 页面无法识别，502 上游、跳转、超时或页面过大 |
-| 22 | POST★ `/api/orgcode/lookup` | `{province,city?,district?,name,radius?}`，名称至少两字，半径默认 200000 米，正数限 5000–1000000 | `{ok,matched,tried?,candidates?,reason?,message?}`，命中时展开网点字段。tried 为查询前缀数组 | name-too-short、no-province、no-root、no-geo、ambiguous、region-mismatch、not-found、request-failed、throttled |
+| 22 | POST★ `/api/orgcode/lookup` | `{province,city?,district?,name,radius?}`，名称至少两字，半径默认 500000 米，正数限 5000–1000000 | `{ok,matched,tried?,candidates?,reason?,message?}`，命中时展开网点字段。tried 为查询前缀数组 | name-too-short、no-province、no-root、no-geo、ambiguous、region-mismatch、not-found、request-failed、throttled |
 | 23 | POST★ `/api/orgcode/lookup-code` | `{orgCode,orgTypes?}`，去非数字后 8 位，默认依次查字符串 5、9 | `{ok,matched,reason?,message?}`，命中展开网点字段并带 cityName | bad-code、not-found、request-failed、throttled |
 | 24 | POST★ `/api/orgcode/status` | `{orgCode}`，同 23 | `{ok,hasData,reason?,message?}`，有数据另含 managerName、managerPhone、contactName、contactPhone、branchProvince、branchCity、branchCounty、businessHours、raw | bad-code、request-failed，查无数据 hasData 为 false |
 | 25 | POST★ `/api/orgcode/theme-by-postal` | `{postalCode,latitude,longitude}`，去非数字后 6 位，坐标可转有限数 | `{ok,items:[网点],reason?,message?}`，只保留机构号以该邮编开头的项 | bad-code、no-coords、request-failed、throttled |

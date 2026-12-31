@@ -1329,7 +1329,8 @@ const AmapMap = (function () {
           strokeColor: isRef ? (isRefPaused ? refPausedBorder : refBorder) : strokeColor,
           strokeWeight: isRef ? 2 : 1,
           strokeOpacity: 0.9,
-          fillColor: isRef ? refFill : (approx ? approxColor : ChartTheme.color(STATUS_COLOR_KEY[point.status] || 'accent')),
+          fillColor: isRef ? (point.refWish ? ChartTheme.color('warn') : refFill)
+            : (approx ? approxColor : ChartTheme.color(STATUS_COLOR_KEY[point.status] || 'accent')),
           fillOpacity: isRef ? 1 : (approx ? 0.62 : 0.88),
           // 层级：估算点最底（60），六类状态点按优先级 100–150，未收集空心圈最上（160，与 ECharts 版 ref series 在 real series 之上保持一致）
           zIndex: isRef ? 160 : approx ? 60 : 100 + (STATUS_LAYER_PRIORITY[point.status] || 0) * 10,
@@ -1380,9 +1381,9 @@ const AmapMap = (function () {
 
     const head = document.createElement('div');
     head.className = 'omap-amap-tip-head';
-    // 未收集网点：浮层只给名称，邮编 / 地址 / 来源都在点击后的侧边详情里
+    // 未收集网点悬停显示名称和已有愿望，地址等放在侧边详情。
     head.textContent = point.ref
-      ? (point.name || '未命名网点')
+      ? (point.name || '未命名网点') + (point.refWish ? ' · 愿望' + point.refWish : '')
       : `${point.province ? `${point.province} · ` : ''}${point.name || '未命名网点'}`;
 
     const meta = document.createElement('div');

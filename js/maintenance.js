@@ -1,24 +1,21 @@
 /**
- * 数据安全 — 备份 / 恢复 / 图片管理 / 回收站
+ * 数据安全 — 备份 / 恢复 / 图片管理 / 回收站 / 体检 / 机构号核验
  * ===========================================
- * 依赖: RecordStore / MeterStore / MailStore / ReturnStore / WishStore（六张表）
+ * 依赖: RecordStore / MeterStore / MailStore / ReturnStore / WishStore（数据表）
  *       Achievements（成就状态，单条 localStorage 记录）
  *       Dialog（自定义对话框）
  *       服务端 /api/backup/* 与 /api/images/*（见 backup.js / img-export.js）
  *
  * 分工
  * ----
- *   六张表在 localStorage（渲染层），图片在磁盘（服务端）。
- *   - 备份：本模块把六表交给服务端，由服务端连同图片打成一个 zip；
- *   - 恢复：服务端先解到暂存目录并回传清单，用户确认「合并 / 覆盖」后，
- *           服务端把图片搬进正式目录，本模块负责把六表写回 localStorage；
- *   - 自动快照：每次启动把六表写一份 JSON 到 data/backups/（保留最近 N 份）。
+ *   整包包含业务表、回收站、历史、成就和原图，快照只存数据。
+ *   SQLite 模式由服务端读取数据库，恢复时各 Store 同批写回。
  *
  * 页面结构
  * --------
  *   #maintenance-page
  *     ├── 备份与恢复（汇总 / 一键备份 / 恢复 / 备份文件列表）
- *     ├── 图片管理（引用统计 / 孤儿清理 / 挂接到记录 / 旧目录迁移）
+ *     ├── 图片管理（引用统计 / 孤儿清理 / 挂接到记录）
  *     └── 回收站（软删除记录，30 天内可恢复）
  *
  * 对外接口（app.js 使用）: window.MaintenancePage
@@ -49,7 +46,6 @@
     backupDelete: '/api/backup/delete',
     imagesAll: '/api/images/all',
     imagesDelete: '/api/images/delete',
-    imagesMigrate: '/api/images/migrate-legacy',
   };
 
   const TRASH_DAYS = 30;
@@ -60,7 +56,7 @@
     files: [],
     backupDir: '',
     snapSelected: new Set(),   // 勾选中的快照文件名（批量删除用）
-    images: null,              // { imagesDir, legacyDir, files: [] }
+    images: null,              // { imagesDir, files: [] }
     refs: null,                // Set<relPath>：被记录 / 回收站引用
     imageFilter: 'all',
     imageKeyword: '',
@@ -144,7 +140,7 @@
   }
 
   // ============================================================
-  // 六张表：读取 / 写回
+  // 数据表：读取 / 写回
   // ============================================================
   function getStore(name) {
     const map = {
@@ -155,6 +151,7 @@
       wishes: () => (typeof WishStore !== 'undefined' ? WishStore : null),
       scenics: () => (typeof ScenicStore !== 'undefined' ? ScenicStore : null),
       offices: () => (typeof OfficeLinks !== 'undefined' ? OfficeLinks : null),
+      images: () => (typeof ImageLinks !== 'undefined' ? ImageLinks : null),
     };
     try { return map[name] ? map[name]() : null; } catch (e) { return null; }
   }
@@ -192,7 +189,7 @@
     return Object.keys(unlocked).length;
   }
 
-  /** 当前六张表 + 回收站（备份 / 快照 / 恢复对比都用它） */
+  /** 当前数据表 + 回收站（备份 / 快照 / 恢复对比都用它） */
   function gatherTables() {
     const records = getStore('records');
     const meters = getStore('meters');
@@ -201,6 +198,7 @@
     const wishes = getStore('wishes');
     const scenics = getStore('scenics');
     const offices = getStore('offices');
+    const images = getStore('images');
     const trashOf = (store) => (store && typeof store.getTrash === 'function' ? store.getTrash() : []);
     return {
       records: records ? records.getAll() : [],
@@ -210,15 +208,17 @@
       wishes: wishes ? wishes.getAll() : [],
       scenics: scenics ? scenics.getAll() : [],
       offices: offices ? offices.getAll() : [],
+      images: images ? images.getAll() : [],
       achievements: achievementsSnapshot(),
       trash: records && typeof records.getTrash === 'function' ? records.getTrash() : [],
-      // 其余四张表的回收站也一起备份：否则恢复后删掉的邮件 / 愿望找不回来
+      // 各业务表的回收站独立保存。
       trashMeters: trashOf(meters),
       trashMails: trashOf(mails),
       trashReturns: trashOf(returns),
       trashWishes: trashOf(wishes),
       trashScenics: trashOf(scenics),
       trashOffices: trashOf(offices),
+      trashImages: trashOf(images),
       history: records?._loadHistory?.() || null,
     };
   }
@@ -241,6 +241,8 @@
       trashWishes: Array.isArray(t.trashWishes) ? t.trashWishes.length : 0,
       trashScenics: Array.isArray(t.trashScenics) ? t.trashScenics.length : 0,
       trashOffices: Array.isArray(t.trashOffices) ? t.trashOffices.length : 0,
+      images: Array.isArray(t.images) ? t.images.length : 0,
+      trashImages: Array.isArray(t.trashImages) ? t.trashImages.length : 0,
     };
   }
 
@@ -254,17 +256,33 @@
     }
   }
 
-  /** 通用合并：按 id 只补缺失的（用于邮件 / 邮资机 / 退信 / 愿望清单） */
-  function mergeStore(store, list) {
-    const arr = Array.isArray(list) ? list : [];
-    if (!store || typeof store.getAll !== 'function' || typeof store.replaceAll !== 'function') {
-      return { added: 0, updated: 0, skipped: arr.length };
-    }
+  // ZIP 经过服务端规范化，旧快照可能只有数组。显式 false 优先于占位空数组。
+  function hasTable(t, key) {
+    const flag = 'has' + key[0].toUpperCase() + key.slice(1);
+    return Array.isArray(t[key]) && t[flag] !== false;
+  }
+
+  function trashTable(key) {
+    return key === 'records' ? 'trash' : 'trash' + key[0].toUpperCase() + key.slice(1);
+  }
+
+  function hasData(t) {
+    return Object.values(countsOf(t)).some(n => n > 0) || Object.keys(t.history?.entries || {}).length > 0;
+  }
+
+  function mergeStore(store, list, images) {
     const current = store.getAll();
-    const ids = new Set(current.map((r) => r && r.id));
-    const extra = arr.filter((r) => r && r.id && !ids.has(r.id));
-    if (extra.length > 0) store.replaceAll(current.concat(extra));
-    return { added: extra.length, updated: 0, skipped: arr.length - extra.length };
+    const ids = new Set(current.map(r => r.id));
+    const linkKey = r => JSON.stringify([String(r.relPath || '').trim(), String(r.officeId || '').trim()]);
+    const links = images && new Set(current.map(linkKey));
+    const extra = list.filter(r => {
+      if (!r?.id || ids.has(r.id) || (links && links.has(linkKey(r)))) return false;
+      ids.add(r.id);
+      if (links) links.add(linkKey(r));
+      return true;
+    });
+    if (extra.length) store.replaceAll(current.concat(extra));
+    return { added: extra.length, updated: 0, skipped: list.length - extra.length };
   }
 
   function mergeTrash(list) {
@@ -278,58 +296,26 @@
     return { added: extra.length, updated: 0, skipped: arr.length - extra.length };
   }
 
-  /**
-   * 通过存储模块恢复六表与编辑历史。
-   * @param {object} tables
-   * @param {'merge'|'replace'} mode
-   * @returns {{records:object, meters:object, mails:object, returns:object, trash:object,
-   *            wishes:object, achievements:object}}
-   */
-  function applyTables(tables, mode) {
-    const t = tables || {};
+  function applyTables(t, mode) {
     const replace = mode === 'replace';
     const report = {};
-
     const records = getStore('records');
     const previousHistory = records?._loadHistory?.();
-    if (records) {
-      report.records = replace
-        ? { written: records.replaceAll(t.records) }
-        : records.mergeAll(t.records, { overwrite: false });
-    }
-
-    ['meters', 'mails', 'returns'].forEach((key) => {
-      const store = getStore(key);
-      if (!store) return;
-      report[key] = replace
-        ? { written: store.replaceAll(t[key]) }
-        : mergeStore(store, t[key]);
-    });
-
-    // 风景/文化日戳与网点关联是后加的两张表：旧备份包 / 旧快照没有这两项，
-    // 覆盖恢复时保留现有数据，不能把用户已录入的日戳清空。
-    [['scenics', 'hasScenics'], ['offices', 'hasOffices']].forEach(([key, flag]) => {
-      const store = getStore(key);
-      if (!store) return;
-      if (replace && t[flag] !== true) {
-        report[key] = { written: 0, skipped: true, reason: '备份包不含该表' };
-      } else {
-        report[key] = replace
-          ? { written: store.replaceAll(t[key]) }
-          : mergeStore(store, t[key]);
-      }
-    });
-
     const wishes = getStore('wishes');
-    if (wishes) {
-      // 旧备份包 / 旧快照没有 wishes 字段：覆盖恢复时保留现有愿望，不清空
-      if (replace && t.hasWishes !== true) {
-        report.wishes = { written: 0, skipped: true, reason: '备份包不含愿望清单' };
-      } else {
-        report.wishes = replace
-          ? { written: wishes.replaceAll(t.wishes) }
-          : mergeStore(wishes, t.wishes);
-      }
+
+    for (const { key } of TRASH_GROUPS) {
+      const store = getStore(key);
+      const trashKey = trashTable(key);
+      if (!store || !store.replaceTrash) throw new Error('未加载存储模块 ' + key);
+      if (!hasTable(t, key)) report[key] = { skipped: true };
+      else if (replace) report[key] = { written: store.replaceAll(t[key]) };
+      else report[key] = key === 'records'
+        ? records.mergeAll(t.records, { overwrite: false })
+        : mergeStore(store, t[key], key === 'images');
+
+      if (!hasTable(t, trashKey)) report[trashKey] = { skipped: true };
+      else if (replace) report[trashKey] = { written: store.replaceTrash(t[trashKey]) };
+      else report[trashKey] = key === 'records' ? mergeTrash(t.trash) : store.mergeTrash(t[trashKey]);
     }
 
     const achievements = getAchievements();
@@ -338,7 +324,7 @@
       const incoming = achievementsUnlockedCount(t.achievements);
       // 旧备份包没有 achievements 字段（或备份时成就模块不可用）：
       // 覆盖恢复时保留现有成就状态，不重置
-      if (replace && (t.hasAchievements !== true || t.achievements == null)) {
+      if (t.hasAchievements === false || t.achievements == null) {
         report.achievements = { written: 0, skipped: true, reason: '备份包不含成就状态' };
       } else {
         const after = replace
@@ -353,35 +339,18 @@
       }
     }
 
-    if (records && typeof records.replaceTrash === 'function') {
-      report.trash = replace
-        ? { written: records.replaceTrash(t.trash) }
-        : mergeTrash(t.trash);
-    }
-
-    // 其余四张表的回收站。覆盖恢复时和日戳回收站一样整体替换（服务端已把缺的字段补成空数组）。
-    [['meters', 'trashMeters'], ['mails', 'trashMails'], ['returns', 'trashReturns'], ['wishes', 'trashWishes'],
-      ['scenics', 'trashScenics'], ['offices', 'trashOffices']]
-      .forEach(([storeKey, trashKey]) => {
-        const store = getStore(storeKey);
-        if (!store || typeof store.replaceTrash !== 'function') return;
-        report[trashKey] = replace
-          ? { written: store.replaceTrash(t[trashKey]) }
-          : store.mergeTrash(t[trashKey]);
-      });
-
     if (previousHistory && records?._saveHistory) {
       const incoming = t.history?.entries;
       if (incoming || replace) {
         // 旧包没有历史。合并时同一记录优先保留本机版本。
         const entries = replace && incoming ? incoming : { ...incoming, ...previousHistory.entries };
-        records._saveHistory({ v: 1, entries });
+        if (records._saveHistory({ v: 1, entries }) === false) throw new Error('编辑历史写入失败');
       }
     }
 
     // 恢复后清掉指向已删除邮件 / 记录的悬空关联（失败不影响已写入的数据）
     try {
-      if (wishes && typeof wishes.reconcile === 'function') wishes.reconcile();
+      if (hasTable(t, 'wishes') && wishes && typeof wishes.reconcile === 'function') wishes.reconcile();
     } catch (e) {
       console.warn('[Maintenance] 清理愿望关联失败:', e);
     }
@@ -412,8 +381,8 @@
     const images = state.images && Array.isArray(state.images.files) ? state.images.files : [];
     const imageBytes = images.reduce((s, f) => s + (Number(f.size) || 0), 0);
 
-    // 回收站横跨各张表：日戳记录 + 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 风景文化日戳 / 网点
-    const trashSum = ['records', 'meters', 'mails', 'returns', 'wishes', 'scenics', 'offices'].reduce((sum, key) => {
+    // 汇总各业务表的回收站。
+    const trashSum = TRASH_GROUPS.reduce((sum, { key }) => {
       const store = getStore(key);
       return sum + (store && typeof store.trashCount === 'function' ? store.trashCount() : 0);
     }, 0);
@@ -475,7 +444,7 @@
 
     if (els.snapshotList) {
       els.snapshotList.innerHTML = snapshots.length === 0
-        ? '<div class="maint-empty">还没有六表快照。启动应用会自动保存一份。</div>'
+        ? '<div class="maint-empty">还没有数据表快照。启动应用会自动保存一份。</div>'
         : snapshots.map((f) => `
           <div class="maint-row">
             <label class="maint-check" title="勾选后可批量删除">
@@ -551,121 +520,6 @@
     }
   }
 
-  const MIGRATION_TABLE_LABELS = {
-    records: '日戳记录',
-    meters: '邮资机戳',
-    mails: '邮件',
-    returns: '国际退信',
-    wishes: '愿望清单',
-    trash_records: '回收站 · 日戳',
-    trash_meters: '回收站 · 机戳',
-    trash_mails: '回收站 · 邮件',
-    trash_returns: '回收站 · 退信',
-    trash_wishes: '回收站 · 愿望',
-    trash_scenics: '回收站 · 风景文化',
-    trash_offices: '回收站 · 网点',
-    record_history: '编辑历史',
-    achievements: '成就状态',
-    settings: '设置与偏好',
-  };
-
-  /** 数据库 / 迁移报告（A4）：只读展示最近一次迁移的逐表条数与校验和 */
-  function renderMigrationReport() {
-    if (!els || !els.dbInfo || !els.migrationReport) return;
-    const db = window.PostmarkDB;
-    if (!db) {
-      els.dbInfo.textContent = '数据库模块未加载。';
-      els.migrationReport.innerHTML = '';
-      return;
-    }
-    if (typeof db.isDb !== 'function' || !db.isDb()) {
-      els.dbInfo.textContent = '当前使用 localStorage 回退模式（数据库不可用或回退开关已打开），数据不会写入 data/postmark.db。';
-      els.migrationReport.innerHTML = '';
-      return;
-    }
-    const migration = db.getMigration ? db.getMigration() : null;
-    els.dbInfo.textContent = `数据库模式 · schema v${db.userVersion || 0}`
-      + (migration && migration.done ? ` · 迁移完成于 ${fmtDateTime(migration.at)}` : ' · 尚未迁移');
-    const report = migration && migration.report;
-    const tables = report && report.tables ? report.tables : null;
-    if (!tables) {
-      els.migrationReport.innerHTML = '<div class="maint-empty">暂无迁移报告（全新安装，或数据不是从旧版 localStorage 迁移来的）。</div>';
-      return;
-    }
-    const names = Object.keys(MIGRATION_TABLE_LABELS).filter((key) => tables[key]);
-    if (names.length === 0) {
-      els.migrationReport.innerHTML = '<div class="maint-empty">迁移报告里没有逐表记录。</div>';
-      return;
-    }
-    els.migrationReport.innerHTML = names.map((key) => {
-      const t = tables[key] || {};
-      const before = t.before || {};
-      const after = t.after || {};
-      const ok = t.ok === true;
-      const checksum = (v) => (v ? String(v).slice(0, 12) : '—');
-      return `
-        <div class="maint-row">
-          <span class="maint-row-main">
-            <span class="maint-row-name">${esc(MIGRATION_TABLE_LABELS[key])} · ${ok ? '一致' : '不一致'}</span>
-            <span class="maint-row-meta">迁移前 ${esc(before.count != null ? before.count : '—')} 条 → 迁移后 ${esc(after.count != null ? after.count : '—')} 条 · 校验和 ${esc(checksum(before.checksum))} → ${esc(checksum(after.checksum))}</span>
-          </span>
-        </div>
-      `;
-    }).join('');
-  }
-
-  /** P2-03-06：手动受控迁移旧数据（邮资机 / 风景文化 / 图片网点级登记）。
-   *  三类迁移都按来源与实际内容幂等，可重复执行；解析不到网点或标签冲突的列为待确认，
-   *  不覆盖已有数据、不删除或改写源记录。建议先备份。 */
-  async function runLegacyMigration() {
-    if (!window.PostmarkDB || typeof window.PostmarkDB.isDb !== 'function' || !window.PostmarkDB.isDb()) {
-      await Dialog.alert('当前为 localStorage 回退模式，无法执行迁移。请先完成数据库迁移。');
-      return;
-    }
-    if (!await Dialog.confirm('把旧邮资机戳、风景 / 文化日戳，以及日戳 / 邮资机记录里的图片引用迁移为网点级登记？\n\n按来源与实际内容幂等，可重复执行；不会删除或改写源记录，解析不到网点或标签冲突的会列为待确认。建议先备份。')) return;
-    const result = { meter: null, scenic: null, image: null, errors: [] };
-    if (typeof MeterStore !== 'undefined' && typeof MeterStore.seedFromRecords === 'function') {
-      try { result.meter = MeterStore.seedFromRecords(); } catch (e) { result.errors.push('邮资机：' + e.message); }
-    }
-    if (typeof ScenicStore !== 'undefined' && typeof ScenicStore.migrateFromRecords === 'function') {
-      try { result.scenic = ScenicStore.migrateFromRecords(); } catch (e) { result.errors.push('风景 / 文化：' + e.message); }
-    }
-    if (typeof ImageLinks !== 'undefined' && typeof ImageLinks.migrateFromRecords === 'function') {
-      try { result.image = ImageLinks.migrateFromRecords(); } catch (e) { result.errors.push('图片：' + e.message); }
-    }
-    renderLegacyMigrationResult(result);
-  }
-
-  /** 渲染旧数据迁移结果（#maint-legacy-migration-result） */
-  function renderLegacyMigrationResult(result) {
-    if (!els || !els.legacyMigrationResult) return;
-    els.legacyMigrationResult.hidden = false;
-    const row = (name, meta) => '<div class="maint-row"><span class="maint-row-main"><span class="maint-row-name">' + esc(name) + '</span><span class="maint-row-meta">' + meta + '</span></span></div>';
-    const parts = [];
-    if (result.meter) {
-      const m = result.meter;
-      parts.push(row('邮资机戳移植', '新增 ' + (m.added || 0) + ' 条 · 跳过（已移植）' + (m.skipped || 0) + ' 条 · 机戳总数 ' + (m.total || 0)));
-    }
-    if (result.scenic) {
-      const s = result.scenic;
-      if (s.error) {
-        parts.push(row('风景 / 文化日戳', '迁移未执行：' + esc(s.error)));
-      } else if (s.auto === false) {
-        parts.push(row('风景 / 文化日戳', '此前已迁移过，本次跳过（网点 + 名称去重亦保证不重复）'));
-      } else {
-        parts.push(row('风景 / 文化日戳', '新增 ' + (s.migrated || 0) + ' 条 · 去重跳过 ' + (s.skipped || 0) + ' 条 · 待确认 ' + (s.pending || []).length + ' 条' + ((s.conflicts || []).length ? ' · 冲突 ' + (s.conflicts || []).length + ' 条' : '')));
-      }
-    }
-    if (result.image) {
-      const im = result.image;
-      parts.push(row('图片网点级登记', '扫描 ' + (im.scanned || 0) + ' 张 · 新增挂接 ' + (im.added || 0) + ' 张 · 已存在复用 ' + (im.reused || 0) + ' 张 · 待确认（解析不到网点）' + (im.pending || []).length + ' 张' + ((im.conflicts || []).length ? ' · 冲突 ' + (im.conflicts || []).length + ' 张' : '')));
-    }
-    if (result.errors.length) {
-      parts.push(row('出错', result.errors.map((e) => esc(e)).join('；')));
-    }
-    els.legacyMigrationResult.innerHTML = parts.length ? parts.join('') : '<div class="maint-empty">没有可迁移的旧数据。</div>';
-  }
-
   async function refreshBackupPanel() {
     try {
       await loadImages();
@@ -673,7 +527,6 @@
       console.warn('[Maintenance] 读取图片目录失败:', e);
     }
     renderSummary();
-    renderMigrationReport();
 
     try {
       const data = await fetchJson(API.backupFiles);
@@ -693,17 +546,12 @@
   async function createPackage() {
     if (state.busy) return;
     const tables = gatherTables();
-    const counts = countsOf(tables);
-    if (counts.records + counts.meters + counts.mails + counts.returns + counts.wishes + counts.scenics + counts.offices === 0) {
-      await Dialog.alert('当前没有可备份的数据。');
-      return;
-    }
-
     state.busy = true;
     const btn = els && els.btnBackupCreate;
     const label = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '打包中…'; }
     try {
+      await flushForBackup();
       const res = await postJson(API.backupCreate, { tables, base: baseInfo() });
       await refreshBackupPanel();
       // 整包备份成功 → 「有备无患」成就（标记只写一次，自动快照不算）
@@ -714,7 +562,8 @@
         `备份完成：${res.name}\n\n`
         + `日戳 ${res.counts.records} / 邮资机 ${res.counts.meters} / 风景文化 ${res.counts.scenics || 0} / 邮件 ${res.counts.mails} / 退信 ${res.counts.returns}\n`
         + `愿望清单 ${res.counts.wishes} 条 · 网点关联 ${res.counts.offices || 0} 条 · 成就状态：${achievementsText(res.counts.achievements)}\n`
-        + `图片：${res.images.count} 张（${fmtBytes(res.images.bytes)}）\n`
+        + imageSummary(tables) + '\n'
+        + `图片文件：${res.images.count} 张（${fmtBytes(res.images.bytes)}）\n`
         + `文件大小：${fmtBytes(res.size)}\n\n是否立即下载到本机？`
       );
       if (ok) download(res.name);
@@ -731,9 +580,10 @@
     const tables = gatherTables();
     state.busy = true;
     try {
+      await flushForBackup();
       const res = await postJson(API.backupSnapshot, { tables, reason: 'manual' });
       await refreshBackupPanel();
-      await Dialog.alert(`快照已保存：${res.name}\n大小 ${fmtBytes(res.size)}，当前保留 ${res.kept} 份。`);
+      await Dialog.alert(`快照已保存：${res.name}\n${imageSummary(tables)}（不含原图）\n大小 ${fmtBytes(res.size)}，当前保留 ${res.kept} 份。`);
     } catch (e) {
       await Dialog.alert('保存快照失败：' + e.message);
     } finally {
@@ -755,7 +605,7 @@
   }
 
   /**
-   * 批量删除六表快照。
+   * 批量删除数据表快照。
    * 服务端逐个删，单个失败不影响其余；这里汇总成功数与失败原因。
    */
   async function deleteSnapshots(names) {
@@ -806,6 +656,41 @@
     return n > 0 ? `有（解锁 ${n} 枚）` : '无';
   }
 
+  function imageSummary(t) {
+    const count = key => hasTable(t, key) ? t[key].length + ' 条' : '缺表，保留本机数据';
+    return '图片登记：' + count('images') + ' · 图片回收站：' + count('trashImages');
+  }
+
+  async function flushForBackup() {
+    if (window.PostmarkDB?.isDb()) await window.PostmarkDB.commitRestore();
+  }
+
+  async function protectRestore(reason) {
+    try {
+      await flushForBackup();
+      const result = await postJson(API.backupSnapshot, { tables: gatherTables(), reason });
+      if (!result?.ok || !result.name) throw new Error('服务端未确认快照已保存');
+    } catch (e) {
+      throw new Error('保护性快照保存失败，已停止覆盖。' + e.message);
+    }
+  }
+
+  async function restoreTables(tables, choice) {
+    const apply = () => applyTables(tables, choice);
+    return window.PostmarkDB?.isDb() ? window.PostmarkDB.commitRestore(apply) : apply();
+  }
+
+  function tableReceipt(report) {
+    const describe = r => r.skipped === true ? '缺表，保留本机数据'
+      : r.written != null ? '写入 ' + r.written : '新增 ' + r.added + '，跳过 ' + r.skipped;
+    const lines = TRASH_GROUPS.map(({ key, label }) => {
+      const trashKey = trashTable(key);
+      return label + '：' + describe(report[key]) + ' · 回收站：' + describe(report[trashKey]);
+    });
+    if (report.achievements) lines.push('成就解锁：' + describe(report.achievements));
+    return lines;
+  }
+
   function restoreSummaryText(manifest, tables, images) {
     const counts = (manifest && manifest.counts) || countsOf(tables);
     const lines = [
@@ -813,7 +698,8 @@
       `创建时间：${fmtDateTime(manifest && manifest.createdAt)}`,
       `日戳 ${counts.records || 0} / 邮资机 ${counts.meters || 0} / 风景文化 ${counts.scenics || 0} / 邮件 ${counts.mails || 0} / 退信 ${counts.returns || 0}`,
       `愿望清单：${counts.wishes || 0} 条 · 网点关联：${counts.offices || 0} 条 · 成就状态：${achievementsText(counts.achievements)}`,
-      `图片：${images && images.count != null ? images.count : '?'} 张`
+      imageSummary(tables),
+      `图片文件：${images && images.count != null ? images.count : '?'} 张`
         + (images && images.bytes != null ? `（${fmtBytes(images.bytes)}）` : ''),
     ];
     return lines.join('\n');
@@ -852,8 +738,8 @@
         : '';
       const msg = `${restoreSummaryText(manifest, data.tables, data.images)}${warnings}\n\n`
         + '请选择恢复方式：\n'
-        + '· 合并：保留现有记录，只补入备份里没有的（同 id 跳过）\n'
-        + '· 覆盖：清空现有各表后整表恢复（图片同名覆盖）';
+        + '· 合并：保留本机数据，补入缺少的记录和文件。同一网点的同路径图片登记跳过。\n'
+        + '· 覆盖：仅替换备份中存在的表，同名图片文件会被覆盖。';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') {
@@ -863,62 +749,37 @@
 
       if (choice === 'replace') {
         const ok = await Dialog.confirm(
-          '覆盖恢复会清空当前的各张表（含愿望清单、风景/文化日戳、网点关联与成就状态，回收站也会被备份内容替换），\n'
-          + '并把同名图片替换成备份里的版本。\n\n确定继续？'
+          '覆盖会替换备份中存在的数据表和回收站，缺表保留本机数据。\n'
+          + '同名图片会被覆盖，保护性快照无法找回原图。确定继续？'
         );
         if (!ok) { await discardRestore(data.token); return; }
-        // 覆盖前先给当前六表留一份快照，万一恢复选错了还能找回
-        await snapshotBeforeDestructive('before-restore');
+        try { await protectRestore('before-restore'); }
+        catch (e) { await discardRestore(data.token); throw e; }
       }
 
       const applied = await postJson(API.backupApply, {
         token: data.token,
         images: choice === 'replace' ? 'overwrite' : 'skip',
       });
-      const report = applyTables(data.tables, choice);
+      if (!applied?.ok || !applied.images) throw new Error('未收到图片处理回执，请检查图片目录。数据表尚未写入。');
+      let report;
+      try {
+        report = await restoreTables(data.tables, choice);
+      } catch (e) {
+        throw new Error('数据表写入失败。图片文件已单独处理，可能已写入或覆盖。' + e.message);
+      }
 
       const img = (applied && applied.images) || {};
       const lines = [
-        '恢复完成。',
+        img.failed ? '数据表已恢复，部分图片文件写入失败。' : '恢复完成。',
         '',
-        `图片：写入 ${img.copied || 0} 张，覆盖 ${img.overwritten || 0} 张，跳过 ${img.skipped || 0} 张`
+        `图片文件：写入 ${img.copied || 0} 张，覆盖 ${img.overwritten || 0} 张，跳过 ${img.skipped || 0} 张`
           + (img.failed ? `，失败 ${img.failed} 张` : ''),
       ];
       if (img.failed && applied.stagingDir) {
         lines.push(`失败图片暂存在：${applied.stagingDir}`);
       }
-      if (report.records) {
-        lines.push(report.records.written != null
-          ? `日戳记录：整表写入 ${report.records.written} 条`
-          : `日戳记录：新增 ${report.records.added || 0}，更新 ${report.records.updated || 0}，跳过 ${report.records.skipped || 0}`);
-      }
-      ['meters', 'mails', 'returns', 'scenics', 'offices'].forEach((key) => {
-        const r = report[key];
-        if (!r) return;
-        const label = key === 'meters' ? '邮资机戳' : (key === 'mails' ? '邮件' : (key === 'returns' ? '国际退信'
-          : (key === 'scenics' ? '风景/文化日戳' : '网点关联')));
-        if (r.skipped === true) {
-          lines.push(`${label}：备份包不含该表，已保留现有数据`);
-        } else {
-          lines.push(r.written != null
-            ? `${label}：整表写入 ${r.written} 条`
-            : `${label}：新增 ${r.added || 0}，跳过 ${r.skipped || 0}`);
-        }
-      });
-      if (report.wishes) {
-        lines.push(report.wishes.skipped === true
-          ? '愿望清单：备份包不含该表，已保留现有数据'
-          : (report.wishes.written != null
-            ? `愿望清单：整表写入 ${report.wishes.written} 条`
-            : `愿望清单：新增 ${report.wishes.added || 0}，跳过 ${report.wishes.skipped || 0}`));
-      }
-      if (report.achievements) {
-        lines.push(report.achievements.skipped === true
-          ? '成就状态：备份包不含该表，已保留现有数据'
-          : (report.achievements.written != null
-            ? `成就状态：整表写入（解锁 ${report.achievements.written} 枚）`
-            : `成就状态：补入 ${report.achievements.added || 0} 枚解锁`));
-      }
+      lines.push(...tableReceipt(report));
       if (data.base && data.base.signature) {
         let current = '';
         try { current = localStorage.getItem(BASE_SIG_KEY) || ''; } catch (e) { /* ignore */ }
@@ -928,8 +789,6 @@
       }
       lines.push('', '页面即将刷新以加载恢复后的数据。');
       await Dialog.alert(lines.join('\n'));
-      // P0-A：等数据库写队列落盘再刷新，避免刚恢复的数据丢在内存里
-      try { if (window.PostmarkDB && PostmarkDB.flush) await PostmarkDB.flush(); } catch (e) { /* ignore */ }
       window.location.reload();
     } catch (e) {
       await Dialog.alert('恢复失败：' + e.message);
@@ -954,27 +813,21 @@
         + `创建时间：${fmtDateTime(data && data.createdAt)}\n`
         + `日戳 ${counts.records} / 邮资机 ${counts.meters} / 风景文化 ${counts.scenics} / 邮件 ${counts.mails} / 退信 ${counts.returns}\n`
         + `愿望清单：${counts.wishes} 条 · 网点关联：${counts.offices} 条 · 成就状态：${achievementsText(counts.achievements)}\n\n`
-        + '快照只包含数据表，不含图片。请选择恢复方式：';
+        + imageSummary(tables) + '\n'
+        + '快照不含图片文件，恢复登记无法找回已删除或被覆盖的原图。请选择恢复方式：';
 
       const choice = await askRestoreMode(msg);
       if (!choice || choice === 'cancel') return;
       if (choice === 'replace') {
-        const ok = await Dialog.confirm('覆盖恢复会清空当前的各张表（含愿望清单、风景/文化日戳、网点关联与成就状态），确定继续？');
+        const ok = await Dialog.confirm('覆盖快照中存在的数据表及回收站，缺表保留本机数据。图片文件不会回滚。确定继续？');
         if (!ok) return;
-        await snapshotBeforeDestructive('before-restore-snapshot');
+        await protectRestore('before-restore-snapshot');
       }
 
-      const report = applyTables(tables, choice);
-      const lines = ['快照恢复完成。'];
-      if (report.records) {
-        lines.push(report.records.written != null
-          ? `日戳记录：整表写入 ${report.records.written} 条`
-          : `日戳记录：新增 ${report.records.added || 0}，更新 ${report.records.updated || 0}，跳过 ${report.records.skipped || 0}`);
-      }
+      const report = await restoreTables(tables, choice);
+      const lines = ['快照恢复完成，图片文件未变动。', ...tableReceipt(report)];
       lines.push('', '页面即将刷新以加载恢复后的数据。');
       await Dialog.alert(lines.join('\n'));
-      // P0-A：等数据库写队列落盘再刷新
-      try { if (window.PostmarkDB && PostmarkDB.flush) await PostmarkDB.flush(); } catch (e) { /* ignore */ }
       window.location.reload();
     } catch (e) {
       await Dialog.alert('恢复快照失败：' + e.message);
@@ -991,7 +844,6 @@
     const data = await fetchJson(API.imagesAll);
     state.images = {
       imagesDir: data.imagesDir || '',
-      legacyDir: data.legacyDir || '',
       files: Array.isArray(data.files) ? data.files : [],
     };
     state.refs = referencedSet();
@@ -1090,18 +942,6 @@
     const info = state.images || {};
     if (els.imageDir) {
       els.imageDir.textContent = info.imagesDir ? `当前图片目录：${info.imagesDir}` : '';
-    }
-    if (els.imageLegacy) {
-      const legacyFiles = (info.files || []).filter((f) => f.source === 'legacy');
-      if (info.legacyDir && legacyFiles.length > 0) {
-        const bytes = legacyFiles.reduce((s, f) => s + (Number(f.size) || 0), 0);
-        els.imageLegacy.hidden = false;
-        els.imageLegacy.textContent = `旧目录还有 ${legacyFiles.length} 张图片（${fmtBytes(bytes)}）：${info.legacyDir}`
-          + ' —— 可点右上角「迁移旧目录图片」搬到当前目录（记录里的相对路径不变）。';
-      } else {
-        els.imageLegacy.hidden = true;
-        els.imageLegacy.textContent = '';
-      }
     }
   }
 
@@ -1235,32 +1075,6 @@
       await refreshImages();
     } catch (e) {
       await Dialog.alert('删除失败：' + e.message);
-    }
-  }
-
-  async function migrateLegacyImages() {
-    const info = state.images || {};
-    const legacyFiles = (info.files || []).filter((f) => f.source === 'legacy');
-    if (legacyFiles.length === 0) {
-      await Dialog.alert('旧目录里没有需要迁移的图片。');
-      return;
-    }
-    const ok = await Dialog.confirm(
-      `把旧目录（output/images）里的 ${legacyFiles.length} 张图片搬到当前图片目录？\n\n`
-      + '相对路径保持不变，记录里的引用无需修改。新目录已有同名文件时会跳过。'
-    );
-    if (!ok) return;
-
-    try {
-      const res = await postJson(API.imagesMigrate, {});
-      await Dialog.alert(
-        `迁移完成：移动 ${res.moved || 0} 张，跳过 ${res.skipped || 0} 张`
-        + (res.failed ? `，失败 ${res.failed} 张` : '')
-        + '。'
-      );
-      await refreshImages();
-    } catch (e) {
-      await Dialog.alert('迁移失败：' + e.message);
     }
   }
 
@@ -1400,6 +1214,7 @@
     { key: 'returns', label: '国际退信' },
     { key: 'wishes', label: '愿望清单' },
     { key: 'offices', label: '网点关联' },
+    { key: 'images', label: '图片登记' },
   ];
 
   /** 回收站里一行的标题（各表字段不同） */
@@ -1408,6 +1223,7 @@
     if (key === 'meters') return r.printOffice || r.meterNo || '(未命名机戳)';
     if (key === 'scenics') return r.name || r.id || '(未命名日戳)';
     if (key === 'offices') return r.name || r.code || '(未命名网点)';
+    if (key === 'images') return r.name || r.relPath || r.id;
     if (key === 'mails') return r.mailNo || '(无号码邮件)';
     if (key === 'returns') return [r.countryZh, r.mailNo].filter(Boolean).join(' · ') || '(未命名退信)';
     if (key === 'wishes') return r.name || '(未命名愿望)';
@@ -1429,6 +1245,7 @@
       const kind = r.kind === 'culture' ? '文化' : (r.kind === 'scenic' ? '风景' : '');
       return [`编号 ${r.id || '—'}`, kind, loc].filter(Boolean).join(' · ');
     }
+    if (key === 'images') return [r.officeName, r.stampKind || r.kind, r.stopped ? '停用' : '', r.relPath].filter(Boolean).join(' · ');
     if (key === 'offices') {
       return [`机构号 ${r.code || '—'}`, loc].filter(Boolean).join(' · ');
     }
@@ -1520,6 +1337,13 @@
     const store = getStore(tableKey);
     if (!store || typeof store.restore !== 'function') return;
     let r = null;
+    if (tableKey === 'images') {
+      const row = store.getTrash().find(item => item.id === id);
+      if (row && store.getByRelPath(row.relPath).some(item => item.officeId === (row.officeId || ''))) {
+        await Dialog.alert('该图片已在此网点登记，原条目仍保留在回收站。');
+        return;
+      }
+    }
     try { r = store.restore(id); } catch (e) { r = null; }
     if (r === true) {
       renderTrash();
@@ -1571,12 +1395,9 @@
         images: $('maint-panel-images'),
         trash: $('maint-panel-trash'),
         health: $('maint-panel-health'),
+        inst: $('maint-panel-inst'),
       },
       summary: $('maint-summary'),
-      dbInfo: $('maint-db-info'),
-      migrationReport: $('maint-migration-report'),
-      btnMigrateLegacy: $('btn-migrate-legacy'),
-      legacyMigrationResult: $('maint-legacy-migration-result'),
       backupDir: $('maint-backup-dir'),
       backupList: $('maint-backup-list'),
       snapshotList: $('maint-snapshot-list'),
@@ -1590,11 +1411,9 @@
       restoreFile: $('f-backup-restore-file'),
       imageStats: $('maint-image-stats'),
       imageDir: $('maint-image-dir'),
-      imageLegacy: $('maint-image-legacy'),
       imageFilter: $('f-maint-image-filter'),
       imageSearch: $('f-maint-image-search'),
       btnImageRefresh: $('btn-maint-image-refresh'),
-      btnImageMigrate: $('btn-maint-image-migrate'),
       imageGrid: $('maint-image-grid'),
       imageEmpty: $('maint-image-empty'),
       imageMore: $('btn-maint-image-more'),
@@ -1615,8 +1434,14 @@
 
   function setTab(key) {
     const tab = els.panels[key] ? key : 'backup';
+    if (state.tab === 'inst' && tab !== 'inst') InstCheckPage.hide();
+    if (state.tab !== tab) $('maintenance-body').scrollTop = 0;
     state.tab = tab;
-    els.tabs.forEach((btn) => btn.classList.toggle('active', btn.dataset.maintTab === tab));
+    els.tabs.forEach((btn) => {
+      const selected = btn.dataset.maintTab === tab;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-selected', String(selected));
+    });
     Object.keys(els.panels).forEach((k) => {
       if (els.panels[k]) els.panels[k].hidden = k !== tab;
     });
@@ -1625,6 +1450,7 @@
     else if (tab === 'images') refreshImages();
     else if (tab === 'trash') renderTrash();
     else if (tab === 'health') renderHealth();
+    else if (tab === 'inst' && !InstCheckPage.isVisible()) InstCheckPage.show(state.recordScopes);
   }
 
   /** 数据体检交给独立模块渲染（js/data-health.js），这里只负责挂载点 */
@@ -1648,15 +1474,14 @@
     });
 
     $('btn-clear-cache')?.addEventListener('click', async () => {
-      if (!window.PostmarkDB?.isDb()) return Dialog.alert('正在使用旧版存储，请先完成数据库迁移。');
-      if (!await Dialog.confirm('下次完整退出并重启时清空缓存？地图、坐标、参考库缓存及临时文件会被删除，WebView 中的 localStorage 回退数据也会丢失。请先备份并确认迁移无误。数据库、图片、备份和导出不受影响。')) return;
+      if (!window.PostmarkDB?.isDb()) return Dialog.alert('当前使用本地回退存储，清空缓存会导致数据丢失，已停止操作。');
+      if (!await Dialog.confirm('下次完整退出并重启时清空缓存？地图、坐标、参考库缓存及临时文件会被删除，WebView 中的 localStorage 回退数据也会丢失。请先备份并核对数据。数据库、图片、备份和导出不受影响。')) return;
       try {
         await postJson('/api/cache/clear', {});
         await Dialog.alert('已安排在下次启动时清空缓存，请完整退出应用后重新打开。');
       } catch (e) { await Dialog.alert(e.message); }
     });
     if (els.btnBackupCreate) els.btnBackupCreate.addEventListener('click', createPackage);
-    if (els.btnMigrateLegacy) els.btnMigrateLegacy.addEventListener('click', runLegacyMigration);
     if (els.btnBackupSnapshot) els.btnBackupSnapshot.addEventListener('click', saveSnapshot);
 
     // 快照批量删除：全选只作用于当前列表里的快照，逐个勾选的状态存在 state.snapSelected
@@ -1705,7 +1530,6 @@
       });
     }
     if (els.btnImageRefresh) els.btnImageRefresh.addEventListener('click', refreshImages);
-    if (els.btnImageMigrate) els.btnImageMigrate.addEventListener('click', migrateLegacyImages);
 
     if (els.imageMore) {
       els.imageMore.addEventListener('click', () => {
@@ -1765,15 +1589,17 @@
   // ============================================================
   // 对外接口
   // ============================================================
-  function show() {
+  function show(recordScopes) {
     if (!els) init();
     if (!els || !els.page) return;
+    state.recordScopes = recordScopes;
     els.page.style.display = 'flex';
     setTab(state.tab || 'backup');
   }
 
   function hide() {
     if (!els || !els.page) return;
+    if (state.tab === 'inst') InstCheckPage.hide();
     closeAttach();
     closePreview();
     els.page.style.display = 'none';
@@ -1794,10 +1620,7 @@
   async function autoSnapshotOnStart() {
     try {
       const tables = gatherTables();
-      const counts = countsOf(tables);
-      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes
-        + counts.scenics + counts.offices;
-      if (total === 0) return null;
+      if (!hasData(tables)) return null;
 
       // 成就状态里的 lastEvalAt / lastBaseSig 每次评估都会变，不参与「数据没变」判定
       const sigTables = tables.achievements
@@ -1810,6 +1633,7 @@
         return null;
       }
 
+      await flushForBackup();
       const res = await postJson(API.backupSnapshot, { tables, reason: 'startup' });
       try {
         window.PostmarkDB.setPref(AUTOSNAPSHOT_META_KEY, JSON.stringify({ sig, at: Date.now(), name: res.name }));
@@ -1829,10 +1653,8 @@
   async function snapshotBeforeDestructive(reason) {
     try {
       const tables = gatherTables();
-      const counts = countsOf(tables);
-      const total = counts.records + counts.meters + counts.mails + counts.returns + counts.wishes
-        + counts.scenics + counts.offices;
-      if (total === 0) return { skipped: true };
+      if (!hasData(tables)) return { skipped: true };
+      await flushForBackup();
       return await postJson(API.backupSnapshot, { tables, reason: reason || 'before-destructive' });
     } catch (e) {
       console.warn('[Maintenance] 操作前快照失败:', e);

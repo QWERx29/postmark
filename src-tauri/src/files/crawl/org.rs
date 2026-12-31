@@ -72,7 +72,9 @@ async fn request(site: &Site, route: &str, body: Option<Value>) -> Result<Value>
 
 async fn offices(site: &Site, route: &str, payload: Value) -> Result<Value, Value> {
     let data = request(site, route, Some(payload)).await.map_err(|e| {
-        json!({"ok":false,"matched":false,"reason":"request-failed","message":e.to_string()})
+        let message = e.to_string();
+        let reason = if message.contains("HTTP 429") { "throttled" } else { "request-failed" };
+        json!({"ok":false,"matched":false,"reason":reason,"message":message})
     })?;
     if text(&data["retCode"]) == "-1" {
         let mut msg = text(&data["retMessage"]);
@@ -118,14 +120,19 @@ async fn by_name(site: &Site, input: &Value) -> Value {
     if n < 2 { return miss("name-too-short", "网点名称至少需要 2 个字"); }
     if province.is_empty() { return miss("no-province", "请先选择省份"); }
     let radius = number(&input["radius"], 0.);
-    let radius = if radius > 0. { radius.clamp(5000., 1000000.) } else { 200000. };
+    let radius = if radius > 0. { radius.clamp(5000., 1000000.) } else { 500000. };
     let key = json!([province,city,district,name,radius]).to_string();
-    if let Some(v) = cached(site, &key) { return v; }
+    // 核验工作台自行记录实际查询时间。强制重查不复用也不覆盖其它入口的会话缓存。
+    let fresh = input["fresh"] == true;
+    if !fresh {
+        if let Some(v) = cached(site, &key) { return v; }
+    }
+    let finish = |value| if fresh { value } else { remember(site, key, value) };
     let root = site.paths.root.clone();
     let region = (province.clone(), city.clone(), district.clone());
     let point = tokio::task::spawn_blocking(move || center(&root, &region.0, &region.1, &region.2)).await;
     let Ok(Some(point)) = point else {
-        return remember(site, key, miss("no-geo", "缺少该地区的中心点，无法定位查询范围"));
+        return finish(miss("no-geo", "缺少该地区的中心点，无法定位查询范围"));
     };
     let mut tried = Vec::new();
     let mut candidates = Vec::new();
@@ -138,6 +145,10 @@ async fn by_name(site: &Site, input: &Value) -> Value {
             Ok(data) => data,
             Err(mut e) => { e["tried"] = json!(tried); return e; }
         };
+        if fresh && !data["data"]["orgInfo"].is_array() {
+            return json!({"ok":false,"matched":false,"reason":"request-failed",
+                "message":"11185 未返回有效的网点列表","tried":tried});
+        }
         let rows = array(&data["data"]["orgInfo"]);
         let mut same: Vec<_> = rows.iter().filter(|r| normalize(&r["orgName"]) == name).collect();
         if same.is_empty() && core(&name).chars().count() >= 2 {
@@ -153,13 +164,14 @@ async fn by_name(site: &Site, input: &Value) -> Value {
             out["matched"] = json!(true);
             out["tried"] = json!(tried);
             out["candidates"] = json!([]);
-            return remember(site, key, out);
+            return finish(out);
         }
         if matches.len() > 1 {
             let mut out = miss("ambiguous", &format!("该地区有 {} 个名称相近的网点，请从候选里选", matches.len()));
             out["tried"] = json!(tried);
-            out["candidates"] = Value::Array(matches.into_iter().take(5).map(candidate).collect());
-            return remember(site, key, out);
+            let limit = if fresh { matches.len() } else { 5 };
+            out["candidates"] = Value::Array(matches.into_iter().take(limit).map(candidate).collect());
+            return finish(out);
         }
         candidates = same.into_iter().take(5).map(candidate).collect();
     }
@@ -168,7 +180,7 @@ async fn by_name(site: &Site, input: &Value) -> Value {
     } else { miss("region-mismatch", "找到同名网点，但不在所选省 / 市 / 县") };
     out["tried"] = json!(tried);
     out["candidates"] = Value::Array(candidates);
-    remember(site, key, out)
+    finish(out)
 }
 
 async fn by_code(site: &Site, input: &Value) -> Value {
@@ -177,7 +189,11 @@ async fn by_code(site: &Site, input: &Value) -> Value {
     let mut types: Vec<_> = array(&input["orgTypes"]).iter().map(text).filter(|s| !s.is_empty()).collect();
     if types.is_empty() { types = vec!["5".into(), "9".into()]; }
     let key = json!([code, types]).to_string();
-    if let Some(v) = cached(site, &key) { return v; }
+    let fresh = input["fresh"] == true;
+    if !fresh {
+        if let Some(v) = cached(site, &key) { return v; }
+    }
+    let mut candidates = Vec::new();
     for kind in types {
         let payload = json!({"distance":2000,"filters":["postmark"],"latitude":null,
             "longitude":null,"orgType":kind,"orgCode":code,"transPlace":""});
@@ -185,6 +201,20 @@ async fn by_code(site: &Site, input: &Value) -> Value {
             Ok(data) => data,
             Err(e) => return e,
         };
+        // 批量定位要看全同号的营业网点与主题邮局，不能把首个返回的点当作唯一匹配。
+        if fresh {
+            let Some(rows) = data["data"]["orgInfo"].as_array() else {
+                // 有一类查询异常就无法判定唯一性，也不能把异常缓存成「未找到」。
+                return json!({"ok":false,"matched":false,"reason":"request-failed",
+                    "message":"11185 未返回有效的网点列表，请稍后重试"});
+            };
+            for row in rows {
+                if normalize(&row["orgCode"]) != code { continue; }
+                let item = candidate(row);
+                if !candidates.contains(&item) { candidates.push(item); }
+            }
+            continue;
+        }
         let row = &data["data"]["orgInfo"][0];
         if row.is_object() {
             let mut out = result(row);
@@ -195,7 +225,17 @@ async fn by_code(site: &Site, input: &Value) -> Value {
             return remember(site, key, out);
         }
     }
-    remember(site, key, miss("not-found", "没有找到该机构号对应的网点"))
+    let mut out = miss("not-found", "没有找到该机构号对应的网点");
+    if !fresh { return remember(site, key, out); }
+    if candidates.len() == 1 {
+        out = candidates.remove(0);
+        out["ok"] = json!(true);
+        out["matched"] = json!(true);
+    } else if candidates.len() > 1 {
+        out = miss("ambiguous", "该机构号有多个网点候选，请核对名称和地址");
+        out["candidates"] = Value::Array(candidates);
+    }
+    out
 }
 
 async fn themes(site: &Site, input: &Value) -> Value {

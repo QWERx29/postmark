@@ -980,6 +980,7 @@
       const scenic = Array.isArray(rec.scenicNames) ? rec.scenicNames.join(' ') : '';
       const meter = [rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing]
         .filter(Boolean).join(' ');
+      const tags = Array.isArray(rec.tags) ? rec.tags.join(' ') : '';
       const dateText = d ? fmtDigitsDate(d) + ' ' + d : '';
 
       out.push({
@@ -991,6 +992,7 @@
           loc,
           rec.institutionCode ? `机构号 ${rec.institutionCode}` : '',
           rec.postalCode ? `邮编 ${rec.postalCode}` : '',
+          tags ? `标签 ${tags}` : '',
           d ? fmtDigitsDate(d) : '',
         ].filter(Boolean).join(' · '),
         meta: RECORD_STATUS_LABEL[rec.status || 'open'] || '',
@@ -1003,6 +1005,7 @@
           field('stamps', stamps, 1.7),
           field('scenic', scenic, 1.6),
           field('meter', meter, 1.4),
+          field('tags', tags, 2.2),
           field('notes', rec.notes, 1),
         ].filter(Boolean),
         years: dp.years,
@@ -1161,7 +1164,7 @@
           field('name', rec.name, 3),
           field('address', rec.address, 1.6),
           field('postal', rec.postalCode, 2.2),
-          field('content', rec.content, 1.2),
+          field('content', WishStore.requestText(rec), 1.2),
           field('notes', rec.notes, 1),
           field('loc', [rec.province, rec.city, rec.district].filter(Boolean).join(' '), 1.6),
           field('date', [rec.sendDate, rec.replyDate, digits(rec.sendDate), digits(rec.replyDate)]
@@ -1551,7 +1554,7 @@
     if (!fieldKey || (fieldKey !== 'notes' && fieldKey !== 'content')) return '';
     const text = fieldKey === 'notes'
       ? (entry.rec && entry.rec.notes)
-      : (entry.rec && entry.rec.content);
+      : (entry.type === 'wish' ? WishStore.requestText(entry.rec) : entry.rec && entry.rec.content);
     if (!text) return '';
 
     const hay = norm(entry.title + ' ' + (entry.subtitle || ''));

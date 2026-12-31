@@ -28,6 +28,20 @@ const PostalPage = (function () {
   let cursor = 0;
   let pollErrors = 0;
 
+  // ---- 高级筛选状态（收集状态 / 关键字搜索范围）----
+  const SCOPE_KEYS = ['name', 'address', 'code', 'postalCode', 'jurisdiction'];
+  const SCOPE_INPUT_IDS = {
+    name: 'pf-scope-name',
+    address: 'pf-scope-address',
+    code: 'pf-scope-code',
+    postalCode: 'pf-scope-postal',
+    jurisdiction: 'pf-scope-jurisdiction',
+  };
+  let filterState = {
+    collected: '',
+    scope: { name: true, address: true, code: true, postalCode: true, jurisdiction: true },
+  };
+
   function esc(s) {
     const d = document.createElement('div');
     d.textContent = s == null ? '' : String(s);
@@ -73,9 +87,16 @@ const PostalPage = (function () {
     const region = regionSel.value;
     const type = typeSel.value;
     const keyword = input.value.trim();
-    // 选了地区就展示该地区全部（台湾 1648 条也能一次看完）；未选地区时限制 500 条
-    const limit = region ? Number.MAX_SAFE_INTEGER : SEARCH_LIMIT;
-    const results = PostalStore.search({ region, type, keyword, limit });
+    const collectedOn = filterState.collected === 'yes' || filterState.collected === 'no';
+    // 选了地区就展示该地区全部（台湾 1648 条也能一次看完）；未选地区时限制 500 条。
+    // 收集状态筛选生效时先取全量再过滤，避免显示上限在过滤前把结果截断
+    const limit = (region || collectedOn) ? Number.MAX_SAFE_INTEGER : SEARCH_LIMIT;
+    let results = PostalStore.search({ region, type, keyword, limit, scope: filterState.scope });
+    if (collectedOn) {
+      const want = filterState.collected === 'yes';
+      results = results.filter((r) => collected(r) === want);
+      if (!region && results.length > SEARCH_LIMIT) results = results.slice(0, SEARCH_LIMIT);
+    }
     const stats = PostalStore.getStats();
     const totalNote = `共 ${stats.total} 条（香港 ${stats.hk} / 澳门 ${stats.mo} / ` +
       `台湾 ${stats.tw}：邮局 ${stats.twPost} + 代办所 ${stats.twAgency}）`;
@@ -130,6 +151,94 @@ const PostalPage = (function () {
       const metaEl = $('postal-search-meta');
       if (metaEl) metaEl.textContent = '港澳台数据载入失败：' + (e.message || e);
     });
+  }
+
+  // ============================================================
+  // 高级筛选（收集状态 / 关键字搜索范围）
+  // ============================================================
+
+  function scopeIsDefault() {
+    return SCOPE_KEYS.every((k) => filterState.scope[k]);
+  }
+
+  /** 生效的高级筛选数（角标用）：收集状态算 1 项；范围非默认全勾选算 1 项 */
+  function advancedFilterCount() {
+    let n = 0;
+    if (filterState.collected) n++;
+    if (!scopeIsDefault()) n++;
+    return n;
+  }
+
+  function renderFilterUI() {
+    const badge = $('postal-filter-badge');
+    const advBtn = $('postal-search-advanced');
+    const clearBtn = $('postal-filter-clear');
+    const n = advancedFilterCount();
+    if (badge) {
+      badge.hidden = n === 0;
+      badge.textContent = String(n);
+      badge.title = `已启用 ${n} 项高级筛选`;
+    }
+    if (advBtn) advBtn.classList.toggle('is-active', n > 0);
+    if (clearBtn) clearBtn.hidden = n === 0;
+  }
+
+  function syncFilterForm() {
+    const collectedSel = $('pf-collected');
+    if (collectedSel) collectedSel.value = filterState.collected || '';
+    SCOPE_KEYS.forEach((k) => {
+      const cb = $(SCOPE_INPUT_IDS[k]);
+      if (cb) cb.checked = Boolean(filterState.scope[k]);
+    });
+  }
+
+  function openFilter() {
+    const overlay = $('postal-filter-overlay');
+    if (!overlay) return;
+    syncFilterForm();
+    overlay.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+
+  /** 返回弹窗当时是否打开（供全局 Esc 链与页面切换使用） */
+  function closeFilter() {
+    const overlay = $('postal-filter-overlay');
+    if (!overlay) return false;
+    const wasOpen = overlay.classList.contains('active');
+    overlay.classList.remove('active');
+    document.body.style.overflow = '';
+    return wasOpen;
+  }
+
+  /** 把弹窗表单恢复到默认值（不立即生效，点「应用筛选」后才生效） */
+  function resetFilterForm() {
+    const collectedSel = $('pf-collected');
+    if (collectedSel) collectedSel.value = '';
+    SCOPE_KEYS.forEach((k) => {
+      const cb = $(SCOPE_INPUT_IDS[k]);
+      if (cb) cb.checked = true;
+    });
+  }
+
+  function applyFilter() {
+    const collectedSel = $('pf-collected');
+    filterState.collected = collectedSel ? collectedSel.value : '';
+    SCOPE_KEYS.forEach((k) => {
+      const cb = $(SCOPE_INPUT_IDS[k]);
+      filterState.scope[k] = Boolean(cb && cb.checked);
+    });
+    closeFilter();
+    renderFilterUI();
+    runSearch();
+  }
+
+  /** 一键清除高级筛选（工具栏的地区 / 类型 / 关键字不受影响） */
+  function clearFilter() {
+    filterState.collected = '';
+    SCOPE_KEYS.forEach((k) => { filterState.scope[k] = true; });
+    syncFilterForm();
+    renderFilterUI();
+    runSearch();
   }
 
   // ============================================================
@@ -446,6 +555,25 @@ const PostalPage = (function () {
         runSearch();
       });
     }
+    const advBtn = $('postal-search-advanced');
+    if (advBtn) advBtn.addEventListener('click', openFilter);
+    const filterClearBtn = $('postal-filter-clear');
+    if (filterClearBtn) filterClearBtn.addEventListener('click', clearFilter);
+    const filterOverlay = $('postal-filter-overlay');
+    const pfClose = $('pf-close');
+    const pfCancel = $('pf-cancel');
+    const pfReset = $('pf-reset');
+    const pfApply = $('pf-apply');
+    if (pfClose) pfClose.addEventListener('click', closeFilter);
+    if (pfCancel) pfCancel.addEventListener('click', closeFilter);
+    if (pfReset) pfReset.addEventListener('click', resetFilterForm);
+    if (pfApply) pfApply.addEventListener('click', applyFilter);
+    if (filterOverlay) {
+      filterOverlay.addEventListener('click', (e) => {
+        if (e.target === filterOverlay) closeFilter();
+      });
+    }
+    renderFilterUI();
     if (bodyEl) {
       bodyEl.addEventListener('click', (e) => {
         const btn = e.target.closest('.po-name-btn');
@@ -473,6 +601,8 @@ const PostalPage = (function () {
     // 抓取作业的状态轮询在后台继续；离开页面不中断，
     // 以便作业完成后仍能刷新查询数据与首页总数。
     suspend: () => {},
+    // 供 app.js 的全局 Esc 链与页面切换收起高级筛选弹窗
+    closeFilter,
   };
 
 })();

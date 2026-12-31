@@ -16,7 +16,7 @@
  * 参考库只取 POST 当前库：SPB 与历史归档的名称口径不同，混进来会把同一个
  * 网点列两遍，也与「已收集」的匹配口径对不上。
  *
- * 依赖: PODatabase、PostalStore、RecordStore、OrgCode、IdbKV
+ * 依赖: PODatabase、PostalStore、PostmarkData、RecordStore、OrgCode、IdbKV
  */
 
 const OfficeRefs = (function () {
@@ -30,6 +30,8 @@ const OfficeRefs = (function () {
   const LOOKUP_LIMIT = 300;
   /** 并发查询数（11185 接口对并发敏感，4 路比较稳） */
   const CONCURRENCY = 4;
+  /** 网点分布按区县全量匹配，查询半径取服务端上限（1000 km），等同不受半径限制 */
+  const LOOKUP_RADIUS = 1000000;
   /** 连续这么多条都请求失败，就当作接口不可用，停止自动匹配 */
   const ERROR_STREAK_LIMIT = 4;
 
@@ -99,17 +101,15 @@ const OfficeRefs = (function () {
     return [clean(row.province), clean(row.district), normName(row.name)].join(SEP);
   }
 
-  /** 一条日戳记录对应的匹配键（严格 + 宽松 + 港澳台宽松） */
+  /** 先按省、区县、名称建索引，邮编留给同名候选核对。 */
   function recordMatchKeys(record) {
     if (!record) return [];
     const row = {
       province: record.province,
       district: record.district,
       name: record.postOffice,
-      postalCode: record.postalCode,
     };
     return [
-      matchKey(row),
       looseKey(row),
       matchKey({ province: record.province, name: record.postOffice, regionOffice: true }),
     ];
@@ -195,7 +195,7 @@ const OfficeRefs = (function () {
   // 参考库网点清单
   // ============================================================
   /**
-   * 某区县内参考库里的 POST 网点（当前库，不含历史归档与「（撤销）」括注行；暂停类括注视为正常网点）。
+   * 指定省、市或区县的 POST 网点（当前库，不含历史归档与「（撤销）」括注行，保留暂停网点）。
    * @param {{province:string, city?:string, district?:string}} scope
    * @returns {Array<object>}
    */
@@ -222,8 +222,9 @@ const OfficeRefs = (function () {
           province,
           city,
           district,
+          source: 'post',
           includeHistory: false,
-          limit: 2000,
+          limit: Number.MAX_SAFE_INTEGER,
         }).forEach(push);
       } catch (e) { /* 参考库不可用时只靠 PostalStore */ }
     }
@@ -243,15 +244,25 @@ const OfficeRefs = (function () {
     return out;
   }
 
-  /** 已收集记录对应的匹配键集合（假邮局不在参考库，不参与） */
-  function collectedKeySet() {
-    const set = new Set();
-    if (typeof RecordStore === 'undefined') return set;
-    RecordStore.getAll().forEach((record) => {
+  /** 地图与查缺共用一份判定。保留命中的记录，供查缺追溯依据。 */
+  function collectedIndex(records = typeof RecordStore === 'undefined' ? [] : RecordStore.getAll()) {
+    const index = new Map();
+    records.forEach((record) => {
       if (!record || record.status === 'fake') return;
-      recordMatchKeys(record).forEach((key) => { if (key) set.add(key); });
+      recordMatchKeys(record).forEach((key) => {
+        if (!index.has(key)) index.set(key, []);
+        index.get(key).push(record);
+      });
     });
-    return set;
+    function find(po) {
+      const matches = index.get(looseKey(po)) || [];
+      if (po.regionOffice || !po.city || !matches.length) return matches;
+      // 同省多个城市可能都有「城区」或空区县。容忍邮编变更时，不能把异市同名局也算进来。
+      const city = PostmarkData.normalizeMunicipalityCity(po.province, po.city);
+      return matches.filter(r => !r.city || PostmarkData.normalizeMunicipalityCity(r.province, r.city) === city
+        || (po.postalCode && r.postalCode === po.postalCode));
+    }
+    return { find };
   }
 
   // ============================================================
@@ -282,6 +293,7 @@ const OfficeRefs = (function () {
           district: clean(row.district),
           // 查 11185 前剥掉状态括注：11185 里的网点名没有「（暂停）」，用原始名反而更难匹配上
           name: normName(row.name),
+          radius: LOOKUP_RADIUS,
         });
       } catch (e) {
         res = { ok: false, matched: false, reason: 'request-failed', message: e && e.message };
@@ -299,7 +311,8 @@ const OfficeRefs = (function () {
    * 列出某区县内参考库网点，并尽量补齐坐标。
    *
    * @param {{province:string, city?:string, district?:string}} scope
-   * @param {{onProgress?:function, shouldAbort?:function}} [opts]
+   * @param {{onProgress?:function, shouldAbort?:function, office?:object}} [opts]
+   *   office：从查缺清单定位时只查询这个网点，不触发整个区县的请求
    *   onProgress(done, total)：自动匹配进度；shouldAbort() 返回 true 时尽快停止
    * @returns {Promise<{
    *   total:number, collected:number, located:Array<{po:object, latitude:number, longitude:number, source:string}>,
@@ -317,7 +330,7 @@ const OfficeRefs = (function () {
     }
     const options = opts || {};
 
-    const list = referenceOffices(scope);
+    const list = options.office ? [options.office] : referenceOffices(scope);
     const result = {
       total: list.length,
       collected: 0,
@@ -329,11 +342,11 @@ const OfficeRefs = (function () {
     };
     if (list.length === 0) return result;
 
-    const collectedKeys = collectedKeySet();
+    const collected = collectedIndex();
     const todo = [];
 
     list.forEach((po) => {
-      if (collectedKeys.has(matchKey(po)) || collectedKeys.has(looseKey(po))) {
+      if (collected.find(po).length) {
         result.collected++;
         return;
       }
@@ -441,6 +454,7 @@ const OfficeRefs = (function () {
     ready,
     resolve,
     referenceOffices,
+    collectedIndex,
     matchKey,
     getCoords,
     setCoords,

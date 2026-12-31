@@ -77,5 +77,5 @@ const CoordDatum = (function () {
     return [wgsLng, wgsLat];
   }
 
-  return { gcj02ToWgs84, wgs84ToGcj02 };
+  return { gcj02ToWgs84, wgs84ToGcj02, outOfChina };
 })();

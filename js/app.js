@@ -592,7 +592,22 @@
   const rfHasPhotos = $('rf-has-photos');
   const rfHasMeter = $('rf-has-meter');
   const rfHasScenic = $('rf-has-scenic');
+  const pendingInst = $('records-pending-inst');
   const rfGroup = $('rf-group');
+  const btnRecordsTags = $('btn-records-tags');
+  const rfTags = $('rf-tags');
+  const rfTagMode = $('rf-tag-mode');
+  const rfDateMode = $('rf-date-mode');
+  const rfSchemeName = $('rf-scheme-name');
+  const rfSchemeSave = $('rf-scheme-save');
+  const rfSchemeList = $('rf-scheme-list');
+  const schemeRenameOverlay = $('scheme-rename-overlay');
+  const schemeRenameInput = $('scheme-rename-input');
+  const schemeRenameClose = $('scheme-rename-close');
+  const schemeRenameCancel = $('scheme-rename-cancel');
+  const schemeRenameOk = $('scheme-rename-ok');
+  const tagManagerOverlay = $('tag-manager-overlay');
+  const tagManagerList = $('tag-manager-list');
   /** 「全部记录」每页条数（分页展示，不再累加） */
   const RECORDS_PAGE_SIZE = 20;
   let recordsPageNo = 1;
@@ -617,6 +632,15 @@
     hasPhotos: false,
     hasMeter: false,
     hasScenic: false,
+    /** 已选标签（全部需在记录 tags 中；空数组表示不按标签筛选） */
+    tags: [],
+    /** 多个标签同时选中时的匹配方式：any 任一 | all 全部 */
+    tagMode: 'any',
+    /**
+     * 日期范围方式：fixed 固定日期（用 dateFrom / dateTo）
+     * 或 thisYear / lastYear / last30Days（套用或筛选时按当天重新计算）。
+     */
+    dateMode: 'fixed',
     /**
      * 列表汇总视图：'' | province | city | district。
      * 只改变列表怎么渲染，不参与记录过滤；概览卡的「覆盖省级 / 地级 / 县级」用它下钻。
@@ -653,6 +677,26 @@
     if (!title) return '';
     return `<span class="rec-status-tag is-${key}" title="${escAttr(title)}">${RECORD_STATUS_LABEL[key]}</span>`;
   }
+  /** 列表里邮局名称后的标签小字（最多显示 3 个，其余用 +N 概括，悬停看全） */
+  function recordTagsHtml(rec) {
+    const tags = RecordStore.getTags(rec);
+    if (tags.length === 0) return '';
+    const shown = tags.slice(0, 3);
+    const more = tags.length - shown.length;
+    const full = escAttr(tags.join('、'));
+    return `<span class="rec-tags" title="标签：${full}">` + shown.map((t) => (
+      `<span class="rec-tag">${escHtml(t)}</span>`
+    )).join('') + (more > 0 ? `<span class="rec-tag">+${more}</span>` : '') + '</span>';
+  }
+  /** 把逗号 / 顿号 / 分号 / 换行分隔的标签文本拆成去重后的数组（与录入表单同一套分隔符） */
+  function splitTagNames(raw) {
+    const out = [];
+    String(raw == null ? '' : raw).split(/[,，、;；\n]+/).forEach((part) => {
+      const name = part.trim();
+      if (name && !out.includes(name)) out.push(name);
+    });
+    return out;
+  }
   const batchOverlay = $('batch-overlay');
   const batchCountLabel = $('batch-count-label');
 
@@ -668,6 +712,7 @@
     notes: '备注',
     status: '邮局类型/状态',
     institutionCode: '机构号',
+    tags: '标签',
   };
   function cacheBatchDoms() {
     bf.province   = $('bf-province');
@@ -679,6 +724,8 @@
     bf.notes      = $('bf-notes');
     bf.status     = $('bf-status');
     bf.institutionCode = $('bf-institutionCode');
+    bf.tags       = $('bf-tags');
+    bf.tagsMode   = $('bf-tags-mode');
   }
 
   function showRecordsPage() {
@@ -811,6 +858,37 @@
     return String(value == null ? '' : value).replace(/\D/g, '').slice(0, 8);
   }
 
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  /**
+   * 把高级筛选里的日期方式解析成具体的 YYYYMMDD 起止值。
+   * fixed 用界面上的 dateFrom / dateTo；相对方式（今年 / 去年 / 最近 30 天）按
+   * 当前日期实时计算，这样保存的常用方案下次套用时就是新的范围。
+   */
+  function resolveAdvancedDateRange() {
+    const mode = advancedFilter.dateMode || 'fixed';
+    const now = new Date();
+    if (mode === 'thisYear') {
+      return { from: `${now.getFullYear()}0101`, to: `${now.getFullYear()}1231` };
+    }
+    if (mode === 'lastYear') {
+      const y = now.getFullYear() - 1;
+      return { from: `${y}0101`, to: `${y}1231` };
+    }
+    if (mode === 'last30Days') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+      const from = `${start.getFullYear()}${pad2(start.getMonth() + 1)}${pad2(start.getDate())}`;
+      const to = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+      return { from, to };
+    }
+    return {
+      from: dateInputToDigits(advancedFilter.dateFrom),
+      to: dateInputToDigits(advancedFilter.dateTo),
+    };
+  }
+
   /** 搜索范围：邮局 / 机构号 / 邮编 / 省市区 / 备注 / 戳号材质 / 风景戳 / 邮资机 / 状态 */
   function recordHaystack(rec) {
     const stamps = (typeof RecordStore !== 'undefined' && typeof RecordStore.formatStamps === 'function')
@@ -823,23 +901,28 @@
       Array.isArray(rec.scenicNames) ? rec.scenicNames.join(' ') : '',
       rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing,
       RECORD_STATUS_LABEL[rec.status] || '',
+      Array.isArray(rec.tags) ? rec.tags.join(' ') : '',
     ].map((v) => String(v == null ? '' : v)).join(' ').toLowerCase();
   }
 
   function advancedFilterCount() {
     let n = 0;
     if (advancedFilter.status) n++;
-    if (advancedFilter.dateFrom) n++;
-    if (advancedFilter.dateTo) n++;
+    if (advancedFilter.dateMode && advancedFilter.dateMode !== 'fixed') n++;
+    else {
+      if (advancedFilter.dateFrom) n++;
+      if (advancedFilter.dateTo) n++;
+    }
     if (advancedFilter.hasPhotos) n++;
     if (advancedFilter.hasMeter) n++;
     if (advancedFilter.hasScenic) n++;
+    if (advancedFilter.tags.length > 0) n++;
     return n;
   }
 
   function hasAnyRecordFilter() {
     return Boolean(
-      filterProvince || filterCity || filterDistrict
+      filterProvince || filterCity || filterDistrict || pendingInst.checked
       || String(recordsSearch.value || '').trim()
       || advancedFilterCount() > 0
       // 汇总视图也算「当前视图不是默认状态」，让「清除筛选」能一键回到明细列表
@@ -902,8 +985,9 @@
 
   function filterRecords(all, filter) {
     const term = String(filter == null ? '' : filter).trim().toLowerCase();
-    const from = dateInputToDigits(advancedFilter.dateFrom);
-    const to = dateInputToDigits(advancedFilter.dateTo);
+    const range = resolveAdvancedDateRange();
+    const from = range.from;
+    const to = range.to;
 
     return all.filter(r => {
       // 文本搜索（范围见 recordHaystack；字段缺失按空串处理）
@@ -913,12 +997,20 @@
       if (filterCity && r.city !== filterCity) return false;
       if (filterDistrict && r.district !== filterDistrict) return false;
       // 高级筛选
+      if (pendingInst.checked && !RecordStore.needsInstCheck(r)) return false;
       if (advancedFilter.status && (r.status || 'open') !== advancedFilter.status) return false;
       if (advancedFilter.hasPhotos && !(Array.isArray(r.photos) && r.photos.some(Boolean))) return false;
       if (advancedFilter.hasMeter && !r.hasPostageMeter) return false;
       if (advancedFilter.hasScenic
         && !r.hasScenicPostmark
         && !(Array.isArray(r.scenicNames) && r.scenicNames.some(Boolean))) return false;
+      if (advancedFilter.tags.length > 0) {
+        const recTags = RecordStore.getTags(r);
+        const matched = advancedFilter.tagMode === 'all'
+          ? advancedFilter.tags.every((t) => recTags.includes(t))
+          : advancedFilter.tags.some((t) => recTags.includes(t));
+        if (!matched) return false;
+      }
       if (from || to) {
         const d = recordDateDigits(r).slice(0, 8);
         if (!d) return false;
@@ -1119,11 +1211,11 @@
     recordsTbody.innerHTML = visible.map(r => `
       <tr class="rec-row">
         <td style="width:32px;"><input type="checkbox" class="rec-select" data-id="${r.id}"${selectedIds.has(r.id) ? ' checked' : ''}></td>
-        <td style="width:110px;font-family:monospace;font-size:11px;">${escHtml(r.institutionCode || '')}</td>
+        <td style="width:110px;font-family:monospace;font-size:11px;">${escHtml(r.institutionCode || '')}${RecordStore.needsInstCheck(r) ? '<span class="rec-status-tag is-pending">待核</span>' : ''}</td>
         <td style="width:150px;">${escHtml(r.province)}</td>
         <td style="width:150px;">${escHtml(r.city)}</td>
         <td style="width:150px;">${escHtml(r.district || '')}</td>
-        <td>${escHtml(r.postOffice)}${recordStatusTag(r.status)}</td>
+        <td>${escHtml(r.postOffice)}${recordStatusTag(r.status)}${recordTagsHtml(r)}</td>
         <td style="width:140px;">${fmtCancelDate(r.cancelDate)}</td>
         <td style="width:140px;">${escHtml(RecordStore.formatStampNumbers(r)) || '-'}</td>
         <td style="width:100px;" class="rec-actions">
@@ -1307,6 +1399,8 @@
     });
     bf.status.value = '';
     bf.institutionCode.value = '';
+    bf.tags.value = '';
+    bf.tagsMode.value = 'add';
 
     // 重置所有 toggle
     document.querySelectorAll('.batch-field-toggle').forEach(cb => {
@@ -1331,6 +1425,8 @@
     bf.notes.disabled = disabled;
     bf.status.disabled = disabled;
     bf.institutionCode.disabled = disabled;
+    bf.tags.disabled = disabled;
+    bf.tagsMode.disabled = disabled;
   }
 
   function handleBatchToggle() {
@@ -1351,6 +1447,10 @@
         }
         if (field === 'city' && !cb.checked) {
           resetBatchDistrict();
+        }
+        // 标签：启用 / 禁用输入框时，操作方式下拉框一起跟随
+        if (field === 'tags' && bf.tagsMode) {
+          bf.tagsMode.disabled = !cb.checked;
         }
       });
     });
@@ -1420,8 +1520,18 @@
 
     // 收集修改字段
     const updates = {};
+    /** 标签批量操作：{ mode: 'add'|'remove', names: string[] }；为空表示不改标签 */
+    let batchTagOp = null;
     document.querySelectorAll('.batch-field-toggle:checked').forEach(cb => {
       const field = cb.dataset.field;
+      if (field === 'tags') {
+        const raw = String(bf.tags.value || '');
+        const names = splitTagNames(raw);
+        if (names.length > 0) {
+          batchTagOp = { mode: bf.tagsMode.value === 'remove' ? 'remove' : 'add', names };
+        }
+        return;
+      }
       const el = $(`bf-${field}`);
       if (!el) return;
       const val = el.value.trim();
@@ -1432,7 +1542,7 @@
       }
     });
 
-    if (Object.keys(updates).length === 0) {
+    if (Object.keys(updates).length === 0 && !batchTagOp) {
       await Dialog.alert('请勾选要修改的字段并填写新值');
       return;
     }
@@ -1443,10 +1553,15 @@
       return;
     }
 
-    if (!(await Dialog.confirm(`确定将更新 ${ids.length} 条记录的以下字段：\n${Object.keys(updates).map(k => BATCH_FIELD_LABEL[k] || k).join('、')}？`))) return;
+    const changedLabels = Object.keys(updates).map(k => BATCH_FIELD_LABEL[k] || k);
+    if (batchTagOp) {
+      changedLabels.push(`标签（${batchTagOp.mode === 'remove' ? '移除' : '添加'}：${batchTagOp.names.join('、')}）`);
+    }
+    if (!(await Dialog.confirm(`确定将更新 ${ids.length} 条记录的以下字段：\n${changedLabels.join('、')}？`))) return;
 
     ids.forEach(id => {
       const rec = RecordStore.getById(id);
+      if (!rec) return;
       const patch = { ...updates };
       // 手工指定的机构号视为已核实：清掉兜底码留下的「待核」标记
       if (patch.institutionCode != null) patch.instCodePending = undefined;
@@ -1459,6 +1574,18 @@
           ? stamps.map(s => ({ ...s, material }))
           : [{ number: '', material }];
       }
+      if (batchTagOp) {
+        const current = RecordStore.getTags(rec);
+        if (batchTagOp.mode === 'remove') {
+          patch.tags = current.filter(t => !batchTagOp.names.includes(t));
+        } else {
+          const next = current.slice();
+          batchTagOp.names.forEach(name => {
+            if (!next.includes(name)) next.push(name);
+          });
+          patch.tags = next;
+        }
+      }
       RecordStore.update(id, patch);
     });
     closeBatchModal();
@@ -1470,6 +1597,7 @@
   // 记录列表页面开关
   $('btn-show-records').addEventListener('click', showRecordsPage);
   $('btn-records-back').addEventListener('click', hideRecordsPage);
+  pendingInst.addEventListener('change', () => renderRecordsTable(recordsSearch.value.trim(), { reset: true }));
 
   // ============================================================
   // 工具箱页面（首页 + 每页一个工具）
@@ -1588,6 +1716,8 @@
     poSearchPage.style.display = 'none';
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
+    // 高级筛选是 fixed 遮罩，离开页面必须收起，否则会锁住滚动并挡住界面
+    if (window.Tools && typeof window.Tools.closePOSearchFilter === 'function') window.Tools.closePOSearchFilter();
     setActiveNav('overview');
   }
 
@@ -1665,6 +1795,8 @@
     postalSearchPage.style.display = 'none';
     $('main-container').style.display = '';
     $('btn-add-record-fab').style.display = '';
+    // 高级筛选是 fixed 遮罩，离开页面必须收起，否则会锁住滚动并挡住界面
+    if (typeof PostalPage !== 'undefined' && typeof PostalPage.closeFilter === 'function') PostalPage.closeFilter();
     setActiveNav('overview');
   }
 
@@ -1869,7 +2001,8 @@
   // ============================================================
   // 网点分布页面（独立地图，看网点分布 / 补坐标）
   // ============================================================
-  function showOfficeMapPage() {
+  let returnFromOfficeMap = null;
+  function showOfficeMapPage(target) {
     if (tripPageOpen) hideTripPage();
     officeMapPageOpen = true;
     if (wishlistPageOpen) hideWishlistPage();
@@ -1888,11 +2021,13 @@
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     officeMapPage.style.display = 'flex';
-    if (typeof OfficeMapPage !== 'undefined') OfficeMapPage.show();
+    returnFromOfficeMap = target?.onReturn || null;
+    if (typeof OfficeMapPage !== 'undefined') OfficeMapPage.show(target?.po);
     setActiveNav('office-map');
   }
 
   function hideOfficeMapPage() {
+    returnFromOfficeMap = null;
     officeMapPageOpen = false;
     officeMapPage.style.display = 'none';
     $('main-container').style.display = '';
@@ -1901,8 +2036,18 @@
     setActiveNav('overview');
   }
 
-  $('btn-show-office-map').addEventListener('click', showOfficeMapPage);
-  $('btn-office-map-back').addEventListener('click', hideOfficeMapPage);
+  function backFromOfficeMap() {
+    const resume = returnFromOfficeMap;
+    hideOfficeMapPage();
+    if (resume) {
+      showWishlistPage();
+      resume();
+    }
+  }
+
+  window.addEventListener('postmark-locate-office', e => showOfficeMapPage(e.detail));
+  $('btn-show-office-map').addEventListener('click', () => showOfficeMapPage());
+  $('btn-office-map-back').addEventListener('click', backFromOfficeMap);
 
   // ============================================================
   // 行程规划页面
@@ -1963,7 +2108,9 @@
     $('main-container').style.display = 'none';
     $('btn-add-record-fab').style.display = 'none';
     maintenancePage.style.display = 'flex';
-    if (typeof MaintenancePage !== 'undefined') MaintenancePage.show();
+    if (typeof MaintenancePage !== 'undefined') {
+      MaintenancePage.show({ selected: getSelectedIds, filtered: currentRecordIdList });
+    }
     setActiveNav('maintenance');
   }
 
@@ -2034,9 +2181,12 @@
      * @param {boolean} [opts.hasPhotos]
      * @param {boolean} [opts.hasMeter]
      * @param {boolean} [opts.hasScenic]
+     * @param {boolean} [opts.pendingInst]
      * @param {string} [opts.dateFrom]  YYYY-MM-DD 或 YYYYMMDD
      * @param {string} [opts.dateTo]
      * @param {string} [opts.group]     汇总视图：province / city / district（不分组留空）
+     * @param {string[]} [opts.tags]    标签筛选（空数组表示不按标签筛选）
+     * @param {string} [opts.tagMode]   多标签匹配方式：any（默认，任一）| all（全部）
      */
     showRecords(opts) {
       const o = opts || {};
@@ -2047,9 +2197,14 @@
       advancedFilter.status = o.status || '';
       advancedFilter.dateFrom = o.dateFrom || '';
       advancedFilter.dateTo = o.dateTo || '';
+      advancedFilter.dateMode = o.dateMode === 'thisYear' || o.dateMode === 'lastYear' || o.dateMode === 'last30Days'
+        ? o.dateMode : 'fixed';
       advancedFilter.hasPhotos = Boolean(o.hasPhotos);
       advancedFilter.hasMeter = Boolean(o.hasMeter);
       advancedFilter.hasScenic = Boolean(o.hasScenic);
+      advancedFilter.tags = Array.isArray(o.tags) ? o.tags.slice() : [];
+      advancedFilter.tagMode = o.tagMode === 'all' ? 'all' : 'any';
+      pendingInst.checked = Boolean(o.pendingInst);
 
       // 成就 / 关于是覆盖层，不参与页面互斥，这里手动收起
       hideAchievementsPage();
@@ -2392,15 +2547,51 @@
   }
 
   // ---- 高级筛选 ----
+  /** 渲染高级筛选里的标签勾选列表；当前已选但已不存在的标签不显示 */
+  function renderRfTagList() {
+    if (!rfTags) return;
+    const all = RecordStore.listTagCounts();
+    const selected = new Set(advancedFilter.tags);
+    if (all.length === 0) {
+      rfTags.innerHTML = '<span class="tag-filter-empty">还没有任何标签，先在记录里添加标签</span>';
+      return;
+    }
+    rfTags.innerHTML = all.map((item) => {
+      const checked = selected.has(item.name);
+      return `<label class="tag-filter-option${checked ? ' is-checked' : ''}">`
+        + `<input type="checkbox" value="${escAttr(item.name)}"${checked ? ' checked' : ''}>`
+        + `<span>${escHtml(item.name)}</span>`
+        + `<span class="tag-filter-count">${item.count}</span>`
+        + '</label>';
+    }).join('');
+    rfTags.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const label = cb.closest('.tag-filter-option');
+        if (label) label.classList.toggle('is-checked', cb.checked);
+      });
+    });
+  }
+
+  function readRfSelectedTags() {
+    if (!rfTags) return [];
+    return Array.from(rfTags.querySelectorAll('input[type="checkbox"]:checked')).map((cb) => cb.value);
+  }
+
   function openAdvancedFilter() {
     if (!recordsFilterOverlay) return;
     if (rfStatus) rfStatus.value = advancedFilter.status || '';
     if (rfDateFrom) rfDateFrom.value = advancedFilter.dateFrom || '';
     if (rfDateTo) rfDateTo.value = advancedFilter.dateTo || '';
+    if (rfDateMode) rfDateMode.value = advancedFilter.dateMode || 'fixed';
+    syncRfDateModeFields();
     if (rfHasPhotos) rfHasPhotos.checked = advancedFilter.hasPhotos;
     if (rfHasMeter) rfHasMeter.checked = advancedFilter.hasMeter;
     if (rfHasScenic) rfHasScenic.checked = advancedFilter.hasScenic;
     if (rfGroup) rfGroup.value = advancedFilter.group || '';
+    if (rfTagMode) rfTagMode.value = advancedFilter.tagMode === 'all' ? 'all' : 'any';
+    if (rfSchemeName) rfSchemeName.value = '';
+    renderRfTagList();
+    renderRfSchemeList();
     recordsFilterOverlay.classList.add('active');
     document.body.style.overflow = 'hidden';
   }
@@ -2409,31 +2600,52 @@
     if (!recordsFilterOverlay) return false;
     const wasOpen = recordsFilterOverlay.classList.contains('active');
     recordsFilterOverlay.classList.remove('active');
-    document.body.style.overflow = '';
+    if (!schemeRenameOverlay || !schemeRenameOverlay.classList.contains('active')) {
+      document.body.style.overflow = '';
+    }
     return wasOpen;
+  }
+
+  /** 相对日期方式下禁用界面上的固定起止日期输入（它们不再参与筛选） */
+  function syncRfDateModeFields() {
+    const relative = Boolean(rfDateMode && rfDateMode.value && rfDateMode.value !== 'fixed');
+    if (rfDateFrom) rfDateFrom.disabled = relative;
+    if (rfDateTo) rfDateTo.disabled = relative;
   }
 
   function resetAdvancedFilterForm() {
     if (rfStatus) rfStatus.value = '';
     if (rfDateFrom) rfDateFrom.value = '';
     if (rfDateTo) rfDateTo.value = '';
+    if (rfDateMode) rfDateMode.value = 'fixed';
+    syncRfDateModeFields();
     if (rfHasPhotos) rfHasPhotos.checked = false;
     if (rfHasMeter) rfHasMeter.checked = false;
     if (rfHasScenic) rfHasScenic.checked = false;
     if (rfGroup) rfGroup.value = '';
+    if (rfTagMode) rfTagMode.value = 'any';
+    if (rfTags) rfTags.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.checked = false;
+      const label = cb.closest('.tag-filter-option');
+      if (label) label.classList.remove('is-checked');
+    });
   }
 
   function applyAdvancedFilter() {
     advancedFilter.status = rfStatus ? rfStatus.value : '';
     advancedFilter.dateFrom = rfDateFrom ? rfDateFrom.value : '';
     advancedFilter.dateTo = rfDateTo ? rfDateTo.value : '';
+    advancedFilter.dateMode = rfDateMode ? rfDateMode.value : 'fixed';
     advancedFilter.hasPhotos = Boolean(rfHasPhotos && rfHasPhotos.checked);
     advancedFilter.hasMeter = Boolean(rfHasMeter && rfHasMeter.checked);
     advancedFilter.hasScenic = Boolean(rfHasScenic && rfHasScenic.checked);
     advancedFilter.group = rfGroup ? rfGroup.value : '';
+    advancedFilter.tags = readRfSelectedTags();
+    advancedFilter.tagMode = rfTagMode && rfTagMode.value === 'all' ? 'all' : 'any';
 
-    // 起止颠倒时自动交换，避免用户得到空结果却不知道为什么
-    if (advancedFilter.dateFrom && advancedFilter.dateTo
+    // 起止颠倒时自动交换，避免用户得到空结果却不知道为什么（相对日期方式不用界面起止值）
+    if (advancedFilter.dateMode === 'fixed'
+      && advancedFilter.dateFrom && advancedFilter.dateTo
       && advancedFilter.dateFrom > advancedFilter.dateTo) {
       const tmp = advancedFilter.dateFrom;
       advancedFilter.dateFrom = advancedFilter.dateTo;
@@ -2454,18 +2666,490 @@
     if (recordsCity) { recordsCity.innerHTML = '<option value="">全部城市</option>'; recordsCity.disabled = true; }
     if (recordsDistrict) { recordsDistrict.innerHTML = '<option value="">全部区县</option>'; recordsDistrict.disabled = true; }
     if (recordsSearch) recordsSearch.value = '';
+    pendingInst.checked = false;
     advancedFilter.status = '';
     advancedFilter.dateFrom = '';
     advancedFilter.dateTo = '';
+    advancedFilter.dateMode = 'fixed';
     advancedFilter.hasPhotos = false;
     advancedFilter.hasMeter = false;
     advancedFilter.hasScenic = false;
+    advancedFilter.tags = [];
+    advancedFilter.tagMode = 'any';
     resetAdvancedFilterForm();
     renderRecordsTable('', { reset: true });
   }
 
   if (btnRecordsAdvanced) btnRecordsAdvanced.addEventListener('click', openAdvancedFilter);
   if (btnRecordsFilterClear) btnRecordsFilterClear.addEventListener('click', clearAllRecordFilters);
+
+  // ---- 常用筛选条件（保存 / 套用 / 更新 / 重命名 / 删除） ----
+  const FILTER_SCHEMES_KEY = 'postmark_record_filter_schemes';
+  const RELATIVE_DATE_MODES = ['thisYear', 'lastYear', 'last30Days'];
+  const DATE_MODE_LABEL = {
+    fixed: '固定日期',
+    thisYear: '今年',
+    lastYear: '去年',
+    last30Days: '最近 30 天',
+  };
+  /** 当前打开的重命名方案 id（null 表示未打开） */
+  let schemeRenameId = null;
+
+  function loadFilterSchemes() {
+    try {
+      const raw = window.PostmarkDB && typeof window.PostmarkDB.getPref === 'function'
+        ? window.PostmarkDB.getPref(FILTER_SCHEMES_KEY) : null;
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list.filter((s) => s && s.id && s.name && s.filter) : [];
+    } catch (e) { return []; }
+  }
+
+  function saveFilterSchemes(list) {
+    try {
+      if (!window.PostmarkDB || typeof window.PostmarkDB.setPref !== 'function') return false;
+      window.PostmarkDB.setPref(FILTER_SCHEMES_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function normalizeDateInputValue(value) {
+    const d = dateInputToDigits(value);
+    if (d.length !== 8) return '';
+    return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+  }
+
+  function isValidDateInputValue(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+    if (!m) return false;
+    const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
+    const dt = new Date(y, mo - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+  }
+
+  /** 当前生效的筛选条件（不含汇总显示方式和分页 / 勾选项） */
+  function currentFilterSnapshot() {
+    const dateMode = RELATIVE_DATE_MODES.includes(advancedFilter.dateMode) ? advancedFilter.dateMode : 'fixed';
+    return {
+      query: String(recordsSearch ? recordsSearch.value || '' : '').trim(),
+      province: filterProvince || '',
+      city: filterCity || '',
+      district: filterDistrict || '',
+      status: advancedFilter.status || '',
+      dateMode,
+      dateFrom: normalizeDateInputValue(advancedFilter.dateFrom),
+      dateTo: normalizeDateInputValue(advancedFilter.dateTo),
+      hasPhotos: Boolean(advancedFilter.hasPhotos),
+      hasMeter: Boolean(advancedFilter.hasMeter),
+      hasScenic: Boolean(advancedFilter.hasScenic),
+      pendingInst: Boolean(pendingInst && pendingInst.checked),
+      tags: Array.isArray(advancedFilter.tags) ? advancedFilter.tags.slice() : [],
+      tagMode: advancedFilter.tagMode === 'all' ? 'all' : 'any',
+    };
+  }
+
+  function filterSnapshotIsEmpty(f) {
+    if (!f) return true;
+    return !f.query && !f.province && !f.city && !f.district && !f.status
+      && (f.dateMode || 'fixed') === 'fixed' && !f.dateFrom && !f.dateTo
+      && !f.hasPhotos && !f.hasMeter && !f.hasScenic && !f.pendingInst
+      && !(Array.isArray(f.tags) && f.tags.length > 0);
+  }
+
+  /** 保存 / 更新方案时取弹窗里当前填写的条件（与工具栏的地区、关键词一起） */
+  function dialogFilterSnapshot() {
+    const base = currentFilterSnapshot();
+    const dateMode = rfDateMode && RELATIVE_DATE_MODES.includes(rfDateMode.value) ? rfDateMode.value : 'fixed';
+    let dateFrom = normalizeDateInputValue(rfDateFrom ? rfDateFrom.value : '');
+    let dateTo = normalizeDateInputValue(rfDateTo ? rfDateTo.value : '');
+    if (dateMode === 'fixed' && dateFrom && dateTo && dateFrom > dateTo) {
+      const tmp = dateFrom; dateFrom = dateTo; dateTo = tmp;
+    }
+    return {
+      ...base,
+      status: rfStatus ? rfStatus.value : base.status,
+      dateMode,
+      dateFrom: dateMode === 'fixed' ? dateFrom : '',
+      dateTo: dateMode === 'fixed' ? dateTo : '',
+      hasPhotos: Boolean(rfHasPhotos && rfHasPhotos.checked),
+      hasMeter: Boolean(rfHasMeter && rfHasMeter.checked),
+      hasScenic: Boolean(rfHasScenic && rfHasScenic.checked),
+      tags: readRfSelectedTags(),
+      tagMode: rfTagMode && rfTagMode.value === 'all' ? 'all' : 'any',
+    };
+  }
+
+  /** 方案摘要文本（用于列表显示） */
+  function schemeSummary(f) {
+    const parts = [];
+    if (f.query) parts.push(`关键词「${f.query}」`);
+    const region = [f.province, f.city, f.district].filter(Boolean).join(' / ');
+    if (region) parts.push(region);
+    if (f.status) parts.push(`状态：${RECORD_STATUS_LABEL[f.status] || f.status}`);
+    const mode = f.dateMode || 'fixed';
+    if (mode !== 'fixed') parts.push(`日期：${DATE_MODE_LABEL[mode] || mode}`);
+    else if (f.dateFrom || f.dateTo) parts.push(`日期：${f.dateFrom || '…'} ~ ${f.dateTo || '…'}`);
+    if (f.hasPhotos) parts.push('有照片');
+    if (f.hasMeter) parts.push('有邮资机');
+    if (f.hasScenic) parts.push('有风景 / 文化日戳');
+    if (f.pendingInst) parts.push('待核机构号');
+    if (Array.isArray(f.tags) && f.tags.length > 0) {
+      parts.push(`标签：${f.tags.join('、')}（${f.tagMode === 'all' ? '全部' : '任一'}）`);
+    }
+    return parts.length ? parts.join('；') : '无筛选条件';
+  }
+
+  function renderRfSchemeList() {
+    if (!rfSchemeList) return;
+    const list = loadFilterSchemes();
+    if (list.length === 0) {
+      rfSchemeList.innerHTML = '<div class="saved-filter-empty">还没有保存的筛选方案。设置好条件后在上方输入名称保存。</div>';
+      return;
+    }
+    rfSchemeList.innerHTML = list.map((s) => (
+      `<div class="saved-filter-row" data-scheme-id="${escAttr(s.id)}">`
+      + `<div class="saved-filter-info">`
+      + `<div class="saved-filter-name">${escHtml(s.name)}</div>`
+      + `<div class="saved-filter-desc">${escHtml(schemeSummary(s.filter || {}))}</div>`
+      + '</div>'
+      + '<div class="saved-filter-actions">'
+      + '<button type="button" class="btn-small saved-filter-apply">套用</button>'
+      + '<button type="button" class="btn-small saved-filter-update">更新</button>'
+      + '<button type="button" class="btn-small saved-filter-rename">重命名</button>'
+      + '<button type="button" class="btn-small btn-danger saved-filter-delete">删除</button>'
+      + '</div>'
+      + '</div>'
+    )).join('');
+    rfSchemeList.querySelectorAll('.saved-filter-row').forEach((row) => {
+      const id = row.dataset.schemeId;
+      row.querySelector('.saved-filter-apply').addEventListener('click', () => applyFilterScheme(id));
+      row.querySelector('.saved-filter-update').addEventListener('click', () => updateFilterScheme(id));
+      row.querySelector('.saved-filter-rename').addEventListener('click', () => openSchemeRename(id));
+      row.querySelector('.saved-filter-delete').addEventListener('click', () => deleteFilterScheme(id));
+    });
+  }
+
+  async function saveCurrentFilterScheme() {
+    const name = String(rfSchemeName ? rfSchemeName.value || '' : '').trim();
+    if (!name) {
+      await Dialog.alert('请输入方案名称');
+      if (rfSchemeName) rfSchemeName.focus();
+      return;
+    }
+    if (name.length > 60) { await Dialog.alert('方案名称不能超过 60 个字'); return; }
+    const snapshot = dialogFilterSnapshot();
+    if (filterSnapshotIsEmpty(snapshot)) {
+      await Dialog.alert('当前没有任何筛选条件，请先设置条件再保存');
+      return;
+    }
+    const list = loadFilterSchemes();
+    const existing = list.find((s) => s.name === name);
+    if (existing) {
+      if (!(await Dialog.confirm(`已有名为「${name}」的方案，是否用当前条件覆盖它？`))) return;
+      existing.filter = snapshot;
+      existing.updatedAt = Date.now();
+    } else {
+      list.push({
+        id: 'sf_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        name,
+        filter: snapshot,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+    if (!saveFilterSchemes(list)) { await Dialog.alert('保存失败：无法写入设置'); return; }
+    if (rfSchemeName) rfSchemeName.value = '';
+    renderRfSchemeList();
+    if (typeof window.showToast === 'function') window.showToast(`已保存筛选方案「${name}」`);
+  }
+
+  async function applyFilterScheme(id) {
+    const list = loadFilterSchemes();
+    const scheme = list.find((s) => s.id === id);
+    if (!scheme) { await Dialog.alert('该方案已不存在'); renderRfSchemeList(); return; }
+    const raw = scheme.filter || {};
+    const f = {
+      query: String(raw.query || '').trim(),
+      province: String(raw.province || ''),
+      city: String(raw.city || ''),
+      district: String(raw.district || ''),
+      status: String(raw.status || ''),
+      dateMode: RELATIVE_DATE_MODES.includes(raw.dateMode) ? raw.dateMode : 'fixed',
+      dateFrom: isValidDateInputValue(raw.dateFrom) ? raw.dateFrom : '',
+      dateTo: isValidDateInputValue(raw.dateTo) ? raw.dateTo : '',
+      hasPhotos: Boolean(raw.hasPhotos),
+      hasMeter: Boolean(raw.hasMeter),
+      hasScenic: Boolean(raw.hasScenic),
+      pendingInst: Boolean(raw.pendingInst),
+      tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
+      tagMode: raw.tagMode === 'all' ? 'all' : 'any',
+    };
+    const warnings = [];
+    // 校验地区：省不存在则连同市 / 区一起忽略
+    const provs = (typeof PostmarkData !== 'undefined' && PostmarkData.getAllProvinces) ? PostmarkData.getAllProvinces() : [];
+    const provNames = provs.map((p) => p.name);
+    if (f.province && !provNames.includes(f.province)) {
+      warnings.push(`省份「${f.province}」已失效`);
+      f.province = ''; f.city = ''; f.district = '';
+    }
+    if (f.city) {
+      const cities = f.province && PostmarkData.getProvinceCityNames ? PostmarkData.getProvinceCityNames(f.province) : [];
+      if (!cities.includes(f.city)) {
+        warnings.push(`城市「${f.city}」在${f.province ? '「' + f.province + '」' : '当前省份'}中已失效`);
+        f.city = ''; f.district = '';
+      }
+    }
+    if (f.district) {
+      const dists = f.city && PostmarkData.getDistricts ? PostmarkData.getDistricts(f.city) : [];
+      if (!dists.includes(f.district)) {
+        warnings.push(`区县「${f.district}」在${f.city ? '「' + f.city + '」' : '当前城市'}中已失效`);
+        f.district = '';
+      }
+    }
+    if (f.status && !RECORD_STATUS_LABEL[f.status]) {
+      warnings.push(`状态「${f.status}」已失效`);
+      f.status = '';
+    }
+    if (raw.dateMode && !['fixed', ...RELATIVE_DATE_MODES].includes(raw.dateMode)) {
+      warnings.push('日期方式已失效，已按固定日期处理');
+    }
+    if (raw.dateFrom && !isValidDateInputValue(raw.dateFrom)) warnings.push('起始日期无效，已忽略');
+    if (raw.dateTo && !isValidDateInputValue(raw.dateTo)) warnings.push('结束日期无效，已忽略');
+    // 校验标签：只保留当前仍存在的标签
+    const existingTags = new Set(RecordStore.listTagCounts().map((t) => t.name));
+    const keptTags = f.tags.filter((t) => existingTags.has(t));
+    const droppedTags = f.tags.filter((t) => !existingTags.has(t));
+    if (droppedTags.length > 0) {
+      warnings.push(`标签「${droppedTags.join('、')}」已不存在`);
+    }
+    f.tags = keptTags;
+
+    // 写回当前筛选状态
+    filterProvince = f.province;
+    filterCity = f.city;
+    filterDistrict = f.district;
+    if (recordsSearch) recordsSearch.value = f.query;
+    pendingInst.checked = f.pendingInst;
+    advancedFilter.status = f.status;
+    advancedFilter.dateMode = f.dateMode;
+    advancedFilter.dateFrom = f.dateFrom;
+    advancedFilter.dateTo = f.dateTo;
+    advancedFilter.hasPhotos = f.hasPhotos;
+    advancedFilter.hasMeter = f.hasMeter;
+    advancedFilter.hasScenic = f.hasScenic;
+    advancedFilter.tags = f.tags;
+    advancedFilter.tagMode = f.tagMode;
+    advancedFilter.group = '';
+
+    if (recordsProvince) recordsProvince.value = filterProvince;
+    populateRecordsCity();
+    populateRecordsDistrict();
+    closeAdvancedFilter();
+    renderRecordsTable(recordsSearch ? recordsSearch.value.trim() : '', { reset: true });
+
+    if (warnings.length > 0) {
+      await Dialog.alert(`方案「${scheme.name}」已套用，但以下条件已失效并被忽略：\n${warnings.join('\n')}`);
+    } else if (typeof window.showToast === 'function') {
+      window.showToast(`已套用筛选方案「${scheme.name}」`);
+    }
+  }
+
+  async function updateFilterScheme(id) {
+    const list = loadFilterSchemes();
+    const scheme = list.find((s) => s.id === id);
+    if (!scheme) { await Dialog.alert('该方案已不存在'); renderRfSchemeList(); return; }
+    const snapshot = dialogFilterSnapshot();
+    if (filterSnapshotIsEmpty(snapshot)) { await Dialog.alert('当前没有任何筛选条件，无法更新方案'); return; }
+    if (!(await Dialog.confirm(`用当前筛选条件更新方案「${scheme.name}」？`))) return;
+    scheme.filter = snapshot;
+    scheme.updatedAt = Date.now();
+    if (!saveFilterSchemes(list)) { await Dialog.alert('更新失败：无法写入设置'); return; }
+    renderRfSchemeList();
+    if (typeof window.showToast === 'function') window.showToast(`已更新筛选方案「${scheme.name}」`);
+  }
+
+  function openSchemeRename(id) {
+    const list = loadFilterSchemes();
+    const scheme = list.find((s) => s.id === id);
+    if (!scheme) return;
+    schemeRenameId = id;
+    if (schemeRenameInput) schemeRenameInput.value = scheme.name;
+    if (schemeRenameOverlay) {
+      schemeRenameOverlay.classList.add('active');
+      document.body.style.overflow = 'hidden';
+      if (schemeRenameInput) { schemeRenameInput.focus(); schemeRenameInput.select(); }
+    }
+  }
+
+  function closeSchemeRename() {
+    if (!schemeRenameOverlay || !schemeRenameOverlay.classList.contains('active')) return false;
+    schemeRenameOverlay.classList.remove('active');
+    schemeRenameId = null;
+    if (!recordsFilterOverlay || !recordsFilterOverlay.classList.contains('active')) {
+      document.body.style.overflow = '';
+    }
+    return true;
+  }
+
+  async function confirmSchemeRename() {
+    if (!schemeRenameId) return;
+    const name = String(schemeRenameInput ? schemeRenameInput.value || '' : '').trim();
+    if (!name) { await Dialog.alert('请输入方案名称'); if (schemeRenameInput) schemeRenameInput.focus(); return; }
+    if (name.length > 60) { await Dialog.alert('方案名称不能超过 60 个字'); return; }
+    const list = loadFilterSchemes();
+    const scheme = list.find((s) => s.id === schemeRenameId);
+    if (!scheme) { await Dialog.alert('该方案已不存在'); closeSchemeRename(); renderRfSchemeList(); return; }
+    if (list.some((s) => s.id !== scheme.id && s.name === name)) {
+      await Dialog.alert(`已有名为「${name}」的方案，请换一个名称`);
+      return;
+    }
+    scheme.name = name;
+    scheme.updatedAt = Date.now();
+    if (!saveFilterSchemes(list)) { await Dialog.alert('重命名失败：无法写入设置'); return; }
+    closeSchemeRename();
+    renderRfSchemeList();
+    if (typeof window.showToast === 'function') window.showToast(`已重命名为「${name}」`);
+  }
+
+  async function deleteFilterScheme(id) {
+    const list = loadFilterSchemes();
+    const scheme = list.find((s) => s.id === id);
+    if (!scheme) { await Dialog.alert('该方案已不存在'); renderRfSchemeList(); return; }
+    if (!(await Dialog.confirm(`删除筛选方案「${scheme.name}」？\n只删除保存的条件，不会删除任何记录。`))) return;
+    const next = list.filter((s) => s.id !== id);
+    if (!saveFilterSchemes(next)) { await Dialog.alert('删除失败：无法写入设置'); return; }
+    renderRfSchemeList();
+    if (typeof window.showToast === 'function') window.showToast(`已删除筛选方案「${scheme.name}」`);
+  }
+
+  if (rfDateMode) rfDateMode.addEventListener('change', syncRfDateModeFields);
+  if (rfSchemeSave) rfSchemeSave.addEventListener('click', saveCurrentFilterScheme);
+  if (rfSchemeName) {
+    rfSchemeName.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveCurrentFilterScheme(); }
+    });
+  }
+  if (schemeRenameOk) schemeRenameOk.addEventListener('click', confirmSchemeRename);
+  if (schemeRenameCancel) schemeRenameCancel.addEventListener('click', closeSchemeRename);
+  if (schemeRenameClose) schemeRenameClose.addEventListener('click', closeSchemeRename);
+  if (schemeRenameOverlay) {
+    schemeRenameOverlay.addEventListener('click', (e) => {
+      if (e.target === schemeRenameOverlay) closeSchemeRename();
+    });
+  }
+  if (schemeRenameInput) {
+    schemeRenameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); confirmSchemeRename(); }
+    });
+  }
+
+  // ---- 标签管理（重命名 / 合并 / 移除） ----
+  function openTagManager() {
+    if (!tagManagerOverlay) return;
+    renderTagManagerList();
+    tagManagerOverlay.classList.add('active');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeTagManager() {
+    if (!tagManagerOverlay) return false;
+    const wasOpen = tagManagerOverlay.classList.contains('active');
+    tagManagerOverlay.classList.remove('active');
+    document.body.style.overflow = '';
+    return wasOpen;
+  }
+
+  function renderTagManagerList() {
+    if (!tagManagerList) return;
+    const all = RecordStore.listTagCounts();
+    if (all.length === 0) {
+      tagManagerList.innerHTML = '<div class="tag-manager-empty">还没有任何标签。可以在录入或编辑记录时添加标签。</div>';
+      return;
+    }
+    tagManagerList.innerHTML = all.map((item) => (
+      `<div class="tag-manager-row" data-tag-name="${escAttr(item.name)}">`
+      + `<span class="tag-manager-name">${escHtml(item.name)}</span>`
+      + `<span class="tag-manager-count">${item.count} 条</span>`
+      + `<input type="text" class="form-input tag-manager-input" placeholder="新标签名（输入已有标签即合并）" autocomplete="off">`
+      + '<button type="button" class="btn-small tag-manager-rename">重命名 / 合并</button>'
+      + '<button type="button" class="btn-small btn-danger tag-manager-remove">移除</button>'
+      + '</div>'
+    )).join('');
+    tagManagerList.querySelectorAll('.tag-manager-row').forEach((row) => {
+      const from = row.dataset.tagName;
+      const input = row.querySelector('.tag-manager-input');
+      row.querySelector('.tag-manager-rename').addEventListener('click', () => renameOrMergeTag(from, input));
+      row.querySelector('.tag-manager-remove').addEventListener('click', () => removeTagFromAll(from));
+      if (input) {
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            renameOrMergeTag(from, input);
+          }
+        });
+      }
+    });
+  }
+
+  async function renameOrMergeTag(from, input) {
+    const to = String(input && input.value || '').trim();
+    if (!to) { await Dialog.alert('请输入新标签名'); if (input) input.focus(); return; }
+    if (to === from) { await Dialog.alert('新标签名与原标签相同'); return; }
+    const counts = RecordStore.listTagCounts();
+    const fromItem = counts.find((c) => c.name === from);
+    const toItem = counts.find((c) => c.name === to);
+    const affected = fromItem ? fromItem.count : 0;
+    const merged = toItem ? toItem.count : 0;
+    if (affected === 0) { await Dialog.alert('该标签已不存在'); renderTagManagerList(); return; }
+    const msg = merged > 0
+      ? `将把 ${affected} 条记录上的「${from}」合并为「${to}」。\n其中 ${merged} 条记录原本已有「${to}」，合并后同一记录只保留一个。\n不影响备注、照片与专题成员，也不会删除任何藏品。`
+      : `将把 ${affected} 条记录上的「${from}」重命名为「${to}」。\n不影响备注、照片与专题成员，也不会删除任何藏品。`;
+    if (!(await Dialog.confirm(msg))) return;
+    const result = RecordStore.mergeTag(from, to);
+    // 高级筛选里选中的旧标签跟着改名；目标标签若已选中则去重
+    if (advancedFilter.tags.includes(from)) {
+      const next = [];
+      advancedFilter.tags.forEach((t) => {
+        const name = t === from ? to : t;
+        if (!next.includes(name)) next.push(name);
+      });
+      advancedFilter.tags = next;
+      if (recordsPageOpen) renderRecordsTable(recordsSearch.value.trim());
+    }
+    renderTagManagerList();
+    if (typeof window.showToast === 'function') {
+      window.showToast(`已更新 ${result.affected} 条记录的标签`);
+    }
+  }
+
+  async function removeTagFromAll(name) {
+    const counts = RecordStore.listTagCounts();
+    const item = counts.find((c) => c.name === name);
+    const affected = item ? item.count : 0;
+    if (affected === 0) { await Dialog.alert('该标签已不存在'); renderTagManagerList(); return; }
+    if (!(await Dialog.confirm(
+      `将从 ${affected} 条记录上移除标签「${name}」。\n记录本身、备注、照片与专题成员都不受影响。`
+    ))) return;
+    const removed = RecordStore.removeTag(name);
+    // 已选的筛选标签被移除后，同步清理筛选条件
+    const before = advancedFilter.tags.length;
+    advancedFilter.tags = advancedFilter.tags.filter((t) => t !== name);
+    renderTagManagerList();
+    if (advancedFilter.tags.length !== before && recordsPageOpen) {
+      renderRecordsTable(recordsSearch.value.trim());
+    }
+    if (typeof window.showToast === 'function') {
+      window.showToast(`已从 ${removed} 条记录移除标签「${name}」`);
+    }
+  }
+
+  if (btnRecordsTags) btnRecordsTags.addEventListener('click', openTagManager);
+  if (tagManagerOverlay) {
+    tagManagerOverlay.addEventListener('click', (e) => {
+      if (e.target === tagManagerOverlay) closeTagManager();
+    });
+  }
+  const tagManagerCloseBtn = $('tag-manager-close');
+  if (tagManagerCloseBtn) tagManagerCloseBtn.addEventListener('click', closeTagManager);
 
   const rfCloseBtn = $('rf-close');
   const rfCancelBtn = $('rf-cancel');
@@ -2530,7 +3214,7 @@
   // 批量编辑按钮
   $('btn-batch-edit').addEventListener('click', openBatchModal);
 
-  // 批量删除（移入回收站；删除前自动落一份六表快照）
+  // 批量删除（移入回收站；删除前自动落一份数据快照）
   $('btn-batch-delete').addEventListener('click', async () => {
     const ids = getSelectedIds();
     if (ids.length === 0) return;
@@ -2559,8 +3243,13 @@
       // 录入表单 / 图片编辑器 / 自定义对话框都是独立模态层：
       // Esc 应由它们自己处理，不能顺手把背后的页面也切走。
       if (document.querySelector('#form-overlay.active, #image-editor-overlay.active, #dialog-overlay.active')) return;
+      if (closeSchemeRename()) return;
+      if (WishPicker.back()) return;
+      if (window.OfficeRefDialog && OfficeRefDialog.close()) return;
       // 地图定位弹窗叠在记录详情 / 网点分布页之上
       if (window.CoordDialog && window.CoordDialog.close()) return;
+      if (CoordBatch.close()) return;
+      if (ImportPreview.close()) return;
       // 报告弹窗叠在页面之上，Esc 应先收起它，而不是把整个「数据抓取」页也关掉
       if (window.CrawlerPage && window.CrawlerPage.closeReport()) return;
       // 邮件「新增 / 编辑」表单同理
@@ -2577,6 +3266,8 @@
       if (window.ScenicList && window.ScenicList.closeForm()) return;
       // 网点详情叠在「网点检索」页之上
       if (window.Tools && window.Tools.closePODetail()) return;
+      // 网点检索的高级筛选弹窗叠在页面上
+      if (window.Tools && typeof window.Tools.closePOSearchFilter === 'function' && window.Tools.closePOSearchFilter()) return;
       // 邮戳图片：高级筛选叠在画廊页之上，先收它；详情再叠在页面上
       if (window.GalleryPage && window.GalleryPage.closeFilter && window.GalleryPage.closeFilter()) return;
       if (window.GalleryPage && window.GalleryPage.closeDetail()) return;
@@ -2586,7 +3277,10 @@
       if (window.RecordDetail && window.RecordDetail.closeHistory && window.RecordDetail.closeHistory()) return;
       if (window.RecordDetail && window.RecordDetail.close()) return;
       if (closeDataIO()) return;
+      if (closeTagManager()) return;
       if (closeAdvancedFilter()) return;
+      // 港澳台网点查询的高级筛选弹窗（叠在网点查询页之上）
+      if (typeof PostalPage !== 'undefined' && typeof PostalPage.closeFilter === 'function' && PostalPage.closeFilter()) return;
       if (batchModalOpen) closeBatchModal();
       else if (toolsPageOpen) hideToolsPage();
       else if (poSearchPageOpen) hidePOSearchPage();
@@ -2598,7 +3292,7 @@
       else if (meterPageOpen) hideMeterPage();
       else if (galleryPageOpen) hideGalleryPage();
       else if (statisticsPageOpen) hideStatisticsPage();
-      else if (officeMapPageOpen) hideOfficeMapPage();
+      else if (officeMapPageOpen) backFromOfficeMap();
       else if (tripPageOpen) hideTripPage();
       else if (maintenancePageOpen) hideMaintenancePage();
       else if (wishlistPageOpen) hideWishlistPage();
@@ -2720,6 +3414,9 @@
     ];
     for (let i = 1; i <= maxStamps; i++) headers.push(`戳号${i}`, `材质${i}`);
     headers.push('邮资机型号', '邮资机编号', '表头', '下环', '风景日戳', '图片路径', '备注', '录入时间');
+    // 待核占位号也是 8 位。仅在需要时追加标记列，保留旧表的列序。
+    const includePending = records.some(r => r.instCodePending === true);
+    if (includePending) headers.push('机构号待核');
 
     const rows = records.map((r) => {
       const stamps = RecordStore.getStamps(r);
@@ -2747,6 +3444,7 @@
         r.notes || '',
         fmtExportTime(r.createdAt)
       );
+      if (includePending) row.push(r.instCodePending ? '是' : '');
       return row;
     });
 
@@ -2777,7 +3475,7 @@
   }
 
   // ---- Excel 导入模板 ----
-  // 列名必须与 EXCEL_COL_MAP 的键一致，否则导入时认不出来。
+  // 模板和导出文件共用 js/record-import.js 的列名映射。
   const EXCEL_TEMPLATE_HEADERS = [
     '省', '市', '县', '邮局名称', '邮政编码', '机构号', '盖销日期',
     '戳号', '材质', '邮局类型/状态',
@@ -2795,7 +3493,7 @@
     ['县', '选填', '县 / 区 / 县级市名'],
     ['邮局名称', '必填', '例如：中南海邮政支局'],
     ['邮政编码', '必填', '6 位数字'],
-    ['机构号', '选填', '8 位数字；留空会按网点名称自动查询，查不到则留空待核'],
+    ['机构号', '选填', '8 位数字，可在预览中按名称补查，查不到则留空待核'],
     ['盖销日期', '必填', '支持 2026.09.30.15 / 2026093015 / 2026-09-30 三种写法'],
     ['戳号', '选填', '多把日戳用顿号或逗号分隔，例如：1、2、无戳号'],
     ['材质', '选填', '拨轮 / 字钉 / 回墨 / 储墨 / 光敏 / 其他；多把日戳会统一使用该材质'],
@@ -2803,7 +3501,7 @@
     ['风景日戳', '选填', '多个名称用顿号或逗号分隔'],
     ['备注', '选填', '自由文本'],
     [],
-    ['提示', '', '「戳号 / 材质」一列一把日戳；需要逐把不同材质时请用 JSON 导入或直接在界面录入。'],
+    ['提示', '', '逐把填写不同材质时，请将戳号和材质两列替换为「戳号1、材质1、戳号2、材质2」等成对列。'],
   ];
 
   async function downloadExcelTemplate() {
@@ -2846,6 +3544,11 @@
           $('f-import-excel-file').click();
           return;
         }
+        if (action === 'import-csv') {
+          closeDataIO();
+          $('f-import-csv-file').click();
+          return;
+        }
         if (action === 'excel-template') {
           closeDataIO();
           await downloadExcelTemplate();
@@ -2861,290 +3564,22 @@
     });
   }
 
-  /**
-   * 导入前按网点名称补齐机构号（JSON / Excel 共用）。
-   *
-   * 机构号已不再按邮编随机生成，导入时缺号就按「省 / 市 / 县 + 网点名称」查 11185：
-   *   - 唯一命中 → 写入真实机构号，并记下网点坐标（latitude / longitude + 核验时间）
-   *   - 查不到 / 多候选 / 接口失败 → 留空并标 instCodePending，进待核清单
-   *   - 假邮局不在参考库，跳过查询，避免误配到同名真网点
-   *
-   * 逐条串行查询（接口对高频请求不友好），进度显示在启动用的 loading 遮罩上。
-   * 待核记录的后续处理见 TODO.md「机构号」。
-   *
-   * @param {Array<object>} records 待导入记录，会被就地修改
-   * @returns {Promise<{total:number, matched:number, pending:number, failed:number}>}
-   */
-  async function resolveInstCodesBeforeImport(records) {
-    const stat = { total: 0, matched: 0, pending: 0, failed: 0 };
-    const todo = (Array.isArray(records) ? records : []).filter(
-      (r) => r && typeof r === 'object'
-        && r.status !== 'fake'
-        && !/^\d{8}$/.test(String(r.institutionCode || '').trim())
-    );
-    if (todo.length === 0) return stat;
-    stat.total = todo.length;
-
-    // 没有查询模块（理论上不会）：全部留空待核，不造号
-    if (typeof OrgCode === 'undefined') {
-      todo.forEach((r) => { r.institutionCode = ''; r.instCodePending = true; });
-      stat.pending = todo.length;
-      return stat;
-    }
-
-    const label = loadingEl ? loadingEl.querySelector('p') : null;
-    if (loadingEl) loadingEl.classList.add('active');
-    try {
-      for (let i = 0; i < todo.length; i++) {
-        const rec = todo[i];
-        if (label) label.textContent = `正在按网点名称匹配机构号 ${i + 1}/${todo.length}…`;
-        let res = null;
-        try {
-          res = await OrgCode.lookup({
-            province: rec.province,
-            city: rec.city,
-            district: rec.district,
-            name: rec.postOffice,
-          });
-        } catch (err) {
-          res = null;
-          stat.failed++;
-        }
-        const code = res && res.matched ? String(res.orgCode || '') : '';
-        if (/^\d{8}$/.test(code)) {
-          rec.institutionCode = code;
-          delete rec.instCodePending;
-          // 同一次查询顺带拿到网点坐标，一并写进记录（旧备份里缺坐标的也能补上）
-          const lat = res.latitude == null ? NaN : Number(res.latitude);
-          const lng = res.longitude == null ? NaN : Number(res.longitude);
-          if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
-            rec.latitude = lat;
-            rec.longitude = lng;
-            rec.coordCheckedAt = new Date().toISOString();
-            rec.coordSource = 'lookup';
-          }
-          stat.matched++;
-        } else {
-          rec.institutionCode = '';
-          rec.instCodePending = true;
-        }
-      }
-    } finally {
-      if (loadingEl) loadingEl.classList.remove('active');
-      if (label) label.textContent = '正在加载数据…';
-    }
-    stat.pending = stat.total - stat.matched;
-    return stat;
+  // 三种格式共用本地预览。选文件仅解析，联网补号与最终导入分别由用户触发。
+  for (const format of ['json', 'excel', 'csv']) {
+    const input = $(format === 'json' ? 'f-import-file' : 'f-import-' + format + '-file');
+    input.addEventListener('change', e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) ImportPreview.open(format, file, () => renderRecordsTable(recordsSearch.value, { reset: true }));
+    });
   }
-
-  /** 机构号匹配结果的补充说明 */
-  function instCodeReportText(stat) {
-    if (!stat || !stat.total) return '';
-    let text = `\n机构号按网点名称匹配：${stat.matched}/${stat.total} 条已补齐`;
-    if (stat.pending > 0) text += `，${stat.pending} 条未匹配已标待核`;
-    if (stat.failed > 0) text += `（其中 ${stat.failed} 条接口失败）`;
-    return text;
-  }
-
-  /**
-   * 导入前问一次重复处理方式（JSON / Excel 共用）。
-   * @param {{total:number, duplicates:number, byId:number, byInstCode:number, invalid:number}} plan
-   * @returns {Promise<'skip'|'overwrite'|'new'|null>} null 表示取消
-   */
-  async function askImportStrategy(plan) {
-    const parts = [];
-    if (plan.byId) parts.push(`id 相同 ${plan.byId} 条`);
-    if (plan.byInstCode) parts.push(`机构号相同 ${plan.byInstCode} 条`);
-
-    const msg = `共 ${plan.total} 条待导入，其中 ${plan.duplicates} 条与现有记录重复`
-      + (parts.length ? `（${parts.join('，')}）` : '')
-      + '。\n\n请选择处理方式：\n'
-      + '· 跳过重复：保留现有记录，只导入新的\n'
-      + '· 覆盖现有：用导入内容覆盖重复记录（保留原 id）\n'
-      + '· 作为新记录：换新 id 导入，允许同机构号并存';
-
-    const choice = await Dialog.choice(msg, [
-      { value: 'skip', label: '跳过重复', primary: true },
-      { value: 'overwrite', label: '覆盖现有' },
-      { value: 'new', label: '作为新记录' },
-      { value: 'cancel', label: '取消导入' },
-    ]);
-    return choice === 'cancel' ? null : choice;
-  }
-
-  /** 导入结果的一句话摘要 */
-  function importReportText(result) {
-    const parts = [`新增 ${result.added} 条`];
-    if (result.updated) parts.push(`覆盖 ${result.updated} 条`);
-    if (result.skipped) parts.push(`跳过重复 ${result.skipped} 条`);
-    if (result.invalid) parts.push(`忽略无效 ${result.invalid} 条`);
-    return parts.join('，');
-  }
-
-  $('f-import-file').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    e.target.value = ''; // 重置 input
-    try {
-      const records = await ExportUtils.importFile('json', file);
-      if (!Array.isArray(records)) throw new Error('格式错误');
-      if (records.length === 0) { await Dialog.alert('文件里没有记录'); return; }
-
-      // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
-      const instStat = await resolveInstCodesBeforeImport(records);
-
-      // 按 id / 机构号判重：同一份备份导两次不会翻倍
-      const plan = RecordStore.planImport(records);
-      let strategy = 'skip';
-      if (plan.duplicates > 0) {
-        const choice = await askImportStrategy(plan);
-        if (!choice) return;
-        strategy = choice;
-      }
-
-      const result = RecordStore.importRecords(records, { strategy });
-      await Dialog.alert(`导入完成：${importReportText(result)}${instCodeReportText(instStat)}`);
-      renderRecordsTable(recordsSearch.value, { reset: true });
-    } catch (err) {
-      await Dialog.alert('导入失败: ' + err.message);
-    }
-  });
-
-  // ============================================================
-  // Excel 导入
-  // ============================================================
-  const EXCEL_COL_MAP = {
-    '省': 'province', '省份': 'province', '省/自治区/直辖市': 'province',
-    '市': 'city', '城市': 'city',
-    '县': 'district', '区': 'district', '县/区': 'district', '区/县': 'district',
-    '邮局名称': 'postOffice', '邮局': 'postOffice', '名称': 'postOffice',
-    '邮政编码': 'postalCode', '邮编': 'postalCode',
-    '机构号': 'institutionCode',
-    '盖销日期': 'cancelDate', '日期': 'cancelDate',
-    '戳号': 'stampNumbers',
-    '材质': 'material',
-    '邮资机型号': 'meterModel',
-    '邮资机编号': 'meterNo', '编号': 'meterNo',
-    '表头': 'meterHeader',
-    '下环': 'meterLowerRing',
-    '风景日戳': 'scenicNames', '风景日戳名称': 'scenicNames', '文化日戳': 'scenicNames',
-    '备注': 'notes',
-    '状态': 'status', '邮局状态': 'status', '邮局类型/状态': 'status',
-  };
-
-  function parseExcelValue(val, field) {
-    if (val == null || val === '') return null;
-    if (field === 'stampNumbers' || field === 'scenicNames') {
-      // 逗号/顿号/空格分隔的列表
-      return String(val).split(/[,，、\s]+/).filter(Boolean);
-    }
-    if (field === 'status') {
-      const s = String(val).trim();
-      // 兼容旧数据: 已撤销/是/true/1 → 'closed'
-      if (s === '已撤销' || s === 'closed') return 'closed';
-      if (s === '投递部' || s === 'delivery') return 'delivery';
-      if (s === '主题邮局' || s === 'themed') return 'themed';
-      if (s === '临时邮局' || s === 'temporary') return 'temporary';
-      if (s === '假邮局' || s === 'fake') return 'fake';
-      // 旧格式兼容: 是/true/1 → 'closed'
-      if (s === '是' || s === 'true' || s === '1') return 'closed';
-      // 旧格式兼容: 否/false/0 → 'open'
-      if (s === '否' || s === 'false' || s === '0') return 'open';
-      return 'open'; // 默认营业
-    }
-    if (field === 'cancelDate') {
-      const s = String(val).trim();
-      // 已为 10 位整数格式
-      if (/^\d{10}$/.test(s)) return s;
-      // YYYY.MM.DD.HH → YYYYMMDDHH
-      if (/^\d{4}\.\d{2}\.\d{2}\.\d{2}$/.test(s)) return s.replace(/\./g, '');
-      // YYYY-MM-DD 或 YYYY/MM/DD → YYYYMMDD00
-      const m = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
-      if (m) return m[1] + m[2] + m[3] + '00';
-      return s;
-    }
-    if (field === 'hasPostageMeter' || field === 'hasScenicPostmark') {
-      const s = String(val).trim();
-      return s === '是' || s === '有' || s === 'true' || s === '1';
-    }
-    return String(val).trim();
-  }
-
-  $('f-import-excel-file').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    e.target.value = '';
-    try {
-      const rows = await ExportUtils.importFile('excel', file);
-
-      if (rows.length === 0) throw new Error('Excel 为空');
-
-      // 检测表头映射
-      const headers = Object.keys(rows[0]);
-      const fieldMap = {};
-      headers.forEach(h => {
-        const key = h.trim();
-        fieldMap[key] = EXCEL_COL_MAP[key] || null;
-      });
-
-      const mappedCount = Object.values(fieldMap).filter(Boolean).length;
-      if (mappedCount === 0) throw new Error('无法识别表头列名，请参考模板');
-
-      const parsed = [];
-      const errors = [];
-      rows.forEach((row, i) => {
-        try {
-          const record = {};
-          for (const [col, field] of Object.entries(fieldMap)) {
-            if (!field) continue;
-            const val = parseExcelValue(row[col], field);
-            if (val !== null) record[field] = val;
-          }
-          if (!record.province) throw new Error('缺少省份');
-          if (!record.postOffice) throw new Error('缺少邮局名称');
-          // 机构号不在本地生成，缺号留给导入前的名称查询补（见 resolveInstCodesBeforeImport）
-          parsed.push(record);
-        } catch (err) {
-          errors.push(`第 ${i + 2} 行: ${err.message}`);
-        }
-      });
-
-      // 缺机构号的先按网点名称查一次；查不到留空待核，不再按邮编造号
-      const instStat = await resolveInstCodesBeforeImport(parsed);
-
-      // 与 JSON 导入共用同一套去重逻辑（按 id / 机构号）
-      let strategy = 'skip';
-      if (parsed.length > 0) {
-        const plan = RecordStore.planImport(parsed);
-        if (plan.duplicates > 0) {
-          const choice = await askImportStrategy(plan);
-          if (!choice) return;
-          strategy = choice;
-        }
-      }
-
-      const result = parsed.length > 0
-        ? RecordStore.importRecords(parsed, { strategy })
-        : { added: 0, updated: 0, skipped: 0, invalid: 0 };
-
-      let msg = `导入完成：${importReportText(result)}${instCodeReportText(instStat)}`;
-      if (errors.length > 0) {
-        msg += `\n跳过 ${errors.length} 条:\n${errors.slice(0, 5).join('\n')}`;
-        if (errors.length > 5) msg += `\n...及其他 ${errors.length - 5} 条`;
-      }
-      await Dialog.alert(msg);
-      renderRecordsTable(recordsSearch.value, { reset: true });
-    } catch (err) {
-      await Dialog.alert('导入失败: ' + err.message);
-    }
-  });
 
   // ============================================================
   // 清空
   // ============================================================
   $('btn-clear-records').addEventListener('click', async () => {
     if (!(await Dialog.confirm(
-      '确定清空所有日戳记录？\n\n清空前会自动保存一份六表快照到 data/backups/，'
+      '确定清空所有日戳记录？\n\n清空前会自动保存一份数据快照到 data/backups/，'
       + '但快照只含数据、不含图片；重要数据请先用「数据安全 → 打包备份」做整包备份。'
     ))) return;
     if (!(await Dialog.confirm('再次确认：清空所有日戳记录？'))) return;
@@ -3312,10 +3747,6 @@
       }
     }
 
-    // P2-03-06：风景 / 文化旧数据迁移改为手动受控触发（维护 → 数据库与迁移 → 「迁移旧数据」按钮），
-    // 不再在启动时自动执行。邮资机移植（MeterStore.seedFromRecords）与图片网点级登记
-    // （ImageLinks.migrateFromRecords）也由该按钮统一触发；三类迁移均按来源与实际内容幂等，可重复执行。
-
     // 初始化统计面板
     StatsView.init();
 
@@ -3336,7 +3767,7 @@
     loadingEl.querySelector('.spinner').style.display = 'none';
   }
 
-  // 启动自动快照：把六表 dump 到 data/backups/（保留最近 N 份）。
+  // 启动自动快照：把数据 dump 到 data/backups/（保留最近 N 份）。
   // 不阻塞界面；失败只在控制台留一条日志，不影响应用使用。
   // 数据损坏时不自动快照：此时读到的是空表，写进去反而会掩盖真正可恢复的旧快照。
   const startupCorruption = typeof RecordStore !== 'undefined' && typeof RecordStore.getCorruption === 'function'

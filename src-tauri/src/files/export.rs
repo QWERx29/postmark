@@ -9,25 +9,31 @@ const MAX_BYTES: usize = 256 * 1024 * 1024;
 const MAX_CELLS: usize = 2_000_000;
 
 pub(super) async fn handle(
-    _site: Arc<Site>, path: &str, _params: &str, method: Method, body: Body,
+    _site: Arc<Site>, path: &str, params: &str, method: Method, body: Body,
 ) -> Response {
     if method != Method::POST {
         return fail(StatusCode::METHOD_NOT_ALLOWED, "请使用 POST");
     }
     let path = path.to_owned();
+    let preview = query(params, "preview") == "1";
     let data = match axum::body::to_bytes(body, MAX_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => return fail(StatusCode::BAD_REQUEST, e),
     };
-    blocking(move || convert(&path, &data).unwrap_or_else(|e| fail(StatusCode::BAD_REQUEST, e))).await
+    blocking(move || convert(&path, &data, preview).unwrap_or_else(|e| fail(StatusCode::BAD_REQUEST, e))).await
 }
 
-fn convert(path: &str, data: &[u8]) -> Result<Response> {
+fn convert(path: &str, data: &[u8], preview: bool) -> Result<Response> {
     if path == "/api/import/excel" {
-        return Ok(ok(read_excel(data)?));
+        return Ok(ok(read_excel(data, preview)?));
     }
-    let input: Value = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))?;
+    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    if path == "/api/import/csv" {
+        return Ok(ok(read_csv(std::str::from_utf8(data).context("请使用 UTF-8 编码的 CSV 文件")?)?));
+    }
+    let input: Value = serde_json::from_slice(data)?;
     let (mime, bytes) = match path {
+        "/api/import/json" if preview => return Ok(ok(json_rows(data, input)?)),
         "/api/import/json" => return Ok(ok(input)),
         "/api/export/json" => ("application/json;charset=utf-8", serde_json::to_vec_pretty(&input)?),
         "/api/export/csv" => ("text/csv;charset=utf-8", csv(&input)?),
@@ -118,7 +124,90 @@ fn xlsx(input: &Value) -> Result<Vec<u8>> {
     Ok(book.save_to_buffer()?)
 }
 
-fn read_excel(data: &[u8]) -> Result<Value> {
+// JSON 已经由 serde_json 解析。只定位顶层数组各元素的起始行，忽略字符串里的括号和逗号。
+fn json_rows(data: &[u8], input: Value) -> Result<Value> {
+    let Value::Array(mut rows) = input else { anyhow::bail!("请选择日戳记录 JSON 数组") };
+    let mut items = rows.iter_mut();
+    let (mut depth, mut line) = (0usize, 1usize);
+    let (mut quoted, mut escape, mut start) = (false, false, false);
+    for (i, &b) in data.iter().enumerate() {
+        if quoted {
+            if escape { escape = false; }
+            else if b == b'\\' { escape = true; }
+            else if b == b'"' { quoted = false; }
+            continue;
+        }
+        if b == b'\n' || (b == b'\r' && data.get(i + 1) != Some(&b'\n')) { line += 1; }
+        if b.is_ascii_whitespace() { continue; }
+        if start && b != b']' {
+            let item = items.next().context("无法定位 JSON 数据行")?;
+            let record = item.take();
+            *item = json!({"line":line});
+            item["record"] = record;
+            start = false;
+        }
+        match b {
+            b'"' => quoted = true,
+            b'[' | b'{' => { depth += 1; start = depth == 1; }
+            b']' | b'}' => depth -= 1,
+            b',' if depth == 1 => start = true,
+            _ => {}
+        }
+    }
+    ensure!(items.next().is_none(), "JSON 数据行数不一致");
+    Ok(Value::Array(rows))
+}
+
+// 与 csv() 对称。保留文本和引号内的原始换行，空白行只占文件行号。
+fn read_csv(text: &str) -> Result<Value> {
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    let mut field = String::new();
+    let (mut quoted, mut closed) = (false, false);
+    let (mut line, mut start, mut count) = (1usize, 1usize, 0usize);
+    let mut error = "";
+    let mut chars = text.chars().peekable();
+    loop {
+        let ch = chars.next();
+        let newline = matches!(ch, Some('\r' | '\n'));
+        let crlf = ch == Some('\r') && chars.peek() == Some(&'\n');
+        if crlf { chars.next(); }
+        if newline { line += 1; }
+        if quoted {
+            match ch {
+                Some('"') if chars.peek() == Some(&'"') => { chars.next(); field.push('"'); }
+                Some('"') => { quoted = false; closed = true; }
+                Some(c) => { field.push(c); if crlf { field.push('\n'); } }
+                None => error = "引号未闭合",
+            }
+            if ch.is_some() { continue; }
+        }
+        if newline || ch.is_none() || ch == Some(',') {
+            count += 1;
+            ensure!(count <= MAX_CELLS, "CSV 数据过大");
+            cells.push(Value::String(std::mem::take(&mut field)));
+            closed = false;
+            if ch == Some(',') { continue; }
+            if !error.is_empty() || cells.len() > 1 || !cells[0].as_str().unwrap_or("").trim().is_empty() {
+                let mut row = json!({"line":start,"error":error});
+                row["cells"] = Value::Array(std::mem::take(&mut cells));
+                rows.push(row);
+            }
+            if ch.is_none() { break; }
+            cells.clear();
+            start = line;
+            error = "";
+        } else if ch == Some('"') && field.is_empty() && !closed {
+            quoted = true;
+        } else if let Some(c) = ch {
+            if closed || c == '"' { error = "引号位置无效"; }
+            field.push(c);
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
+fn read_excel(data: &[u8], preview: bool) -> Result<Value> {
     let source = Cursor::new(data);
     let range = if data.starts_with(b"PK") {
         let mut archive = zip::ZipArchive::new(source.clone())?;
@@ -151,6 +240,30 @@ fn read_excel(data: &[u8]) -> Result<Value> {
         book.worksheet_range_at(0).context("没有工作表")??
     };
     ensure!(range.width().saturating_mul(range.height()) <= MAX_CELLS, "Excel 工作表过大");
+    if preview {
+        let first_line = range.start().map_or(1, |(r, _)| r as usize + 1);
+        let mut rows = Vec::new();
+        for (i, row) in range.rows().enumerate() {
+            if row.iter().all(|cell| matches!(cell, Data::Empty)) { continue; }
+            let mut error = "";
+            let cells: Vec<Value> = row.iter().map(|cell| match cell {
+                Data::Empty => json!(""),
+                Data::Error(_) => { error = "工作表含错误单元格"; json!("") }
+                // 在工作簿内换算日期，兼容 Excel 的 1900 / 1904 两套日期基准。
+                Data::DateTime(d) if d.is_datetime() => {
+                    let (y, m, day, h, min, sec, _) = d.to_ymd_hms_milli();
+                    json!(format!("{y:04}-{m:02}-{day:02}T{h:02}:{min:02}:{sec:02}"))
+                }
+                Data::Int(n) => json!(n),
+                Data::Float(n) => json!(n),
+                _ => Value::String(cell.to_string()),
+            }).collect();
+            let mut item = json!({"line":first_line + i, "error":error});
+            item["cells"] = Value::Array(cells);
+            rows.push(item);
+        }
+        return Ok(Value::Array(rows));
+    }
     let mut rows = range.rows();
     let Some(first) = rows.next() else { return Ok(json!([])) };
     let mut used = HashSet::new();

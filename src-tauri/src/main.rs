@@ -200,12 +200,32 @@ fn startup_background() -> Color {
     }
 }
 
+/// WebView2 不响应 target="_blank" 的新窗口请求，webview 内的外链点击没有反应。
+/// 前端 js/external-link.js 拦截 http(s) 外链点击后调用本命令，交给系统默认浏览器打开。
+/// 仅放行 http/https，避免被当成任意程序启动器。
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err("仅支持打开 http/https 外部链接".to_owned());
+    }
+    // Windows 下 explorer 会把 http(s) URL 转交默认浏览器；CreateProcess 不经 cmd 解析，
+    // URL 里的 & 等字符不会被 shell 截断，也无需处理 cmd start 的引号规则。
+    std::process::Command::new("explorer")
+        .arg(trimmed)
+        .spawn()
+        .map_err(|e| format!("无法调用系统默认浏览器：{e}"))?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     if !first_instance()? {
         return Ok(());
     }
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![open_external])
         .setup(|app| {
             let local = server::normalize_resource_dir(&app.path().app_local_data_dir()?);
             let mut log = logs::Log::new(&local.join("data"), layout("logs="));

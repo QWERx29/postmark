@@ -1,7 +1,7 @@
 /**
  * 机构号查询 — 渲染层封装
  * =======================
- * 真正请求 11185 网点接口的是服务端（orgcode.js）：
+ * 真正请求 11185 网点接口的是服务端（files/crawl/org.rs）：
  *   POST /api/orgcode/lookup       按网点名称查机构号
  *   POST /api/orgcode/lookup-code  按机构号查网点
  * 接口对带 Origin 的跨源请求返回 403，浏览器里直接 fetch 拿不到数据。
@@ -31,9 +31,10 @@
   /**
    * 按网点名称查机构号。
    * @param {{province?:string, city?:string, district?:string, name?:string}} input
-   * @returns {Promise<object>} 服务端原样返回的结构，见 orgcode.js
+   * @param {{signal?:AbortSignal, fresh?:boolean}} [options] 工作台独立管理带时间的缓存
+   * @returns {Promise<object>} 服务端原样返回的结构
    */
-  async function lookup(input) {
+  async function lookup(input, options = {}) {
     const province = normalize(input && input.province);
     const city = normalize(input && input.city);
     const district = normalize(input && input.district);
@@ -48,7 +49,7 @@
     }
 
     const key = [province, city, district, name, radius].join('|');
-    if (cache.has(key)) return cache.get(key);
+    if (!options.fresh && cache.has(key)) return cache.get(key);
 
     if (typeof fetch !== 'function') {
       throw new Error('当前环境不支持 fetch');
@@ -56,16 +57,19 @@
 
     const payload = { province, city, district, name };
     if (radius) payload.radius = radius;
+    if (options.fresh) payload.fresh = true;
 
     const res = await fetch('/api/orgcode/lookup', {
       method: 'POST',
+      signal: options.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (res.status === 429) return { ok: false, reason: 'throttled', message: '查询过于频繁，请稍后重试' };
     if (!res.ok) throw new Error('机构号查询接口返回 HTTP ' + res.status);
     const data = await res.json();
     // 请求失败（网络 / 接口异常）不进缓存，下次还能重试
-    if (data && data.ok === false) return data;
+    if (options.fresh || options.signal?.aborted || (data && data.ok === false)) return data;
     return remember(key, data);
   }
 
@@ -78,7 +82,7 @@
   /**
    * 按机构号查网点。
    * @param {string} orgCode 8 位机构号
-   * @param {{orgTypes?:string[]}} [options] 只查某几类网点时传入，默认 ['5','9']
+   * @param {{orgTypes?:string[], signal?:AbortSignal, fresh?:boolean}} [options] 默认查询 ['5','9']
    * @returns {Promise<object>} 服务端原样返回的结构（含 orgName / orgAddress / provName）
    */
   async function lookupByCode(orgCode, options) {
@@ -91,20 +95,23 @@
       ? options.orgTypes.filter(Boolean)
       : [];
     const key = '#code|' + code + '|' + (orgTypes.join(',') || '5,9');
-    if (cache.has(key)) return cache.get(key);
+    if (!options?.fresh && cache.has(key)) return cache.get(key);
     if (typeof fetch !== 'function') throw new Error('当前环境不支持 fetch');
 
     const payload = { orgCode: code };
     if (orgTypes.length) payload.orgTypes = orgTypes;
+    if (options?.fresh) payload.fresh = true;
 
     const res = await fetch('/api/orgcode/lookup-code', {
       method: 'POST',
+      signal: options?.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (res.status === 429) return { ok: false, reason: 'throttled', message: '查询过于频繁，请稍后重试' };
     if (!res.ok) throw new Error('机构号查询接口返回 HTTP ' + res.status);
     const data = await res.json();
-    if (data && data.ok === false) return data;
+    if (options?.fresh || options?.signal?.aborted || (data && data.ok === false)) return data;
     return remember(key, data);
   }
 

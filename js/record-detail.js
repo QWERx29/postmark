@@ -84,6 +84,16 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  /** 标签行文本：多个标签用「、」连接；无标签返回空串，由 row 的占位符显示「无」 */
+  function tagsText(rec) {
+    const raw = rec && rec.tags;
+    if (!Array.isArray(raw)) return '';
+    return raw
+      .map((t) => String(t == null ? '' : t).trim())
+      .filter(Boolean)
+      .join('、');
+  }
+
   function locOf(rec) {
     return [rec.province, rec.city, rec.district].filter(Boolean).join(' / ');
   }
@@ -354,6 +364,7 @@
         row('戳号 / 材质', stampText(rec)),
         row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
         row('录入时间', fmtTime(rec.createdAt)),
+        row('标签', tagsText(rec), '无'),
         row('备注', rec.notes, '无', { md: true }),
       ].filter(Boolean).join('');
       sectionTitle = '日戳信息';
@@ -515,7 +526,7 @@
     if (els.historyClear) els.historyClear.disabled = false;
 
     els.historyList.innerHTML = list.map((entry) => {
-      const action = entry.action === 'restore' ? '恢复前' : '编辑前';
+      const action = { instCheck: '机构号核验前', coordFill: '批量补坐标前', restore: '恢复前' }[entry.action] || '编辑前';
       return `
         <div class="record-history-row">
           <div class="record-history-main">

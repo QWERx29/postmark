@@ -7,7 +7,6 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 const MB: usize = 1024 * 1024;
 const TABLES: [&str; 16] = ["records", "meters", "mails", "returns", "wishes", "scenics", "offices", "images",
     "trash", "trashMeters", "trashMails", "trashReturns", "trashWishes", "trashScenics", "trashOffices", "trashImages"];
-const DATA_TABLES: usize = 8;
 static BACKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, thiserror::Error)]
@@ -131,11 +130,14 @@ fn delete(dir: &Path, body: Value) -> Result<Value> {
 }
 
 fn normalize(mut src: Value) -> Value {
-    let mut out = json!({"hasWishes":src.get("wishes").is_some(),"hasAchievements":src.get("achievements").is_some(),
-        "hasScenics":src.get("scenics").is_some(),"hasOffices":src.get("offices").is_some(),"hasImages":src.get("images").is_some(),
+    let mut out = json!({"hasAchievements":src["achievements"].is_object() && src["hasAchievements"] != false,
         "achievements":null,"history":null});
     for key in TABLES {
-        out[key] = if src[key].is_array() { src[key].take() } else { json!([]) };
+        // 旧包经二次规范化仍要区分缺表和明确保存的空表。
+        let flag = format!("has{}{}", key[..1].to_ascii_uppercase(), &key[1..]);
+        let present = src[key].is_array() && src[flag.as_str()] != false;
+        out[flag.as_str()] = json!(present);
+        out[key] = if present { src[key].take() } else { json!([]) };
     }
     if src["achievements"].is_object() { out["achievements"] = src["achievements"].take(); }
     if src["history"]["entries"].is_object() {
@@ -195,7 +197,9 @@ fn create(site: &Site, mut body: Value, snapshot: bool) -> Result<Value> {
         counts[key] = json!(tables[key].as_array().map_or(0, Vec::len));
     }
     let images = if snapshot { vec![] } else { walk(&site.paths.images)? };
-    if images.is_empty() && TABLES[..DATA_TABLES].iter().all(|key| counts[*key] == 0) {
+    let protective = snapshot && matches!(body["reason"].as_str(), Some("before-restore" | "before-restore-snapshot"));
+    if !protective && images.is_empty() && TABLES.iter().all(|key| counts[*key] == 0)
+        && counts["achievements"] == 0 && tables["history"]["entries"].as_object().is_none_or(|o| o.is_empty()) {
         return Err(bad(if snapshot { "当前没有可保存的数据" } else { "当前没有可备份的数据" }));
     }
     let dir = &site.paths.backups;

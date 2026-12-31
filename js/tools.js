@@ -12,6 +12,8 @@
   // （网点数据在应用启动后才从 base 导入，初始化时下拉可能还是空的）
   let refreshPOSearch = () => {};
   let refreshRandomPO = () => {};
+  // 网点检索高级筛选弹窗的收起函数（initPOSearchTool 里赋值；供 app.js 的 Esc 链与页面切换调用）
+  let poSearchCloseFilter = () => false;
 
   // ============================================================
   // 工具1: 机构号查询
@@ -1880,6 +1882,9 @@
     }
 
     listEl.innerHTML = rows.join('');
+    if (!rec.regionOffice && (rec.source === 'post' || rec.source === 'spb')) {
+      listEl.appendChild(OfficeChangeView.watchEditor(rec));
+    }
 
     // P2-03-05：网点级统一关联展示（邮资机戳 / 风景文化日戳 / 图片），重开详情时重新读取最新状态
     if (typeof OfficeLinks !== 'undefined' && OfficeLinks.getByCode && rec.code) {
@@ -1916,7 +1921,6 @@
     const districtSel = $('tool-po-search-district');
     const sourceSel = $('tool-po-search-source');
     const keywordInput = $('tool-po-search-input');
-    const historyCb = $('tool-po-search-history');
     const clearBtn = $('tool-po-search-clear');
     const bodyEl = $('tool-po-search-body');
     const metaEl = $('tool-po-search-meta');
@@ -1979,7 +1983,7 @@
     /** 检索并回到第 1 页（筛选条件变化时调用） */
     function runSearch() {
       pageNo = 1;
-      const withHistory = !historyCb || historyCb.checked;
+      const withHistory = poFilterState.history;
       const query = {
         province: provinceSel.value,
         city: citySel.value,
@@ -1991,7 +1995,15 @@
         // 分页展示：检索结果不再截断，由 renderResults 按 PO_SEARCH_PAGE_SIZE 分页
         limit: Number.MAX_SAFE_INTEGER,
       };
-      const results = PODatabase.search(query);
+      // 高级筛选·关键字搜索范围：全勾时不传（按全部字段），部分勾选时只传选中的字段
+      if (!poScopeIsDefault()) query.scope = PO_SCOPE_KEYS.filter(k => poFilterState.scope[k]);
+      let results = PODatabase.search(query);
+      // 高级筛选·收集状态：'yes' 只看已收集（非历史且命中收集记录），'no' 只看未收集
+      if (poFilterState.collected === 'yes') {
+        results = results.filter(r => !r.historical && isCollected(r));
+      } else if (poFilterState.collected === 'no') {
+        results = results.filter(r => r.historical || !isCollected(r));
+      }
       const total = PODatabase.count();
       const historyTotal = PODatabase.historyCount();
 
@@ -2099,7 +2111,6 @@
     });
     districtSel.addEventListener('change', runSearch);
     sourceSel.addEventListener('change', runSearch);
-    if (historyCb) historyCb.addEventListener('change', runSearch);
     keywordInput.addEventListener('input', () => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 200);
@@ -2113,7 +2124,6 @@
       districtSel.value = '';
       sourceSel.value = '';
       keywordInput.value = '';
-      if (historyCb) historyCb.checked = true;
       populateCities();
       populateDistricts();
       runSearch();
@@ -2175,6 +2185,127 @@
         if (e.target === detailOverlay) closePODetail();
       });
     }
+
+    // ---- 高级筛选（收集状态 + 历史归档 + 关键字搜索范围） ----
+    // 关键字范围：名称 / 地址 / 邮编；全勾 = 按全部字段搜索（旧行为）
+    const PO_SCOPE_KEYS = ['name', 'address', 'postalCode'];
+    const PO_SCOPE_INPUT_IDS = {
+      name: 'po-scope-name',
+      address: 'po-scope-address',
+      postalCode: 'po-scope-postal',
+    };
+    /** 已应用的筛选状态（弹窗「应用筛选」后生效；未应用前不影响检索） */
+    const poFilterState = { collected: '', history: true, scope: { name: true, address: true, postalCode: true } };
+
+    function poScopeIsDefault() {
+      return PO_SCOPE_KEYS.every(k => poFilterState.scope[k]);
+    }
+
+    /** 生效中的高级筛选条数（角标 / 高亮 / 清除按钮用） */
+    function poAdvancedFilterCount() {
+      let n = 0;
+      if (poFilterState.collected) n++;
+      if (!poFilterState.history) n++;
+      if (!poScopeIsDefault()) n++;
+      return n;
+    }
+
+    function renderPOFilterUI() {
+      const badge = $('po-filter-badge');
+      const advBtn = $('po-search-advanced');
+      const clearBtn = $('po-filter-clear');
+      const n = poAdvancedFilterCount();
+      if (badge) { badge.textContent = String(n); badge.hidden = n === 0; }
+      if (advBtn) advBtn.classList.toggle('is-active', n > 0);
+      if (clearBtn) clearBtn.hidden = n === 0;
+    }
+
+    /** 把已应用状态写回弹窗表单（打开弹窗时调用） */
+    function syncPOFilterForm() {
+      const collectedSel = $('po-filter-collected');
+      if (collectedSel) collectedSel.value = poFilterState.collected;
+      const histCb = $('po-filter-history');
+      if (histCb) histCb.checked = poFilterState.history;
+      PO_SCOPE_KEYS.forEach(k => {
+        const cb = $(PO_SCOPE_INPUT_IDS[k]);
+        if (cb) cb.checked = !!poFilterState.scope[k];
+      });
+    }
+
+    function openPOFilter() {
+      syncPOFilterForm();
+      const overlay = $('po-filter-overlay');
+      if (overlay) { overlay.classList.add('active'); document.body.style.overflow = 'hidden'; }
+    }
+
+    /** 收起弹窗；返回当时是否开着（供 app.js 的 Esc 链判断是否已消费这次 Esc） */
+    function closePOFilterImpl() {
+      const overlay = $('po-filter-overlay');
+      const wasOpen = overlay && overlay.classList.contains('active');
+      if (overlay) overlay.classList.remove('active');
+      document.body.style.overflow = '';
+      return !!wasOpen;
+    }
+
+    /** 重置弹窗表单（不应用，只改表单；点「重置」时调用） */
+    function resetPOFilterForm() {
+      const collectedSel = $('po-filter-collected');
+      if (collectedSel) collectedSel.value = '';
+      const histCb = $('po-filter-history');
+      if (histCb) histCb.checked = true;
+      PO_SCOPE_KEYS.forEach(k => {
+        const cb = $(PO_SCOPE_INPUT_IDS[k]);
+        if (cb) cb.checked = true;
+      });
+    }
+
+    /** 应用弹窗表单 → 生效 → 收起 → 重新检索 */
+    function applyPOFilter() {
+      const collectedSel = $('po-filter-collected');
+      poFilterState.collected = collectedSel ? collectedSel.value : '';
+      const histCb = $('po-filter-history');
+      poFilterState.history = histCb ? histCb.checked : true;
+      PO_SCOPE_KEYS.forEach(k => {
+        const cb = $(PO_SCOPE_INPUT_IDS[k]);
+        poFilterState.scope[k] = cb ? cb.checked : true;
+      });
+      closePOFilterImpl();
+      renderPOFilterUI();
+      runSearch();
+    }
+
+    /** 清除高级筛选（不影响工具栏的地区 / 来源 / 关键字） */
+    function clearPOFilter() {
+      poFilterState.collected = '';
+      poFilterState.history = true;
+      PO_SCOPE_KEYS.forEach(k => { poFilterState.scope[k] = true; });
+      syncPOFilterForm();
+      renderPOFilterUI();
+      runSearch();
+    }
+
+    // 事件绑定
+    const poAdvBtn = $('po-search-advanced');
+    if (poAdvBtn) poAdvBtn.addEventListener('click', openPOFilter);
+    const poFilterClearBtn = $('po-filter-clear');
+    if (poFilterClearBtn) poFilterClearBtn.addEventListener('click', clearPOFilter);
+    const poFilterOverlay = $('po-filter-overlay');
+    const poFilterClose = $('po-filter-close');
+    const poFilterCancel = $('po-filter-cancel');
+    const poFilterReset = $('po-filter-reset');
+    const poFilterApply = $('po-filter-apply');
+    if (poFilterClose) poFilterClose.addEventListener('click', closePOFilterImpl);
+    if (poFilterCancel) poFilterCancel.addEventListener('click', closePOFilterImpl);
+    if (poFilterReset) poFilterReset.addEventListener('click', resetPOFilterForm);
+    if (poFilterApply) poFilterApply.addEventListener('click', applyPOFilter);
+    if (poFilterOverlay) {
+      poFilterOverlay.addEventListener('click', (e) => {
+        if (e.target === poFilterOverlay) closePOFilterImpl();
+      });
+    }
+    renderPOFilterUI();
+    // 供 app.js 的 Esc 链与 hidePOSearchPage 收起弹窗
+    poSearchCloseFilter = closePOFilterImpl;
 
     // ---- 刷新（重建筛选下拉，尽量保留当前选择） ----
     function refresh() {
@@ -2278,6 +2409,7 @@
     const totalEl = $('tool-postage-total');
     const metaEl = $('tool-postage-meta');
     const breakdownEl = $('tool-postage-breakdown');
+    const emptyEl = $('tool-postage-empty');
 
     if (!calc || !destSel || !countrySel || !codeSel || !modeSel || !weightInput) return;
 
@@ -2359,6 +2491,7 @@
     function render() {
       resultEl.hidden = true;
       errorEl.hidden = true;
+      if (emptyEl) emptyEl.hidden = true;
       errorEl.textContent = '';
       totalEl.textContent = '';
       metaEl.textContent = '';
@@ -2405,10 +2538,12 @@
       const missing = !scope || !code || (scope === 'intl' && !countrySel.value)
         || (scope !== 'domestic' && !mode) || (raw === '' && !weightInput.disabled);
       if (missing) {
+        if (emptyEl) emptyEl.hidden = false;
         hintEl.textContent = '先选择寄达地和业务代码，再填写重量；结果会自动更新。';
         return;
       }
       if (!(Number(raw) > 0) && !weightInput.disabled) {
+        if (emptyEl) emptyEl.hidden = false;
         hintEl.textContent = '请输入大于 0 的重量（克）。';
         return;
       }
@@ -2602,6 +2737,7 @@
     refreshPOSearch: () => refreshPOSearch(),
     refreshRandomPO: () => refreshRandomPO(),
     closePODetail: () => closePODetail(),
+    closePOSearchFilter: () => poSearchCloseFilter(),
     openPODetail: (rec) => openPODetail(rec),
     isCollected: (rec) => isCollected(rec),
     findCollectedRecords: (rec) => findCollectedRecords(rec),

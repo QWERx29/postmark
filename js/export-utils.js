@@ -55,8 +55,8 @@
     return response;
   }
 
-  async function importFile(format, file) {
-    const response = await request('/api/import/' + format, file);
+  async function importFile(format, file, options = {}) {
+    const response = await request('/api/import/' + format + (options.preview ? '?preview=1' : ''), file);
     return response.json();
   }
 

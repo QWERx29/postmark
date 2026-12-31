@@ -233,10 +233,10 @@
   function checkPendingInst(ctx) {
     const items = [];
     ctx.records.forEach((r) => {
+      if (!RecordStore.needsInstCheck(r)) return;
       const code = norm(r.institutionCode);
-      if (/^\d{8}$/.test(code) && r.instCodePending !== true) return;
       items.push(makeItem(r, r.postOffice || '(无名称)',
-        code ? `机构号 ${code}，标记为待核` : '机构号为空', 'record'));
+        code ? `机构号 ${code}，${/^\d{8}$/.test(code) ? '标记为待核' : '格式无效'}` : '机构号为空', 'record'));
     });
     return { items, note: '' };
   }

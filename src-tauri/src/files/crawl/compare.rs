@@ -188,6 +188,40 @@ fn key(src: &str, row: &[String], loose: bool) -> String {
     [src,&row[0],&row[1],&row[2],&name].join("\x01")
 }
 
+// 供前端与个人收藏交叉匹配。保留两侧原始列，不受智能报告展示条数限制。
+fn collect_impacts(prefix: &str, src: &str, new: &Rows, old: &Rows, analysis: &Analysis,
+                   known: &HashSet<String>, impacts: &mut Vec<Value>) {
+    if analysis.changes.is_empty() && analysis.left.is_empty() && analysis.right.is_empty() { return; }
+    // 与 analyze 的精确配对键一致，未变动的同名行也可能造成歧义。
+    let duplicates = |rows: &Rows| {
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for r in rows {
+            let k = (r[2].clone(), norm(&r[3]));
+            if !seen.insert(k.clone()) { repeated.insert(k); }
+        }
+        repeated
+    };
+    let prior = duplicates(old);
+    let current = duplicates(new);
+    let mut push = |before: Option<&Vec<String>>, after: Option<&Vec<String>>, change: &Value| {
+        let ambiguous = before.is_some_and(|r| prior.contains(&(r[2].clone(),norm(&r[3]))))
+            || after.is_some_and(|r| current.contains(&(r[2].clone(),norm(&r[3]))));
+        impacts.push(json!({"prefix":prefix,"source":src,"before":before,"after":after,
+            "ambiguous":ambiguous,"level":change["matchLevel"],"categories":change["categories"]}));
+    };
+    for c in &analysis.changes {
+        push(Some(&old[c["idx2"].as_u64().unwrap() as usize]),
+             Some(&new[c["idx1"].as_u64().unwrap() as usize]),c);
+    }
+    for &i in &analysis.left {
+        let r = &new[i];
+        if r[3].contains("撤销") && known.contains(&key(src,r,true)) { continue; }
+        push(None,Some(r),&Value::Null);
+    }
+    for &j in &analysis.right { push(Some(&old[j]),None,&Value::Null); }
+}
+
 fn details(prefix: &str, src: &str, new: &Rows, old: &Rows, analysis: &Analysis,
            known: &HashSet<String>, report: &mut String) -> Value {
     let post = src == "post";
@@ -289,15 +323,16 @@ pub(super) fn run(site: &Site, job: &Job) -> Result<Value> {
     let output = &paths.exports;
     let current = scan(output)?;
     let previous = scan(&base)?;
+    let at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     if current.is_empty() {
         if apply {
             return Ok(json!({"updated":0,"deleted":[],"copied":[],"rewritten":[],"archived":0,
-                "archiveByReason":{},"archivePath":null,"baseDir":base}));
+                "archiveByReason":{},"archivePath":null,"baseDir":base,"impactRows":[],"impactAt":at}));
         }
         if previous.is_empty() {
             return Ok(json!({"compared":0,"added":0,"missing":0,"reportPath":null,"reportText":"",
                 "pairs":[],"intelligentReportPath":null,"intelligentReportText":"","intelligent":[],
-                "outputFileCount":0,"baseFileCount":0,"canApply":false}));
+                "outputFileCount":0,"baseFileCount":0,"canApply":false,"impactRows":[],"impactAt":at}));
         }
     }
     let prefixes: BTreeSet<_> = current.keys().chain(previous.keys()).collect();
@@ -307,13 +342,13 @@ pub(super) fn run(site: &Site, job: &Job) -> Result<Value> {
     archive.retain(|r| archived.insert(key(&r[0],&r[1..],false)));
     let before = archive.len();
     let mut live = HashSet::new();
-    let at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let mut report = format!("对比报告 — {at}\n新文件目录 {}\n参考库 {}\n",output.display(),base.display());
     let mut smart = String::new();
     let (mut compared,mut added,mut missing) = (0,0,0);
     let (mut total,mut revoked_total) = (0,0);
     let mut pairs = vec![];
     let mut intelligent = vec![];
+    let mut impacts = vec![];
     let mut by_prefix = vec![];
     let mut files = vec![];
     let mut obsolete = vec![];
@@ -360,6 +395,7 @@ pub(super) fn run(site: &Site, job: &Job) -> Result<Value> {
         if let Some(old_name) = prior {
             if *old_name!=target { obsolete.push(old_name); }
             let analysis = analyze(job,&new,&old,post)?;
+            collect_impacts(prefix,src,&new,&old,&analysis,&known,&mut impacts);
             for c in &analysis.changes {
                 if c["details"]["name_old"].is_string() {
                     save(&old[c["idx2"].as_u64().unwrap() as usize],"名称变化");
@@ -443,7 +479,8 @@ pub(super) fn run(site: &Site, job: &Job) -> Result<Value> {
         for name in &obsolete { fs::remove_file(child(&dest,name)?)?; }
         return Ok(json!({"updated":files.len(),"deleted":obsolete,"copied":copied,"rewritten":rewritten,
             "archived":archive.len(),"archiveByReason":reasons,"archiveAdded":archive_added,
-            "archiveRestored":restored,"archivePath":path,"baseDir":dest}));
+            "archiveRestored":restored,"archivePath":path,"baseDir":dest,
+            "impactRows":impacts,"impactAt":at}));
     }
     let library = match published {
         Ok(path) => {
@@ -474,5 +511,6 @@ pub(super) fn run(site: &Site, job: &Job) -> Result<Value> {
     Ok(json!({"compared":compared,"added":added,"missing":missing,"reportPath":path,
         "reportText":report,"pairs":pairs,"intelligentReportPath":smart_path,"intelligentReportText":smart,
         "intelligent":intelligent,"outputFileCount":current.len(),"baseFileCount":previous.len(),
-        "canApply":!current.is_empty(),"plan":plan,"refLibrary":library}))
+        "canApply":!current.is_empty(),"plan":plan,"refLibrary":library,
+        "impactRows":impacts,"impactAt":at}))
 }

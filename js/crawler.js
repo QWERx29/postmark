@@ -1083,16 +1083,26 @@
             `对比 ${st.result.compared} 对 | 新增 ${st.result.added} | 缺失 ${st.result.missing}` +
             archiveSummaryText(st.result);
 
-          // 对比结果改为弹窗展示；能更新 base 时，弹窗底部给出「确认更新 base」
+          // 在刷新参考库之前保存与本人有关的旧值，预览不写入关注历史。
+          if (st.result.canApply && Array.isArray(st.result.impactRows)) {
+            try {
+              st.result.impactBatch = OfficeChanges.preview(st.result);
+              delete st.result.impactRows;
+            } catch (err) {
+              summaryText.textContent += ' | 生成影响报告失败：' + err.message;
+            }
+          }
           lastCompareResult = st.result;
           applyBtn.disabled = !st.result.canApply;
           viewReportBtn.disabled = false;
-          openReportModal(buildCompareSpec(st.result, st.result.canApply ? doApply : null));
+          if ($('crawler-page')?.style.display !== 'none') {
+            openReportModal(buildCompareSpec(st.result, st.result.canApply ? doApply : null));
+          }
 
           // 参考库在「对比」这一步刷新（爬取结束后不再刷新）。
           // 弹窗先弹出来，刷新在后台继续，完成后把结果补到汇总行上。
           const lib = await refreshReference(st.result.refLibrary);
-          if (lib) {
+          if (lib && lastCompareResult === st.result && st.result.canApply) {
             summaryText.textContent +=
               ` | 参考库：当前 ${lib.current} 条 / 历史 ${lib.history} 条`;
           }
@@ -1160,21 +1170,78 @@
     });
 
     async function doApply() {
+      if (activeJob || !lastCompareResult?.canApply || applyBtn.disabled) return;
       applyBtn.disabled = true;
       startBtn.disabled = true;
+      viewReportBtn.disabled = true;
       await runJob({
         body: { kind: 'apply-base' },
         jobLabel: '确认更新 base',
         logEl,
         statusEl,
         onDone: async (st) => {
-          startBtn.disabled = false;
-          if (!st || st.state !== 'done') return;
-          applyBtn.disabled = true;
+          if (!st || st.state !== 'done') {
+            startBtn.disabled = viewReportBtn.disabled = false;
+            applyBtn.disabled = !lastCompareResult.canApply;
+            return;
+          }
+          lastCompareResult.canApply = false;
+          if (st.result.updated === 0) {
+            delete lastCompareResult.impactBatch;
+            startBtn.disabled = viewReportBtn.disabled = false;
+            summaryText.textContent = '未找到可应用的采集文件，base 未更新。请重新采集并对比。';
+            if ($('crawler-page')?.style.display !== 'none') await Dialog.alert(summaryText.textContent);
+            return;
+          }
           summaryText.textContent = `base 已更新 ${st.result.updated} 个文件` +
             (st.result.archived ? ` | base_old 归档 ${st.result.archived} 条` : '');
+          let impactText = '';
+          let failed = false;
+          if (Array.isArray(st.result.impactRows)) {
+            const report = lastCompareResult;
+            let batch;
+            const save = async () => {
+              if (!batch) {
+                batch = OfficeChanges.appliedBatch(st, report.impactBatch);
+                delete st.result.impactRows;
+              }
+              report.impactBatch = await OfficeChanges.saveBatch(batch);
+              return '影响我的收藏 · ' + report.impactBatch.rows.length + ' 条变更';
+            };
+            try {
+              impactText = await save();
+            } catch (err) {
+              failed = true;
+              // 此时 base 已经写入，不再把原来的预览显示为待确认。
+              delete report.impactBatch;
+              impactText = '变更记录和关注提醒未保存，请在对比汇总中重试：' + err.message;
+              const retry = document.createElement('button');
+              retry.className = 'btn-secondary';
+              retry.textContent = '重新保存变更记录 · ' + st.result.impactAt;
+              retry.onclick = async () => {
+                retry.disabled = true;
+                try {
+                  const text = await save();
+                  retry.remove();
+                  if (report === lastCompareResult) summaryText.textContent = summaryText.textContent.replace(impactText, text);
+                  window.showToast(text, 'success');
+                } catch (e) {
+                  await Dialog.alert(e.message);
+                  retry.disabled = false;
+                }
+              };
+              summaryEl.after(retry);
+            }
+            summaryText.textContent += ' | ' + impactText;
+          }
+          startBtn.disabled = viewReportBtn.disabled = false;
+          if ($('crawler-page')?.style.display === 'none') {
+            if (failed) window.showToast(impactText, 'error');
+            return;
+          }
           await Dialog.alert(
             `base 目录已更新：${st.result.updated} 个文件。\n\n` +
+            (impactText ? impactText + '\n\n' : '') +
             (st.result.deleted.length ? `删除旧文件：${st.result.deleted.join('、')}\n\n` : '') +
             (st.result.archived
               ? `base_old 归档：${st.result.archived} 条` +
@@ -1469,7 +1536,7 @@
     // Esc 关闭。注意 app.js 也监听 document 的 keydown，
     // 它通过 CrawlerPage.closeReport() 的返回值决定是否继续隐藏页面。
     const onKey = (e) => {
-      if (e.key === 'Escape') closeReportModal();
+      if (e.key === 'Escape' && !$('dialog-overlay')?.classList.contains('active')) closeReportModal();
     };
     document.addEventListener('keydown', onKey);
 
@@ -2889,14 +2956,18 @@
   /**
    * 智能比较报告弹窗。onApply 非空时提供「确认更新 base」按钮。
    *
-   * 正文分两个标签页：「更新方案」= 确认后 base 会怎么变；「对比报告」= 本次差异明细。
-   * 两边内容都很大，所以标签内容惰性构建（见 makeTabs）。
+   * 更新方案、对比报告、个人影响按需构建（见 makeTabs）。
    */
   function buildCompareSpec(result, onApply) {
-    const body = makeTabs([
+    const tabs = [
       { key: 'plan', label: '更新方案', build: () => buildComparePlanPanel(result) },
       { key: 'report', label: '对比报告', build: () => buildCompareReportPanel(result) },
-    ]);
+    ];
+    if (result.impactBatch) {
+      tabs.push({ key: 'impact', label: '影响我的收藏 · ' + result.impactBatch.rows.length,
+        build: () => OfficeChangeView.report({ batch: result.impactBatch, close: closeReportModal }) });
+    }
+    const body = makeTabs(tabs);
 
     const buttons = [];
     if (onApply && result.canApply) {
@@ -2917,6 +2988,15 @@
   // ============================================================
   // 初始化 / 对外接口
   // ============================================================
+
+  // 首页和网点检索在用户首次进入数据抓取前也能打开变更记录。
+  function openChanges(filter) {
+    openReportModal({ title: '网点关注与变更记录',
+      body: OfficeChangeView.report({ filter, close: closeReportModal }) });
+  }
+  $('btn-office-unread')?.addEventListener('click', () => openChanges('unread'));
+  $('btn-office-watches')?.addEventListener('click', () => openChanges('manage'));
+  $('btn-compare-impact')?.addEventListener('click', () => openChanges('all'));
 
   let inited = false;
 
@@ -2945,9 +3025,9 @@
     if (provincesLoaded) renderSummaries();
   }
 
-  /** 页面隐藏时调用：停止 UI 轮询（后台作业继续跑） */
+  /** 对比和确认仍需接收结果，以便完成参考库刷新和关注提醒。 */
   function suspend() {
-    if (pollTimer) {
+    if (pollTimer && !['compare', 'apply-base'].includes(activeJob?.kind)) {
       clearTimeout(pollTimer);
       pollTimer = null;
     }

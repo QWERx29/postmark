@@ -518,7 +518,7 @@
     if (!term) return list;
     return list.filter(r => [
       r.province, r.city, r.district,
-      r.name, r.address, r.postalCode, r.content, r.notes,
+      r.name, r.address, r.postalCode, WishStore.requestText(r), r.notes,
       WishStore.STATUS_LABEL[r.status],
       r.sendDate, r.replyDate,
     ].some(v => String(v || '').toLowerCase().includes(term)));
@@ -609,7 +609,7 @@
         </td>
         <td class="wish-address-cell" title="${escAttr(r.address)}">${esc(r.address) || '-'}</td>
         <td class="wish-postal">${esc(r.postalCode) || '-'}</td>
-        <td class="wish-content-cell" title="${escAttr(r.content)}">${esc(r.content) || '-'}</td>
+        <td class="wish-content-cell" title="${escAttr(WishStore.requestText(r))}">${esc(WishStore.requestText(r)) || '-'}</td>
         <td>${statusBadge(r.status)}${WishStore.overdueInfo(r) ? `<span class="wish-overdue-badge" title="超过 ${WishStore.overdueInfo(r).limit} 天">超期 ${WishStore.overdueInfo(r).days} 天</span>` : ''}</td>
         <td class="wish-date">${esc(fmtDate(r.sendDate))}</td>
         <td class="wish-date">${esc(fmtDate(r.replyDate))}</td>
@@ -797,7 +797,7 @@
         r.postalCode || '',
         r.name || '',
         r.address || '',
-        r.content || '',
+        WishStore.requestText(r),
         WishStore.STATUS_LABEL[r.status] || r.status || '',
         r.sendDate || '',
         r.replyDate || '',
@@ -848,7 +848,7 @@
     els.detailMailBtn.textContent = mail ? '查看邮件' : '生成待发邮件';
     els.detailRecordBtn.textContent = linkedRecord ? '查看日戳' : '录入日戳';
 
-    const content = String(rec.content || '').trim();
+    const content = WishStore.requestText(rec);
     els.detailContent.textContent = content || '（未填写求戳内容）';
     els.detailContent.classList.toggle('is-empty', !content);
 
@@ -962,6 +962,9 @@
     els.fStatus.value = isEdit && WishStore.STATUSES.includes(rec.status)
       ? rec.status : WishStore.DEFAULT_STATUS;
     els.fContent.value = isEdit ? rec.content : '';
+    $('wish-targets').querySelectorAll('input').forEach(box => {
+      box.checked = Boolean(rec && rec.targetKinds?.includes(box.value));
+    });
     els.fNotes.value = isEdit ? rec.notes : '';
     if (typeof Markdown !== 'undefined') Markdown.refresh(els.fNotes);
 
@@ -1032,15 +1035,31 @@
       address,
       postalCode,
       content,
+      targetKinds: Array.from($('wish-targets').querySelectorAll('input:checked'), box => box.value),
       status,
       sendDate: dates.sendDate,
       replyDate: dates.replyDate,
       notes,
     };
 
+    // 同一网点允许补求另一种戳。仅核对新指定的目标，不阻拦旧愿望修改状态或备注。
+    const previous = id && WishStore.getById(id);
+    const kept = previous && WishStore.officeKey(previous) === WishStore.officeKey(data)
+      ? WishStore.targets(previous) : [];
+    const requested = WishStore.targets(data).filter(k => !kept.includes(k));
+    if (requested.length) {
+      const others = WishStore.officeIndex().find(data).filter(w => w.id !== id);
+      const remaining = WishStore.remainingTargets(others, requested);
+      const duplicate = requested.filter(k => !remaining.includes(k));
+      if (duplicate.length) {
+        const labels = duplicate.map(k => WishStore.TARGET_LABEL[k]).join('、');
+        await Dialog.alert(`「${name}」已有求取${labels}的愿望，请核对网点和戳种。`);
+        return;
+      }
+    }
+
     if (id) {
-      const rec = WishStore.getById(id);
-      if (!rec) {
+      if (!previous) {
         closeForm();
         await Dialog.alert('该记录已不存在，可能已被删除');
         return;
@@ -1110,6 +1129,10 @@
         render();
       });
     }
+    $('wish-targets').innerHTML = Object.entries(WishStore.TARGET_LABEL).map(([kind, label]) =>
+      `<label class="crawler-check"><input type="checkbox" value="${kind}"> ${label}</label>`).join('');
+    $('btn-wish-pick').addEventListener('click', () => WishPicker.open('office'));
+    $('btn-wish-gaps').addEventListener('click', () => WishPicker.open('all'));
     if (els.exportBtn) els.exportBtn.addEventListener('click', exportWishes);
     if (els.checkAll) {
       els.checkAll.addEventListener('change', () => {

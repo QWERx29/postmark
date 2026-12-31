@@ -152,6 +152,9 @@ const OfficeMapPage = (function () {
   const refAutoKeys = new Set();
 
   const filters = { province: '', city: '', district: '', status: '', keyword: '' };
+  // 查缺定位只显示一个网点，退出时还原常规分布图的下钻范围和开关。
+  let targetOffice = null;
+  let previousView = null;
 
   // 上次选的底图（本机偏好）；高德要先有本机保存的 Key，否则静默回到内置地图
   try {
@@ -292,16 +295,19 @@ const OfficeMapPage = (function () {
    * 区县优先；只选了市时按市聚焦（港澳、东莞这类「市」本身就是县级单位）；
    * 只选了省（或直辖市的「市」与省同名）时返回 provinceLevel 焦点，render 里在全国图上
    * 找省自身要素，以省界作为视野与闭合边界。
-   * @returns {{provinceAdcode:string, cityAdcode:string, name:string, label:string, provinceLevel?:boolean}|null}
+   * level 标明焦点层级，供 GeoPoints.ensureRegionMap 决定要不要搜市级文件：
+   * 市级焦点只搜省级文件，避免市名被市级文件里同名词干的区县错配。
+   * @returns {{provinceAdcode:string, cityAdcode:string, name:string, label:string, provinceLevel?:boolean, level:string}|null}
    */
   function focusRequest() {
     if (typeof PostmarkData === 'undefined') return null;
-    const province = clean(filters.province);
+    const scope = targetOffice || filters;
+    const province = clean(scope.province);
     if (!province) return null;
 
-    const city = clean(filters.city);
+    const city = clean(scope.city);
     // 白名单地区一律按全市范围，区县条件不生效
-    const district = isWholeCity(filters.province, city) ? '' : clean(filters.district);
+    const district = isWholeCity(province, city) ? '' : clean(scope.district);
 
     let prov = null;
     try { prov = PostmarkData.getProvinceByName(province); } catch (e) { prov = null; }
@@ -315,6 +321,7 @@ const OfficeMapPage = (function () {
         name: province,
         label: province,
         provinceLevel: true,
+        level: 'province',
       };
     }
 
@@ -323,6 +330,7 @@ const OfficeMapPage = (function () {
       cityAdcode: cityAdcodeOf(province, city),
       name: district || city,
       label: [province, city, district].filter(Boolean).join(' / '),
+      level: district ? 'district' : 'city',
     };
   }
 
@@ -332,6 +340,7 @@ const OfficeMapPage = (function () {
    * 白名单全市的区县条件不生效；直辖市的「市」与省同名时仍算省级。
    */
   function pointSizeScale() {
+    if (targetOffice) return 2;
     const province = clean(filters.province);
     if (!province) return 1;
     const city = clean(filters.city);
@@ -425,6 +434,7 @@ const OfficeMapPage = (function () {
    * 全国 / 全省（只选了省）返回 null，开关禁用。
    */
   function refScope() {
+    if (targetOffice) return targetOffice;
     const province = clean(filters.province);
     const city = clean(filters.city);
     if (!province) return null;
@@ -473,6 +483,30 @@ const OfficeMapPage = (function () {
   /** 记录点位 + 未收集网点点位 */
   function allPoints() {
     return refPoints.length ? points.concat(refPoints) : points;
+  }
+
+  function focusTarget() {
+    if (!targetOffice) return;
+    const point = allPoints().find(p => !p.approx);
+    selectedPoint = point || points[0] || null;
+    if (!point) return;
+    const [x, y] = point.value;
+    currentFocus = { ...currentFocus, label: targetOffice.name, bounds: [[x - .03, y - .02], [x + .03, y + .02]] };
+  }
+
+  function markWishes() {
+    if (!refPoints.length) {
+      if (selectedPoint?.ref) selectedPoint = null;
+      return;
+    }
+    const index = WishStore.officeIndex();
+    refPoints.forEach(p => {
+      p.refWish = [...new Set(index.find(p.refPo).map(w => WishStore.STATUS_LABEL[w.status]))].join('、');
+    });
+    if (selectedPoint?.ref) {
+      const key = OfficeRefs.matchKey(selectedPoint.refPo);
+      selectedPoint = refPoints.find(p => OfficeRefs.matchKey(p.refPo) === key) || null;
+    }
   }
 
   /** 参考库网点 → 地图散点 */
@@ -541,6 +575,7 @@ const OfficeMapPage = (function () {
     let result = null;
     try {
       result = await OfficeRefs.resolve(scope, {
+        office: targetOffice,
         shouldAbort: () => token !== renderToken || !visible || !refOn
           || refScopeKey(refScope()) !== scopeKey,
         onProgress: (done, total) => {
@@ -550,6 +585,7 @@ const OfficeMapPage = (function () {
         },
       });
     } catch (e) {
+      if (token !== renderToken || !visible) return;
       console.warn('[OfficeMap] 未收集网点匹配失败:', e);
       refStatus = '匹配失败，可稍后重试';
       renderSummary();
@@ -573,6 +609,8 @@ const OfficeMapPage = (function () {
       refStatus = '';
     }
     if (basemap === 'osm') convertRefPointsForOsm();
+    markWishes();
+    focusTarget();
 
     if (basemap === 'amap') {
       if (typeof AmapMap !== 'undefined' && typeof AmapMap.isMounted === 'function' && AmapMap.isMounted()) {
@@ -585,7 +623,8 @@ const OfficeMapPage = (function () {
     renderPointList();
 
     // 接口整体不可用时不要弹一堆待匹配，避免把断网当成「都没匹配到」
-    if (!result.error && refUnmatched.length > 0 && !refAutoKeys.has(scopeKey)) {
+    if (!targetOffice && !result.error && refUnmatched.length > 0 && !refAutoKeys.has(scopeKey)
+      && !CoordBatch.isOpen() && !document.querySelector('#wp-overlay.active')) {
       refAutoKeys.add(scopeKey);
       openRefDialog();
     }
@@ -761,7 +800,7 @@ const OfficeMapPage = (function () {
     // 免得估算点 / 参考库网点落在范围外、一放大就看不见了
     let viewBounds = focusBounds();
     if (viewBounds) {
-      approxPoints.concat(refPoints).forEach((p) => {
+      (targetOffice && realPoints.length ? refPoints : approxPoints.concat(refPoints)).forEach((p) => {
         const lng = Number(p.value && p.value[0]);
         const lat = Number(p.value && p.value[1]);
         if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
@@ -770,7 +809,7 @@ const OfficeMapPage = (function () {
       viewBounds = padBounds(viewBounds, FOCUS_PADDING);
     }
 
-    const focusKey = currentFocus
+    const focusKey = targetOffice ? JSON.stringify(viewBounds) : currentFocus
       ? `${currentFocus.mapName || ''}|${currentFocus.featureName || ''}`
       : '';
     const sameFocus = focusKey === lastFocusKey;
@@ -847,9 +886,12 @@ const OfficeMapPage = (function () {
         name: '未收集网点',
         type: 'scatter',
         coordinateSystem: 'geo',
-        data: refPoints.map((p) => (p.refPaused
-          ? { ...p, itemStyle: { color: refFill, borderColor: refPausedBorder, borderWidth: 1.4, opacity: 0.9 } }
-          : p)),
+        data: refPoints.map(p => ({
+          ...p, itemStyle: {
+            color: p.refWish ? ChartTheme.color('warn') : refFill,
+            borderColor: p.refPaused ? refPausedBorder : refBorder,
+          },
+        })),
         // 大小随筛选层级放大，县级还原减半前的原始大小
         symbolSize: 5 * sizeScale,
         itemStyle: {
@@ -891,8 +933,8 @@ const OfficeMapPage = (function () {
         },
         formatter(p) {
           if (!p.data) return '';
-          // 未收集网点：浮层只给名称，邮编 / 地址 / 来源都在点击后的侧边详情里
-          if (p.data.ref) return esc(p.data.name);
+          // 未收集网点悬停显示名称和已有愿望，地址等放在侧边详情。
+          if (p.data.ref) return esc(p.data.name) + (p.data.refWish ? ' · 愿望' + esc(p.data.refWish) : '');
           const where = p.data.province ? `${p.data.province} · ` : '';
           const tail = p.data.approx ? '（城市中心估算）' : '';
           const typeText = !p.data.approx && p.data.statusLabel ? `${p.data.statusLabel} · ` : '';
@@ -988,6 +1030,7 @@ const OfficeMapPage = (function () {
 
   /** 顶部当前范围文案：聚焦的市 / 区县优先，其次是下钻到的省 */
   function regionLabel() {
+    if (targetOffice) return [locationText(targetOffice), targetOffice.name].filter(Boolean).join(' · ');
     if (currentFocus) {
       // 有选区但本地没有边界数据：说明只按条件筛选，免得以为地图坏了
       return currentFocus.mapName
@@ -999,6 +1042,7 @@ const OfficeMapPage = (function () {
 
   /** 下钻到某个省（点地图上的省份触发；高德模式下还会带上 adcode） */
   async function drillTo(regionName, adcode) {
+    if (targetOffice) return;
     if (typeof GeoPoints === 'undefined' || typeof GeoPoints.provinceByRegionName !== 'function') return;
     let province = GeoPoints.provinceByRegionName(regionName);
     // 高德的省名偶尔和 DataV 对不上：有 adcode 就自己拼一个
@@ -1069,6 +1113,8 @@ const OfficeMapPage = (function () {
         refBits.push(`未收集 <b>${refPoints.length}</b>`);
         if (refUnmatched.length > 0) refBits.push(`待匹配 <b>${refUnmatched.length}</b>`);
       }
+      const wished = refPoints.filter(p => p.refWish).length;
+      if (wished) refBits.push(`已有愿望（橙色圆心） <b>${wished}</b>`);
       const link = refUnmatched.length > 0
         ? ' · <button type="button" class="omap-link" data-ref-open="1">手动匹配</button>'
         : '';
@@ -1169,6 +1215,7 @@ const OfficeMapPage = (function () {
       const rows = [
         ['邮编', point.refPostalCode],
         ['地址', point.refAddress],
+        ['已有愿望', point.refWish],
         ['坐标来源', REF_SOURCE_LABEL[point.refSource] || ''],
       ].filter((row) => clean(row[1]));
 
@@ -1176,8 +1223,11 @@ const OfficeMapPage = (function () {
         + rows.map((row) => `<div class="omap-ref-row">`
           + `<span class="omap-ref-label">${esc(row[0])}</span>`
           + `<span class="omap-ref-value">${esc(row[1])}</span></div>`).join('')
-        + '<button type="button" class="btn-small omap-ref-adjust" data-ref-adjust="1">调整坐标</button>';
+        + '<div class="toolbar-row omap-ref-adjust">'
+        + (point.refWish ? '' : '<button type="button" class="btn-primary" data-ref-wish>加入愿望</button>')
+        + '<button type="button" class="btn-small" data-ref-adjust="1">调整坐标</button></div>';
 
+      list.querySelector('[data-ref-wish]')?.addEventListener('click', () => WishPicker.previewOffices([point.refPo]));
       const adjust = list.querySelector('[data-ref-adjust]');
       if (adjust) adjust.addEventListener('click', () => openRefDialogForPoint(point));
       return;
@@ -1218,6 +1268,7 @@ const OfficeMapPage = (function () {
         .localeCompare(`${b.province || ''}${b.city || ''}${b.district || ''}${b.postOffice || ''}`, 'zh-Hans-CN');
     });
     if (countEl) countEl.textContent = String(missingRecords.length);
+    $('omap-fill-coords').disabled = !missingRecords.length;
 
     if (missingRecords.length === 0) {
       list.innerHTML = '<p class="omap-empty">全部记录都有坐标</p>';
@@ -1240,7 +1291,7 @@ const OfficeMapPage = (function () {
     }).join('');
 
     const more = missingRecords.length > shown.length
-      ? `<p class="omap-empty">还有 ${missingRecords.length - shown.length} 条未列出，可在「日戳记录」里筛选补录</p>`
+      ? `<p class="omap-empty">还有 ${missingRecords.length - shown.length} 条未列出，点「批量补坐标」可查看全部</p>`
       : '';
 
     list.innerHTML = rows + more;
@@ -1314,7 +1365,10 @@ const OfficeMapPage = (function () {
   // ============================================================
   async function render() {
     const token = ++renderToken;
-    const records = filteredRecords();
+    const records = targetOffice ? OfficeRefs.collectedIndex().find(targetOffice) : filteredRecords();
+    if (targetOffice) refOn = !records.length;
+    // 记录与计数直接来自当前筛选，不等底图或网络请求返回。
+    renderMissing(records);
 
     let list = [];
     let focus = null;
@@ -1369,9 +1423,9 @@ const OfficeMapPage = (function () {
 
     points = list;
     // 选中的点位在重新筛选后可能已经不在了（未收集点位也算在可选范围里）
-    if (selectedPoint) {
+    if (selectedPoint && !selectedPoint.ref) {
       const key = pointKey(selectedPoint);
-      selectedPoint = allPoints().find((p) => pointKey(p) === key) || null;
+      selectedPoint = points.find((p) => pointKey(p) === key) || null;
     }
 
     // 未收集网点：范围或底图变了就清掉，等下面异步补回来
@@ -1379,6 +1433,8 @@ const OfficeMapPage = (function () {
     if (!refOn || !scope || refScopeKey(scope) !== refLoadedKey || refLoadedBasemap !== basemap) {
       clearRefPoints();
     }
+    markWishes();
+    focusTarget();
 
     syncBasemapContainers();
     updateRegionUi();
@@ -1403,7 +1459,6 @@ const OfficeMapPage = (function () {
     renderSummary();
     renderPointList();
     renderPointPhoto();
-    renderMissing(records);
 
     // 未收集网点要联网按名称查坐标，放到首屏画完之后再补，不挡地图显示
     if (refOn && scope) {
@@ -1698,6 +1753,15 @@ const OfficeMapPage = (function () {
     const clearBtn = $('omap-point-clear');
     if (clearBtn) clearBtn.addEventListener('click', () => selectPoint(null));
 
+    $('omap-fill-coords').addEventListener('click', () => {
+      // 点得比关键词防抖更快时也按输入框当前内容取范围，包含侧栏截断的记录。
+      if (keyword && filters.keyword !== keyword.value.trim()) {
+        filters.keyword = keyword.value.trim();
+        render();
+      }
+      if (missingRecords.length) CoordBatch.open(missingRecords);
+    });
+
     const photoPrev = $('omap-photo-prev');
     if (photoPrev) photoPrev.addEventListener('click', () => stepPhoto(-1));
     const photoNext = $('omap-photo-next');
@@ -1721,14 +1785,42 @@ const OfficeMapPage = (function () {
     if (typeof RecordStore !== 'undefined' && typeof RecordStore.onChange === 'function') {
       RecordStore.onChange(() => { if (visible) render(); });
     }
+    WishStore.onChange(() => {
+      if (!visible || !refPoints.length) return;
+      markWishes();
+      if (basemap === 'amap') AmapMap.update(allPoints(), amapRegion(), pointSizeScale());
+      else drawChart();
+      renderSummary();
+      renderPointList();
+    });
+  }
+
+  function setTarget(po) {
+    if (previousView) {
+      currentRegion = previousView.region;
+      refOn = previousView.refs;
+      previousView = null;
+    }
+    targetOffice = po || null;
+    if (po) {
+      previousView = { region: currentRegion, refs: refOn };
+      currentRegion = null;
+    }
+    selectedPoint = currentFocus = null;
+    photoIndex = 0;
+    clearRefPoints();
+    resetChart();
+    $('office-map-page').classList.toggle('omap-target', !!po);
+    $('btn-office-map-back').textContent = po ? '← 返回查缺清单' : '← 返回';
   }
 
   // ============================================================
   // 公开 API
   // ============================================================
   const api = {
-    show() {
+    show(po) {
       visible = true;
+      if (po || targetOffice) setTarget(po);
       bindEvents();
       fillProvinceSelect();
       syncFilterSelects();
@@ -1740,6 +1832,9 @@ const OfficeMapPage = (function () {
 
     hide() {
       visible = false;
+      renderToken++;
+      if (targetOffice) setTarget(null);
+      CoordBatch.close();
       // 离开页面就销毁高德实例：再进来时按当前数据重建，避免隐藏实例泄漏
       if (typeof AmapMap !== 'undefined') AmapMap.destroy();
       // 「未收集网点坐标匹配」弹窗挂在页面上层，离开页面要一起收起

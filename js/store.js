@@ -13,6 +13,7 @@
  *   status: string,       // 邮局类型/状态: 'open'=营业 | 'delivery'=投递部 | 'closed'=已撤销 | 'themed'=主题邮局 | 'temporary'=临时邮局 | 'fake'=假邮局（营业但不在参考库）
  *   postalCode: string,   // 邮政编码 (6位)
  *   institutionCode: string, // 机构号 (主键，8位数字，可手动编辑)
+ *   instCodeLog: Array,   // 可选：工作台逐次核验的时间、原值、新值与依据
  *   origInstCode: string, // 可选：原始机构号（机构号被人工校正前、11185 里能查到的号），只用来查坐标
  *   latitude: number,     // 可选：11185 网点纬度（与 geo/ 下的地图同为国内坐标系，直接叠加）
  *   longitude: number,    // 可选：11185 网点经度；与 latitude 成对出现，缺一个即视为没有
@@ -311,7 +312,112 @@ function normalizeWishLink(record) {
   return '';
 }
 
+/**
+ * 归一化「收藏标签」：字符串数组，去首尾空白、去空串、去重并保持顺序。
+ * 没有标签时删掉字段，旧记录不会被凭空塞一个空数组。
+ */
+function normalizeTags(record) {
+  if (!record) return [];
+  const raw = record.tags;
+  if (!Array.isArray(raw)) {
+    delete record.tags;
+    return [];
+  }
+  const out = [];
+  const seen = new Set();
+  raw.forEach((value) => {
+    if (typeof value !== 'string') return;
+    const name = value.trim();
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    out.push(name);
+  });
+  if (out.length > 0) record.tags = out;
+  else delete record.tags;
+  return out;
+}
+
+/** 记录上的标签列表（副本；缺字段按空数组处理） */
+function tagsOf(record) {
+  const raw = record && record.tags;
+  return Array.isArray(raw) ? raw.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()) : [];
+}
+
+// 文件解析和库内候选使用同一套日期规则。无效的旧日期视为待核对，不用于排除候选。
+function normalizeImportDate(value) {
+  const text = String(value ?? '').trim();
+  const match = text.match(/^(\d{4})(\d{2})(\d{2})(\d{2})?$/)
+    || text.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?:[. T-](\d{1,2})(?::[0-5]\d(?::[0-5]\d)?)?)?$/);
+  if (!match) return '';
+  const [, year, month, day] = match.map(Number);
+  const hour = Number(match[4] ?? 0);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1000 || date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month
+      || date.getUTCDate() !== day || hour >= 24) return '';
+  return String(year) + [month, day, hour].map(n => String(n).padStart(2, '0')).join('');
+}
+
+// 导入时只有已核实的 8 位号码能标识网点。待核占位号、假邮局号码不参与按号判重。
+function importIdentity(r) {
+  const compact = value => String(value ?? '').normalize('NFKC').replace(/\s+/g, '');
+  const code = String(r.institutionCode ?? '').trim();
+  const reliable = r.status !== 'fake' && !r.instCodePending && /^\d{8}$/.test(code);
+  // 保留有实际区分作用的括注，仅去掉营业状态，避免合并同名分所。
+  const name = compact(r.postOffice).replace(/(?:\((?:已?撤销|假期暂停|暂停|停用|歇业|装修中|临时停业)\))+$/, '');
+  const region = [r.province, r.city, r.district].map(compact);
+  const place = region[0] && name ? JSON.stringify([...region, name, r.status === 'fake']) : '';
+  const day = normalizeImportDate(r.cancelDate).slice(0, 8);
+  // 一条记录可能有多把戳。按「戳号、材质」成对比较，忽略录入顺序，保留多把同号。
+  const stamps = normalizeStamps(r).map(s => JSON.stringify([compact(s.number), compact(s.material)])).sort();
+  return { id: r.id, code: reliable ? code : '', place, day, stamps: stamps.length ? JSON.stringify(stamps) : '' };
+}
+
+// 两份索引分别维护原文件 / 库中的证据，以及按本次逐行选择推演出的可覆盖对象。
+function importIndex() {
+  const ids = new Map();
+  const codes = new Map();
+  const places = new Map();
+  function change(entry, remove) {
+    const { id, code, place } = entry.identity;
+    for (const [map, key] of [[ids, id], [codes, code], [places, place]]) {
+      if (!key) continue;
+      if (!map.has(key)) map.set(key, new Set());
+      const bucket = map.get(key);
+      if (remove) {
+        bucket.delete(entry);
+        if (!bucket.size) map.delete(key);
+      } else bucket.add(entry);
+    }
+  }
+
+  function find(identity) {
+    const { id, code, place, day } = identity;
+    const byId = ids.get(id) || new Set();
+    const byCode = codes.get(code) || new Set();
+    const hits = new Set(byId);
+    const result = { hits, byId, byCode, otherDay: null, conflict: false };
+    // 同一个 ID 即使业务字段不同也需要核对。ID 和号分别指向不同对象时都列出来。
+    function consider(entry, conflict) {
+      const other = entry.identity;
+      if (conflict) result.conflict = true;
+      if (!conflict && day && other.day && day !== other.day) {
+        if (!byId.has(entry)) result.otherDay ??= entry;
+        return;
+      }
+      hits.add(entry);
+    }
+    const differentCode = [...byId].some(hit => hit.identity.code !== code);
+    for (const entry of byCode) consider(entry, differentCode && !byId.has(entry));
+    for (const entry of places.get(place) || []) {
+      if (!code || !entry.identity.code) consider(entry, false);
+    }
+    return result;
+  }
+  return { add: entry => change(entry, false), remove: entry => change(entry, true), find };
+}
+
 const RecordStore = {
+  importDate: normalizeImportDate,
 
   // ==========================================================
   // 内部方法
@@ -446,6 +552,7 @@ const RecordStore = {
     normalizeCoords(rec);
     normalizeOrigCode(rec);
     normalizeWishLink(rec);
+    normalizeTags(rec);
     return rec;
   },
 
@@ -596,6 +703,8 @@ const RecordStore = {
       id,
       createdAt: records[idx].createdAt,
     });
+    // 恢复业务字段也要能追溯之前确认过的机构号。
+    if (records[idx].instCodeLog) restored.instCodeLog = records[idx].instCodeLog;
     records[idx] = restored;
     this._save(records);
     this._notifyChange();
@@ -762,7 +871,7 @@ const RecordStore = {
   // CRUD
   // ==========================================================
 
-  // 机构号不在这里生成：一律按网点名称查 11185（js/form.js 录入时查、js/app.js 导入前查），
+  // 机构号不在这里生成：一律按网点名称查 11185（js/form.js 录入时查、js/import-preview.js 按需补查），
   // 查不到的记录留空并标 instCodePending，进待核清单。
   // 唯一的例外是录入表单保存时：按名称查不到就用邮编生成一个兜底码并标待核
   // （js/form.js 的 buildFallbackInstCode），保证网点能存进去，事后再纠正。
@@ -780,6 +889,56 @@ const RecordStore = {
   /** 根据机构号获取 */
   getByInstCode(code) {
     return this._load().find(r => r.institutionCode === code) || null;
+  },
+
+  /** 按网点状态和省级归属判断核验范围，兼容旧状态字段与撤销标注。 */
+  needsInstCheck(r) {
+    if (!r || r.status === 'fake' || r.status === 'closed' || r.status === 'temporary' || (!r.status && r.isClosed)) return false;
+    const province = String(r.province || '').trim();
+    if (/^(?:香港|澳[门門])(?:特[别別]行政[区區]|特[区區])?$|^[台臺][湾灣]省?$/.test(province)) return false;
+    if (/[（(]\s*(?:已)?撤销\s*[）)]\s*$/.test(r.postOffice || '')) return false;
+    return r.instCodePending === true || !/^\d{8}$/.test(String(r.institutionCode || '').trim());
+  },
+
+  /** 机构号核验和坐标回填都在排队写入前复查原记录，快照与选中项一次提交。 */
+  async _commitVerified(prepare, action, applyChange) {
+    if (!recordDbMode() || _corruption) throw new Error('数据库不可用，请先恢复 SQLite 数据库');
+    const updates = [];
+    await window.PostmarkDB.commitRecordChanges(() => {
+      const records = this._load();
+      const changes = prepare(records);
+      if (!changes.size) throw new Error('没有可写入的核验结果');
+      const at = new Date().toISOString();
+      const history = JSON.parse(JSON.stringify(this._loadHistory()));
+      records.forEach(r => {
+        const change = changes.get(r.id);
+        if (!change) return;
+        const updated = applyChange(r, change, at);
+        const list = Array.isArray(history.entries[r.id]) ? history.entries[r.id] : [];
+        const data = JSON.parse(JSON.stringify(r));
+        history.entries[r.id] = [{ at, action, data }, ...list].slice(0, HISTORY_LIMIT);
+        updates.push(updated);
+      });
+      if (updates.length !== changes.size) throw new Error('待核记录已变化，请重新核验');
+      this._pruneHistory(history);
+      return { updates, history };
+    });
+    this._notifyChange();
+    return updates.length;
+  },
+
+  /** 仅改机构号和待核标记。保留手工坐标、原始机构号、照片路径与所有网点级登记。 */
+  confirmInstCodes(prepare) {
+    return this._commitVerified(prepare, 'instCheck', (r, change, at) => {
+      if (!this.needsInstCheck(r) || !/^\d{8}$/.test(change.code)) {
+        throw new Error('记录或机构号已变化，请重新核验');
+      }
+      const entry = { ...change, at, before: r.institutionCode || '', pending: r.instCodePending === true };
+      const log = Array.isArray(r.instCodeLog) ? r.instCodeLog : [];
+      const updated = { ...r, institutionCode: change.code, instCodeLog: [...log, entry] };
+      delete updated.instCodePending;
+      return updated;
+    });
   },
 
   /**
@@ -823,6 +982,7 @@ const RecordStore = {
     normalizeCoords(record);
     normalizeOrigCode(record);
     normalizeWishLink(record);
+    normalizeTags(record);
     records.push(record);
     this._save(records);
     return record;
@@ -864,6 +1024,7 @@ const RecordStore = {
     normalizeCoords(merged);
     normalizeOrigCode(merged);
     normalizeWishLink(merged);
+    normalizeTags(merged);
     records[idx] = merged;
     this._save(records);
     // 只在业务字段真的变化时记历史；关联 wishId 的联动不记
@@ -879,6 +1040,29 @@ const RecordStore = {
    */
   getCoords(record) {
     return coordsOf(record);
+  },
+
+  canFillCoords(r) {
+    return !!r && r.status !== 'fake' && !coordsOf(r)
+      && r.coordSource !== 'manual' && r.coordSource !== 'amap';
+  },
+
+  /** 11185 批量候选还须在现有地图的国内范围内，拦截零值和经纬颠倒。 */
+  lookupCoords(item) {
+    if (!item || ![item.latitude, item.longitude].every(v =>
+      typeof v === 'number' || (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim())))) return null;
+    const coords = coordsOf(item);
+    return coords && !CoordDatum.outOfChina(coords.longitude, coords.latitude) ? coords : null;
+  },
+
+  confirmMissingCoords(prepare) {
+    return this._commitVerified(prepare, 'coordFill', (r, change) => {
+      const coords = this.lookupCoords(change);
+      if (!this.canFillCoords(r) || !coords || !Number.isFinite(change.checkedAt)) {
+        throw new Error('记录已定位或候选坐标无效，请重新核对');
+      }
+      return { ...r, ...coords, coordSource: 'lookup', coordCheckedAt: new Date(change.checkedAt).toISOString() };
+    });
   },
 
   /**
@@ -952,6 +1136,73 @@ const RecordStore = {
     const labels = this.getStamps(record)
       .map(s => normalizeStampNumber(s.number) || '无戳号');
     return Array.from(new Set(labels)).join(separator || '、');
+  },
+
+  /** 标签列表（副本，缺字段按空数组处理） */
+  getTags(record) {
+    return tagsOf(record);
+  },
+
+  /**
+   * 全部标签及使用次数，按次数降序、同次数按名称排序。
+   * @returns {Array<{name:string, count:number}>}
+   */
+  listTagCounts() {
+    const counts = new Map();
+    this._load().forEach((rec) => {
+      tagsOf(rec).forEach((name) => {
+        counts.set(name, (counts.get(name) || 0) + 1);
+      });
+    });
+    return Array.from(counts, ([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
+  },
+
+  /**
+   * 合并两个标签（重命名为已存在的标签时就是合并）：逐条替换、去重。
+   * 不动 notes，不删除任何藏品；合并前的影响范围由调用方先展示确认。
+   * @returns {{affected:number, merged:number}} affected=被改写的记录数，merged=其中已存在目标标签的记录数
+   */
+  mergeTag(fromName, toName) {
+    const from = String(fromName == null ? '' : fromName).trim();
+    const to = String(toName == null ? '' : toName).trim();
+    if (!from || !to || from === to) return { affected: 0, merged: 0 };
+    let affected = 0;
+    let merged = 0;
+    this._load().forEach((rec) => {
+      const tags = tagsOf(rec);
+      if (!tags.includes(from)) return;
+      const hadTarget = tags.includes(to);
+      const next = tags.map((t) => (t === from ? to : t)).filter((t, i, arr) => arr.indexOf(t) === i);
+      rec.tags = next;
+      affected++;
+      if (hadTarget) merged++;
+    });
+    if (affected > 0) {
+      this._save(this._load());
+      this._notifyChange();
+    }
+    return { affected, merged };
+  },
+
+  /** 从所有记录移除一个标签，不删除任何藏品；返回受影响的记录数 */
+  removeTag(name) {
+    const target = String(name == null ? '' : name).trim();
+    if (!target) return 0;
+    let affected = 0;
+    this._load().forEach((rec) => {
+      const tags = tagsOf(rec);
+      if (!tags.includes(target)) return;
+      const next = tags.filter((t) => t !== target);
+      if (next.length > 0) rec.tags = next;
+      else delete rec.tags;
+      affected++;
+    });
+    if (affected > 0) {
+      this._save(this._load());
+      this._notifyChange();
+    }
+    return affected;
   },
 
   /**
@@ -1034,118 +1285,181 @@ const RecordStore = {
   },
 
   /**
-   * 预检一次导入：统计重复（按 id / 机构号）与无效条数，用于让用户先选处理方式。
-   * @param {Array} list
-   * @returns {{total:number, duplicates:number, byId:number, byInstCode:number, invalid:number}}
+   * 预览和写入共用此推演。evidence 负责说明原始冲突，live 维护当前可覆盖的记录。
+   * 覆盖绑定稳定的库 ID 或文件序号，前一行改选后不能悄悄改为覆盖另一条。
    */
-  planImport(list) {
+  planImport(list, opts = {}) {
     const arr = Array.isArray(list) ? list : [];
     const records = this._load();
-    const ids = new Set(records.map(r => r.id).filter(Boolean));
-    const instCodes = new Set(records.map(r => r.institutionCode).filter(Boolean));
-
-    // 同一份文件里也可能自带重复（例如把两份备份拼在一起），一并算进去
-    const seenIds = new Set();
-    const seenInst = new Set();
-
-    let byId = 0;
-    let byInstCode = 0;
-    let invalid = 0;
-
-    arr.forEach((r) => {
-      if (!r || typeof r !== 'object' || !r.postOffice || !r.province) { invalid++; return; }
-
-      const dupId = Boolean(r.id) && (ids.has(r.id) || seenIds.has(r.id));
-      const dupInst = Boolean(r.institutionCode)
-        && (instCodes.has(r.institutionCode) || seenInst.has(r.institutionCode));
-
-      if (dupId) byId++;
-      else if (dupInst) byInstCode++;
-
-      if (r.id) seenIds.add(r.id);
-      if (r.institutionCode) seenInst.add(r.institutionCode);
-    });
-
-    return { total: arr.length, duplicates: byId + byInstCode, byId, byInstCode, invalid };
-  },
-
-  /**
-   * 批量导入并去重。
-   *
-   * 重复判定：id 相同，或机构号相同（记录没有 id 时只看机构号）。
-   *   strategy = 'skip'      跳过重复，保留现有记录
-   *   strategy = 'overwrite' 用导入内容覆盖重复记录（保留原 id）
-   *   strategy = 'new'       作为新记录导入（换一个新 id，允许同机构号并存）
-   *
-   * @param {Array} list
-   * @param {{strategy?:'skip'|'overwrite'|'new'}} [opts]
-   * @returns {{added:number, updated:number, skipped:number, invalid:number, duplicates:number}}
-   */
-  importRecords(list, opts) {
-    const strategy = (opts && ['skip', 'overwrite', 'new'].includes(opts.strategy))
-      ? opts.strategy
-      : 'skip';
-    const arr = Array.isArray(list) ? list : [];
-
-    const records = this._load();
-    const byId = new Map();
-    const byInst = new Map();
-    records.forEach((r, i) => {
-      if (r.id) byId.set(r.id, i);
-      if (r.institutionCode) byInst.set(r.institutionCode, i);
-    });
-
-    const result = { added: 0, updated: 0, skipped: 0, invalid: 0, duplicates: 0 };
-
-    arr.forEach((raw) => {
-      if (!raw || typeof raw !== 'object' || !raw.postOffice || !raw.province) {
-        result.invalid++;
-        return;
+    const evidence = importIndex();
+    const live = importIndex();
+    const current = new Map();
+    const originals = new Map();
+    const changed = new Map();
+    const added = new Map();
+    const rows = [];
+    const result = { total: arr.length, duplicates: 0, byId: 0, byInstCode: 0, byName: 0,
+      invalid: 0, skipped: 0, replaced: 0, unchanged: 0, unresolved: 0 };
+    const codeOf = r => String(r.institutionCode ?? '').trim();
+    function index(record, source) {
+      const id = record.id;
+      const old = current.get(id);
+      if (old) live.remove(old);
+      const origin = old?.origin ?? (source == null ? 'db:' + id : 'file:' + source);
+      const key = JSON.stringify([origin, source, source != null && !!opts.lookedUp?.[source]]);
+      const entry = { record, source, key, origin, identity: importIdentity(record) };
+      current.set(id, entry);
+      live.add(entry);
+      if (source == null) evidence.add(entry);
+    }
+    for (const record of records) {
+      originals.set(record.id, record);
+      index(record, null);
+    }
+    arr.forEach((raw, i) => {
+      const row = { index: i, action: 'skip', error: opts.errors?.[i] || '' };
+      rows.push(row);
+      if (!row.error) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) row.error = '记录必须是对象';
+        else if (typeof raw.province !== 'string' || !raw.province.trim()) row.error = '缺少省份';
+        else if (typeof raw.postOffice !== 'string' || !raw.postOffice.trim()) row.error = '缺少邮局名称';
+        else if (raw.id != null && typeof raw.id !== 'string') row.error = '记录 ID 应为文本';
       }
+      if (row.error) { result.invalid++; return; }
 
-      const rec = { ...raw };
-      // 缺机构号时不再本地造号：留空并标记待核，由调用方（js/app.js 导入前的名称查询）补齐。
-      if (!/^\d{8}$/.test(String(rec.institutionCode || '').trim())) {
+      const rec = { ...raw, institutionCode: codeOf(raw) };
+      if (!/^\d{8}$/.test(rec.institutionCode)) {
         rec.institutionCode = '';
         rec.instCodePending = true;
       }
-
-      const hitId = rec.id && byId.has(rec.id) ? byId.get(rec.id) : -1;
-      const hitInst = rec.institutionCode && byInst.has(rec.institutionCode) ? byInst.get(rec.institutionCode) : -1;
-      const hit = hitId >= 0 ? hitId : hitInst;
-
-      if (hit >= 0) {
+      const code = rec.institutionCode;
+      row.record = rec;
+      const identity = importIdentity(rec);
+      const rawMatches = evidence.find(identity);
+      const matches = live.find(identity);
+      evidence.add({ record: rec, source: i, identity });
+      for (const hit of rawMatches.hits) {
+        const isId = rawMatches.byId.has(hit);
+        const isCode = rawMatches.byCode.has(hit);
+        if (hit.source == null) {
+          if (isId) row.dbId = true;
+          if (isCode) row.dbCode = true;
+          if (!isId && !isCode) row.dbName = true;
+        } else {
+          if (isId) row.fileId ??= hit.source;
+          if (isCode) row.fileCode ??= hit.source;
+          if (!isId && !isCode) row.fileName ??= hit.source;
+        }
+      }
+      row.inFile = row.fileId != null || row.fileCode != null || row.fileName != null;
+      row.inDb = !!(row.dbId || row.dbCode || row.dbName);
+      // 只按相似度排列供对照的候选，排序本身不决定哪条被覆盖。
+      const rank = t => (matches.byId.has(t) ? 4 : 0) + (matches.byCode.has(t) ? 2 : 0)
+        + (identity.stamps && identity.stamps === t.identity.stamps ? 1 : 0);
+      row.targets = [...matches.hits].sort((a, b) => rank(b) - rank(a));
+      row.codeConflict = rawMatches.conflict || matches.conflict;
+      row.otherDay = matches.otherDay || rawMatches.otherDay;
+      row.missingDate = !identity.day || row.targets.some(t => !t.identity.day);
+      row.duplicate = row.inFile || row.inDb || !!row.targets.length;
+      if (row.duplicate) {
         result.duplicates++;
-        if (strategy === 'skip') {
-          result.skipped++;
-          return;
-        }
-        if (strategy === 'overwrite') {
-          // 保留现有 id，其余字段以导入内容为准。
-          // 导入的是旧格式（只有 stampNumbers + material）时，不能让现有 stamps 把新值盖掉。
-          const base = { ...records[hit] };
-          if (!Array.isArray(rec.stamps) && rec.stampNumbers != null) delete base.stamps;
-          const merged = this._normalizeRecord({ ...base, ...rec, id: records[hit].id });
-          records[hit] = merged;
-          if (merged.id) byId.set(merged.id, hit);
-          if (merged.institutionCode) byInst.set(merged.institutionCode, hit);
-          result.updated++;
-          return;
-        }
-        // 'new'：换一个新 id，作为独立记录导入
-        rec.id = this._genId();
+        if (row.dbId || row.fileId != null) result.byId++;
+        else if (row.dbCode || row.fileCode != null) result.byInstCode++;
+        else result.byName++;
       }
 
-      if (!rec.id) rec.id = this._genId();
-      const normalized = this._normalizeRecord(rec);
-      records.push(normalized);
-      byId.set(normalized.id, records.length - 1);
-      if (normalized.institutionCode) byInst.set(normalized.institutionCode, records.length - 1);
-      result.added++;
+      const choice = opts.choices?.[i];
+      const picked = choice?.target && row.targets.find(t => t.key === choice.target);
+      const target = picked || (row.targets.length === 1 ? row.targets[0] : undefined);
+      row.target = target;
+      if (target) {
+        row.preserveCode = !identity.code && !!target.identity.code;
+        row.stampMatch = !identity.stamps || !target.identity.stamps ? '戳号或材质信息不全'
+          : identity.stamps === target.identity.stamps ? '戳号和材质一致' : '戳号或材质有差异，可作为独立藏品';
+      }
+      const requiresChoice = row.duplicate || row.missingDate;
+      const strategy = row.duplicate && opts.strategy;
+      row.action = choice?.action || strategy || (requiresChoice ? 'review' : 'new');
+      if (row.action === 'overwrite' && (!target || (choice?.target && !picked) || (row.codeConflict && !picked))) {
+        row.action = 'review';
+        row.warning = '覆盖对象已变化或不唯一，请重新选择';
+      }
+      if (target) {
+        const base = { ...target.record };
+        // 旧格式用 stampNumbers 表达戳号，不能让原有 stamps 优先于导入的值。
+        if (!Array.isArray(rec.stamps) && rec.stampNumbers != null) delete base.stamps;
+        const merged = { ...base, ...rec, id: base.id };
+        // 按地区名称命中后允许更新收藏内容，但空号或占位号不能冲掉可靠号码。
+        if (row.preserveCode) {
+          merged.institutionCode = base.institutionCode;
+          delete merged.instCodePending;
+        } else if (code && !rec.instCodePending && (opts.lookedUp?.[i] || code !== codeOf(base))) {
+          delete merged.instCodePending;
+        }
+        if (opts.lookedUp?.[i] && this.getCoords(base)) {
+          for (const field of ['latitude', 'longitude', 'coordSource', 'coordCheckedAt']) merged[field] = base[field];
+        }
+        row.merged = this._normalizeRecord(merged);
+      }
+      if (row.action === 'overwrite') {
+        const merged = row.merged;
+        if (JSON.stringify(merged) === JSON.stringify(target.record)) { result.unchanged++; return; }
+        if (target.source != null) result.replaced++;
+        if (originals.has(merged.id)) changed.set(merged.id, merged);
+        else added.set(merged.id, merged);
+        index(merged, i);
+      } else if (row.action === 'new') {
+        const next = this._normalizeRecord(rec);
+        if (next.status == null) {
+          next.status = next.isClosed ? 'closed' : 'open';
+          delete next.isClosed;
+        }
+        if (row.duplicate && rec.id) next.id = this._genId();
+        while (current.has(next.id)) next.id = this._genId();
+        added.set(next.id, next);
+        index(next, i);
+      } else if (row.action === 'skip') {
+        result.skipped++;
+      } else {
+        row.action = 'review';
+        result.unresolved++;
+      }
     });
+    for (const [id, rec] of changed) {
+      if (JSON.stringify(rec) === JSON.stringify(originals.get(id))) {
+        changed.delete(id);
+        result.unchanged++;
+      }
+    }
+    return { ...result, rows, added: added.size, updated: changed.size,
+      updates: [...changed.values()], inserts: [...added.values()] };
+  },
 
-    if (result.added || result.updated) {
-      this._save(records);
+  /** 原 strategy 调用仍同步返回；逐行预览在 SQLite 模式下等待本批事务回执。 */
+  importRecords(list, opts = {}) {
+    let result;
+    const prepare = () => {
+      if (_corruption) throw new Error('记录数据损坏，已阻止导入');
+      if (opts.snapshot != null && JSON.stringify(this._load()) !== opts.snapshot) {
+        throw new Error('库中记录已变化，请重新选择文件并核对预览');
+      }
+      // 预览已经包含最终 ID、录入时间和字段归一化结果，库快照一致时原样采用。
+      const plan = opts.snapshot != null && opts.preview ? opts.preview : this.planImport(list, opts);
+      if (plan.unresolved) throw new Error('还有 ' + plan.unresolved + ' 行需要明确选择处理方式');
+      const { rows, updates, inserts, ...counts } = plan;
+      result = counts;
+      return { updates, inserts };
+    };
+    if (opts.snapshot != null && recordDbMode()) {
+      return window.PostmarkDB.commitRecordChanges(prepare).then(() => {
+        this._notifyChange();
+        return result;
+      });
+    }
+    const { updates, inserts } = prepare();
+    if (updates.length || inserts.length) {
+      const byId = new Map(updates.map(r => [r.id, r]));
+      this._save(this._load().map(r => byId.get(r.id) || r).concat(inserts));
       this._notifyChange();
     }
     return result;

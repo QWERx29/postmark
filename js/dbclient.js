@@ -330,7 +330,7 @@
     }, 0);
   }
 
-  function doFlush() {
+  function doFlush(reportError) {
     if (S.mode !== 'db' || !S.queue.length) return Promise.resolve();
     var batch = S.queue;
     S.queue = [];
@@ -342,9 +342,11 @@
       item.ops.forEach(function (op) { ops.push(op); });
     });
     if (!ops.length) return Promise.resolve();
+    // 请求在途时可能又有编辑排队，回滚基线只能取这次真正发出的版本。
+    var sent = keyList.map(function (key) { return JSON.stringify(getKeyValue(key)); });
     return asyncPost('/api/db/tx', { ops: ops }).then(function (res) {
       if (!res || !res.ok) throw new Error((res && (res.error || res.message)) || '数据库写入失败');
-      keyList.forEach(recordAcked);
+      keyList.forEach(function (key, i) { S.acked[key] = sent[i]; });
     }).catch(function (err) {
       // 回滚到上一次服务端确认的状态，并丢弃受影响表还在排队的乐观写入
       var affected = Object.create(null);
@@ -361,7 +363,68 @@
       keyList.forEach(function (key) { notify(key, err); });
       toast('数据保存失败，已恢复上次保存的状态：' + (err && err.message ? err.message : err));
       logWarn('[PostmarkDB] 写入失败已回滚：', err);
+      if (reportError === true) throw err;
     });
+  }
+
+  // 待前序写入完成再做最后核对。prepare 只构造副本，记录和历史同批提交，
+  // 调用方可以等待这批的实际回执，失败仍走统一的缓存回滚和失效通知。
+  function commitRecordChanges(prepare) {
+    if (S.mode !== 'db') throw new Error('请在 SQLite 模式下保存记录');
+    var task = S.chain.then(function () { return doFlush(true); }).then(function () {
+      if (S.queue.length) throw new Error('有新的数据正在保存，请稍后重新确认');
+      var next = prepare();
+      // 仅更新确认过的行。导入新增用 insert，同一事务内遇到新 ID 冲突直接回滚。
+      var inserts = next.inserts || [];
+      var byId = new Map(next.updates.map(function (row) { return [row.id, row]; }));
+      if ((!byId.size && !inserts.length) || byId.size !== next.updates.length || next.updates.some(function (row) {
+        return !hasOwn.call(S.sent.records.map, row.id);
+      }) || inserts.some(function (row) {
+        return !row.id || hasOwn.call(S.sent.records.map, row.id);
+      })) throw new Error('记录已变化，请重新打开预览');
+      var expected = next.updates.map(function (row) { return JSON.parse(S.sent.records.map[row.id]); });
+      var ops = [];
+      if (byId.size) ops.push({ table: 'records', op: 'update-if-unchanged', rows: next.updates, expected: expected });
+      if (inserts.length) ops.push({ table: 'records', op: 'insert', rows: inserts });
+      S.tables.records = S.tables.records.map(function (row) { return byId.get(row.id) || row; }).concat(inserts);
+      next.updates.forEach(function (row) { S.sent.records.map[row.id] = JSON.stringify(row); });
+      inserts.forEach(function (row) {
+        S.sent.records.ids.push(row.id);
+        S.sent.records.map[row.id] = JSON.stringify(row);
+      });
+      enqueue('records', ops);
+      if (next.history) PostmarkDB.saveHistory(next.history);
+      notify('records');
+      return doFlush(true);
+    });
+    S.chain = task.catch(function () {});
+    return task;
+  }
+
+  // 等待前序写入，让各 Store 同步入队，同批提交，并将结果或错误传回调用方。
+  function commitBatch(apply) {
+    var task = S.chain.then(function () { return doFlush(true); }).then(function () {
+      if (S.queue.length) throw new Error('有新的数据正在保存，请稍后重新确认');
+      if (!apply) return;
+      var report;
+      try {
+        report = apply();
+      } catch (err) {
+        var keys = new Set(S.queue.map(function (item) { return item.key; }));
+        S.queue = [];
+        keys.forEach(function (key) {
+          if (hasOwn.call(S.acked, key)) {
+            setKeyValue(key, JSON.parse(S.acked[key]));
+            rebuildSent(key);
+          }
+          notify(key, err);
+        });
+        throw err;
+      }
+      return doFlush(true).then(function () { return report; });
+    });
+    S.chain = task.catch(function () {});
+    return task;
   }
 
   /** 等待当前所有排队的写操作完成（恢复备份后 reload 前调用） */
@@ -390,6 +453,9 @@
     isDb: function () { return S.mode === 'db'; },
     ready: function () { return Promise.resolve(S.mode); },
     flush: flush,
+    commitRestore: commitBatch,
+    commitBatch: commitBatch,
+    commitRecordChanges: commitRecordChanges,
 
     /** 读取某张业务表的当前数组（内存缓存，所有 Store 共用同一份） */
     load: function (name) {

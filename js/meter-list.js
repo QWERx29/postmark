@@ -71,6 +71,7 @@
       sortDirBtn: $('btn-meter-sort-dir'),
       addBtn: $('btn-meter-add'),
       exportBtn: $('btn-meter-export'),
+      exportExcelBtn: $('btn-meter-export-excel'),
       importBtn: $('btn-meter-import'),
       importFile: $('f-meter-import-file'),
       tbody: $('meter-tbody'),
@@ -124,9 +125,9 @@
     }
   }
 
-  /** 打印日期显示：兼容 10 位整数与旧格式 YYYY.MM.DD.HH */
-  function fmtPrintDate(val) {
-    if (!val) return '-';
+  /** 打印日期纯文本：兼容 10 位整数与旧格式 YYYY.MM.DD.HH，未填返回空串 */
+  function fmtPrintDateText(val) {
+    if (!val) return '';
     const s = String(val);
     if (/^\d{10}$/.test(s)) {
       return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:00`;
@@ -134,7 +135,13 @@
     if (/^\d{4}\.\d{2}\.\d{2}\.\d{2}$/.test(s)) {
       return s.replace(/\./g, '-').replace(/-(\d{2})$/, ' $1:00');
     }
-    return esc(s);
+    return s;
+  }
+
+  /** 打印日期显示：未填显示占位，其余按纯文本转义 */
+  function fmtPrintDate(val) {
+    if (!val) return '-';
+    return esc(fmtPrintDateText(val));
   }
 
   // ============================================================
@@ -883,6 +890,30 @@
     return ExportUtils.downloadJson(`postmark-meter-stamps-${new Date().toISOString().slice(0, 10)}.json`, data);
   }
 
+  /** Excel 导出：与列表业务列一致，按当前筛选和排序导出全部匹配记录（不只当前页） */
+  async function handleExportExcel() {
+    const data = currentList();
+    if (data.length === 0) { await Dialog.alert('暂无数据可导出'); return; }
+    if (typeof ExportUtils === 'undefined') { await Dialog.alert('导出组件未加载，请刷新页面'); return; }
+    try {
+      const headers = ['型号', '编号', '上环', '下环', '表头', '打印日期', '打印网点'];
+      // 编号等字段一律以字符串传入，由导出服务写作文本，保留前导零
+      const rows = data.map(r => [
+        String(r.meterModel || ''), String(r.meterNo || ''),
+        String(r.meterUpperRing || ''), String(r.meterLowerRing || ''), String(r.meterHeader || ''),
+        fmtPrintDateText(r.printDate), String(r.printOffice || ''),
+      ]);
+      await ExportUtils.downloadXlsx(
+        `邮资机戳-${ExportUtils.fileDate()}.xlsx`,
+        '邮资机戳',
+        headers,
+        rows
+      );
+    } catch (e) {
+      await Dialog.alert('导出 Excel 失败: ' + e.message);
+    }
+  }
+
   async function handleImportFile(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -998,6 +1029,7 @@
 
     els.addBtn.addEventListener('click', () => openForm(null));
     els.exportBtn.addEventListener('click', handleExport);
+    if (els.exportExcelBtn) els.exportExcelBtn.addEventListener('click', handleExportExcel);
     els.importBtn.addEventListener('click', () => els.importFile.click());
     els.importFile.addEventListener('change', handleImportFile);
 

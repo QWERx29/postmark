@@ -274,6 +274,7 @@
     <div id="map-toolbar">
       <button id="btn-zoom-back" title="返回全国视图" disabled>← 返回全国</button>
       <span id="map-title">全国邮局日戳收集进度</span>
+      <button id="btn-office-unread" class="btn-secondary" hidden>关注变化</button>
     </div>
     <div id="map-chart"></div>
   </div>
@@ -401,6 +402,17 @@
         </div>
       </div>
 
+      <!-- 收藏标签（P1-14）：自由输入多个标签，候选来自已保存记录 -->
+      <div class="form-section">
+        <label class="form-section-title" for="f-tags">标签</label>
+        <div class="form-group tag-input-group">
+          <input type="text" id="f-tags" class="form-input" placeholder="输入标签后按回车或逗号分隔，如：铁路邮局、待考证、需要重收" autocomplete="off">
+          <div id="f-tag-chips" class="tag-chip-box"></div>
+          <div id="f-tag-suggestions" class="po-suggestions"></div>
+        </div>
+        <div class="form-hint">同一藏品可设置多个标签；回车、逗号、顿号或分号分隔，输入框为空时按退格删除最后一个标签。</div>
+      </div>
+
       <!-- 备注 -->
       <div class="form-section">
         <label class="form-section-title" for="f-notes">备注</label>
@@ -423,6 +435,7 @@
   <div id="records-header" class="page-head">
     <h2>日戳记录列表</h2>
     <div class="page-head-actions">
+      <label class="checkbox-label"><input type="checkbox" id="records-pending-inst"> 只看待核</label>
       <button id="btn-records-back" class="btn-secondary">← 返回</button>
     </div>
   </div>
@@ -436,7 +449,7 @@
     <select id="f-records-district" class="form-select" disabled>
       <option value="">全部区县</option>
     </select>
-    <input type="text" id="f-records-search" class="form-input" placeholder="搜索邮局 / 机构号 / 邮编 / 备注 / 戳号 / 邮资机..." autocomplete="off">
+    <input type="text" id="f-records-search" class="form-input" placeholder="搜索邮局 / 机构号 / 邮编 / 备注 / 标签 / 戳号 / 邮资机..." autocomplete="off">
     <select id="f-records-sort" class="form-select" title="排序方式">
       <option value="created">录入时间</option>
       <option value="cancel">盖销日期</option>
@@ -444,7 +457,8 @@
       <option value="inst">机构号</option>
     </select>
     <button type="button" id="btn-records-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
-    <button type="button" id="btn-records-advanced" class="btn-small" title="按状态 / 照片 / 机戳 / 日期范围筛选，可切换列表汇总">高级筛选</button>
+    <button type="button" id="btn-records-advanced" class="btn-small" title="按状态 / 照片 / 机戳 / 日期范围 / 标签筛选，可切换列表汇总">高级筛选</button>
+    <button type="button" id="btn-records-tags" class="btn-small" title="重命名、合并或移除标签">标签管理</button>
     <span id="records-filter-badge" class="records-filter-badge" hidden>0</span>
     <button type="button" id="btn-records-filter-clear" class="btn-small" hidden>清除筛选</button>
     <div id="records-actions">
@@ -455,7 +469,8 @@
       </span>
       <input type="file" id="f-import-file" accept=".json" style="display:none">
       <input type="file" id="f-import-excel-file" accept=".xlsx,.xls" style="display:none">
-      <button id="btn-data-io" class="btn-small" title="导出选中 / 当前筛选结果，或导入 JSON / Excel">导入 / 导出</button>
+      <input type="file" id="f-import-csv-file" accept=".csv" style="display:none">
+      <button id="btn-data-io" class="btn-small" title="导出选中 / 当前筛选结果，或导入 JSON / Excel / CSV">导入 / 导出</button>
       <button id="btn-clear-records" class="btn-small btn-danger" title="清空所有记录">清空</button>
     </div>
   </div>
@@ -532,14 +547,21 @@
         <button type="button" class="tool-entry" data-io="import-json">
           <span class="tool-entry-text">
             <strong>导入 JSON</strong>
-            <small>按 id / 机构号判重，可选跳过或覆盖</small>
+            <small>按记录、网点和盖销日期查重，逐行预览和选择</small>
           </span>
           <span class="tool-entry-arrow">↑</span>
         </button>
         <button type="button" class="tool-entry" data-io="import-excel">
           <span class="tool-entry-text">
             <strong>导入 Excel</strong>
-            <small>按模板列名识别，缺机构号会按名称查</small>
+            <small>识别模板及导出列，可在预览中补查机构号</small>
+          </span>
+          <span class="tool-entry-arrow">↑</span>
+        </button>
+        <button type="button" class="tool-entry" data-io="import-csv">
+          <span class="tool-entry-text">
+            <strong>导入 CSV</strong>
+            <small>读取 UTF-8 导出文件，保留前导零和多行备注</small>
           </span>
           <span class="tool-entry-arrow">↑</span>
         </button>
@@ -553,6 +575,56 @@
       </div>
 
       <p class="maint-hint" style="margin-top:12px;">导出范围跟随列表：勾选了记录就只导出勾选的，否则导出当前筛选结果。需要完整备份（含回收站、邮资机戳等）请用「数据安全 → 备份」。</p>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 全部记录 · 导入预览 ===== -->
+<div id="import-preview-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="ri-title">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2 id="ri-title">日戳导入预览</h2>
+      <button type="button" id="ri-close" class="modal-close" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p id="ri-scope" class="maint-hint"></p>
+      <div class="toolbar-row">
+        <select id="ri-filter" class="form-select" aria-label="按导入状态筛选">
+          <option value="">全部行</option>
+          <option value="review">待选择</option>
+          <option value="new">新增候选</option>
+          <option value="duplicate">疑似重复</option>
+          <option value="inDb">与库内重复</option>
+          <option value="inFile">文件内重复</option>
+          <option value="missingDate">日期不全</option>
+          <option value="codeConflict">ID 与机构号冲突</option>
+          <option value="invalid">无效行</option>
+          <option value="pending">缺机构号</option>
+          <option value="write">拟写入</option>
+        </select>
+        <button type="button" id="ri-lookup" class="btn-secondary">补查缺失机构号</button>
+        <button type="button" id="ri-stop" class="btn-secondary" hidden>取消补查</button>
+        <button type="button" id="ri-reset" class="btn-secondary">恢复默认选择</button>
+      </div>
+      <p class="maint-hint" id="ri-message" role="status"></p>
+      <div class="records-pager">
+        <span id="ri-count"></span>
+        <div class="records-pager-actions">
+          <button type="button" id="ri-prev" class="btn-small">← 上一页</button>
+          <button type="button" id="ri-next" class="btn-small">下一页 →</button>
+        </div>
+      </div>
+      <div id="ri-scroll">
+        <table class="data-table">
+          <thead><tr><th>源行</th><th>导入内容</th><th>判定与字段差异</th><th>本行处理</th></tr></thead>
+          <tbody id="ri-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="form-actions">
+      <span id="ri-result"></span>
+      <button type="button" id="ri-cancel" class="btn-secondary">取消导入</button>
+      <button type="button" id="ri-save" class="btn-primary">确认导入</button>
     </div>
   </div>
 </div>
@@ -590,10 +662,29 @@
         </div>
       </div>
 
+      <div class="form-group">
+        <label for="rf-date-mode">日期范围方式</label>
+        <select id="rf-date-mode" class="form-select" title="「今年」「去年」「最近 30 天」按套用当天重新计算，固定日期则按上面的起止日期">
+          <option value="fixed">固定日期（使用上面的起止日期）</option>
+          <option value="thisYear">今年</option>
+          <option value="lastYear">去年</option>
+          <option value="last30Days">最近 30 天</option>
+        </select>
+      </div>
+
       <div class="form-group records-filter-checks">
         <label class="checkbox-label"><input type="checkbox" id="rf-has-photos"> 只看有照片的记录</label>
         <label class="checkbox-label"><input type="checkbox" id="rf-has-meter"> 只看有邮资机的记录</label>
         <label class="checkbox-label"><input type="checkbox" id="rf-has-scenic"> 只看有风景 / 文化日戳的记录</label>
+      </div>
+
+      <div class="form-group">
+        <label>标签筛选</label>
+        <div id="rf-tags" class="tag-filter-list"></div>
+        <select id="rf-tag-mode" class="form-select" title="多个标签同时选中时的匹配方式">
+          <option value="any">匹配任一标签</option>
+          <option value="all">同时匹配所有标签</option>
+        </select>
       </div>
 
       <div class="form-group">
@@ -607,10 +698,40 @@
       </div>
       <p class="maint-hint">汇总只改变列表的显示方式，不改变筛选条件；点汇总行会按该组的省 / 市 / 县筛选，并回到逐条列表。</p>
 
+      <div class="form-group saved-filter-section">
+        <label>常用筛选条件</label>
+        <div class="saved-filter-save">
+          <input type="text" id="rf-scheme-name" class="form-input" placeholder="给当前条件起个名字，如：福建省无图片的日戳" autocomplete="off">
+          <button type="button" id="rf-scheme-save" class="btn-small">保存当前条件</button>
+        </div>
+        <div id="rf-scheme-list" class="saved-filter-list"></div>
+        <p class="maint-hint">只保存筛选条件，不保存结果、勾选项和页码；套用时按最新记录重新筛选。清除当前筛选不会删除已保存的方案。</p>
+      </div>
+
       <div class="form-actions">
         <button type="button" id="rf-reset" class="btn-cancel">重置</button>
         <button type="button" id="rf-cancel" class="btn-cancel">取消</button>
         <button type="button" id="rf-apply" class="btn-primary">应用筛选</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 重命名筛选方案 ===== -->
+<div id="scheme-rename-overlay" class="modal-overlay">
+  <div class="modal-container scheme-rename-container">
+    <div class="modal-header">
+      <h2>重命名筛选方案</h2>
+      <button type="button" class="modal-close" id="scheme-rename-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label for="scheme-rename-input">方案名称</label>
+        <input type="text" id="scheme-rename-input" class="form-input" maxlength="60" autocomplete="off">
+      </div>
+      <div class="form-actions">
+        <button type="button" id="scheme-rename-cancel" class="btn-cancel">取消</button>
+        <button type="button" id="scheme-rename-ok" class="btn-primary">确定</button>
       </div>
     </div>
   </div>
@@ -816,7 +937,8 @@
     <button type="button" id="btn-meter-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
     <div id="meter-actions">
       <button id="btn-meter-add" class="btn-small" title="新增一条邮资机戳">+ 新增</button>
-      <button id="btn-meter-export" class="btn-small" title="导出为 JSON">导出</button>
+      <button id="btn-meter-export" class="btn-small" title="导出为 JSON">导出 JSON</button>
+      <button id="btn-meter-export-excel" class="btn-small" title="按当前筛选和排序导出 Excel">导出 Excel</button>
       <button id="btn-meter-import" class="btn-small" title="从 JSON 导入">导入 JSON</button>
       <input type="file" id="f-meter-import-file" accept=".json" style="display:none">
     </div>
@@ -1013,10 +1135,50 @@
         <div class="gallery-detail-head" id="gallery-detail-head"></div>
         <div class="gallery-detail-list" id="gallery-detail-list"></div>
         <div class="form-actions gallery-detail-actions">
+          <button type="button" id="gallery-compare" class="btn-secondary">同类对比</button>
           <button type="button" id="gallery-detail-edit" class="btn-secondary">编辑记录</button>
           <button type="button" id="gallery-detail-ok" class="btn-primary">关闭</button>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 邮戳图片 · 同网点同类戳对比 ===== -->
+<div id="gc-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="gc-title">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2 id="gc-title">同类对比</h2>
+      <button type="button" id="gc-close" class="btn-secondary">退出对比</button>
+    </div>
+    <div class="modal-body">
+      <div class="toolbar-row">
+        <button type="button" id="gc-stack" class="btn-secondary" aria-pressed="false">叠加</button>
+        <label id="gc-blend" hidden>上图透明度 <input type="range" id="gc-alpha" min="0" max="100" value="50"><output id="gc-opacity"></output></label>
+        <button type="button" id="gc-add" class="btn-small">＋ 加一张</button>
+        <label class="checkbox-label"><input type="checkbox" id="gc-sync" checked> 同步缩放与拖动</label>
+        <button type="button" id="gc-less" class="btn-small" aria-label="缩小">−</button>
+        <button type="button" id="gc-more" class="btn-small" aria-label="放大">＋</button>
+        <label class="checkbox-label"><input type="checkbox" id="gc-cross"> 中心十字线</label>
+        <label class="checkbox-label"><input type="checkbox" id="gc-lines"> 参考线</label>
+        <span id="gc-guides" hidden>
+          <label>竖线 <input type="range" id="gc-x" min="0" max="100" step="0.1"></label>
+          <label>横线 <input type="range" id="gc-y" min="0" max="100" step="0.1"></label>
+        </span>
+        <button type="button" id="gc-reset" class="btn-secondary">重置</button>
+      </div>
+      <div id="gc-cards"></div>
+      <div id="gc-views" tabindex="-1"></div>
+      <div id="gc-pan" hidden role="group" aria-labelledby="gc-pan-label">
+        <span id="gc-pan-label">平移上图</span>
+        <button type="button" class="btn-small" data-pan="ArrowLeft" aria-label="向左平移">←</button>
+        <button type="button" class="btn-small" data-pan="ArrowUp" aria-label="向上平移">↑</button>
+        <button type="button" class="btn-small" data-pan="ArrowDown" aria-label="向下平移">↓</button>
+        <button type="button" class="btn-small" data-pan="ArrowRight" aria-label="向右平移">→</button>
+        <button type="button" class="btn-small" id="gc-center">平移归零</button>
+        <span>点击箭头或按方向键移动 1 像素，按住 Shift 移动 10 像素</span>
+      </div>
+      <div class="gc-foot">拖动缩放滑块或滚动鼠标滚轮调整比例，拖动图片对齐。按住 Shift 可单独调整当前图。仅改变预览，显示比例不代表实际戳径。</div>
     </div>
   </div>
 </div>
@@ -1035,6 +1197,7 @@
       <button type="button" class="maint-tab" data-maint-tab="health" role="tab">
         体检<span id="health-tab-badge" class="maint-badge" hidden>0</span>
       </button>
+      <button type="button" class="maint-tab" data-maint-tab="inst" role="tab" aria-controls="maint-panel-inst">机构号核验</button>
     </div>
     <button id="btn-maintenance-back" class="btn-secondary">← 返回</button>
   </div>
@@ -1047,33 +1210,17 @@
 
       <div class="maint-card">
         <div class="maint-card-head">
-          <h3>数据库与迁移</h3>
-          <div class="maint-card-actions toolbar-row">
-            <button type="button" id="btn-migrate-legacy" class="btn-primary">迁移旧数据</button>
-          </div>
-        </div>
-        <p class="maint-hint" id="maint-db-info">—</p>
-        <p class="maint-hint">
-          「迁移旧数据」把旧邮资机戳、风景 / 文化日戳，以及日戳 / 邮资机记录里的图片引用，迁移为网点级登记。
-          按来源与实际内容幂等，可重复执行；解析不到网点或标签冲突的会列为待确认，不会覆盖已有数据，也不会删除或改写源记录。建议先备份再迁移。
-        </p>
-        <div class="maint-list" id="maint-migration-report"></div>
-        <div class="maint-list" id="maint-legacy-migration-result" hidden></div>
-      </div>
-
-      <div class="maint-card">
-        <div class="maint-card-head">
           <h3>一键备份</h3>
           <div class="maint-card-actions toolbar-row">
             <button type="button" id="btn-clear-cache" class="btn-secondary">清空缓存</button>
-            <button type="button" id="btn-backup-create" class="btn-primary">打包备份（六表 + 图片）</button>
-            <button type="button" id="btn-backup-snapshot" class="btn-small" title="只保存六张表，体积小、速度快">只存六表快照</button>
+            <button type="button" id="btn-backup-create" class="btn-primary">打包备份（数据 + 原图）</button>
+            <button type="button" id="btn-backup-snapshot" class="btn-small" title="保存数据和图片登记，不保存图片文件">只存数据快照</button>
           </div>
         </div>
         <p class="maint-hint" id="maint-backup-dir">备份目录：—</p>
         <p class="maint-hint">
-          备份包含：日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单 / 成就状态 六张表、编辑历史、回收站、<strong>全部图片</strong>、base 目录签名与版本号。
-          恢复时先校验格式与版本，再让你选择「合并」或「覆盖」，取消或出错都不会改动现有数据。
+          整包包含日戳记录、邮资机戳、风景与文化日戳、邮件、国际退信、愿望清单、网点关联、图片登记、成就、编辑历史、回收站、<strong>全部图片文件</strong>、base 目录签名与版本号。
+          覆盖前会保存保护性快照，保存失败时停止覆盖。旧备份缺少的表保留本机数据。
         </p>
         <div class="maint-list" id="maint-backup-list"></div>
       </div>
@@ -1090,7 +1237,7 @@
           恢复流程：解包 → 校验 manifest / 版本 → 选择合并或覆盖 → 图片落盘 → 写回数据库（回退模式写回 localStorage）。
           恢复完成后页面会自动刷新。
         </p>
-        <p class="maint-hint">六表快照：只含六张表、不含图片。可单条恢复 / 删除，也可勾选后批量删除。</p>
+        <p class="maint-hint">数据快照包含图片登记和回收站，不含图片文件。快照无法找回已删除或被覆盖的原图。可单条恢复或删除，也可勾选后批量删除。</p>
         <div class="maint-list-toolbar toolbar-row" id="maint-snapshot-toolbar" hidden>
           <label class="maint-check"><input type="checkbox" id="maint-snapshot-check-all"> 全选</label>
           <span class="maint-list-count" id="maint-snapshot-count"></span>
@@ -1116,11 +1263,9 @@
             </select>
             <input type="text" id="f-maint-image-search" class="form-input" placeholder="搜索文件名 / 相对路径" autocomplete="off">
             <button type="button" id="btn-maint-image-refresh" class="btn-small">刷新</button>
-            <button type="button" id="btn-maint-image-migrate" class="btn-small" title="把 output/images 里的旧图片搬到当前图片目录">迁移旧目录图片</button>
           </div>
         </div>
         <p class="maint-hint" id="maint-image-dir"></p>
-        <p class="maint-hint maint-warn" id="maint-image-legacy" hidden></p>
         <div id="maint-image-grid" class="maint-image-grid"></div>
         <div id="maint-image-empty" class="maint-empty" hidden></div>
         <div class="maint-more">
@@ -1139,7 +1284,7 @@
           </div>
         </div>
         <p class="maint-hint">
-          日戳记录 / 邮资机戳 / 邮件 / 国际退信 / 愿望清单的删除都会先进入这里，保留 30 天，期间可恢复；到期自动清理。
+          日戳、邮资机戳、邮件、国际退信、愿望、网点和图片登记删除后保留 30 天，期间可恢复，到期自动清理。
           删除记录不会连带删除图片文件 —— 未引用的图片可在「图片管理」里清理。
         </p>
         <div id="maint-trash-list" class="maint-list"></div>
@@ -1162,6 +1307,73 @@
           名称未匹配参考库。条目里的「查看」可直接打开对应记录；导出 CSV 便于离线核对。
         </p>
         <div id="maint-health-body"></div>
+      </div>
+    </section>
+
+    <!-- ---------- 机构号核验 ---------- -->
+    <section id="maint-panel-inst" class="maint-panel maint-card" hidden>
+      <div class="maint-card-head">
+        <div>
+          <h3>机构号核验工作台</h3>
+          <div id="ic-scope" class="page-head-desc"></div>
+        </div>
+        <div class="maint-card-actions toolbar-row">
+          <select id="ic-range" class="form-select" aria-label="核验范围">
+            <option value="all">全库待核</option>
+            <option value="filtered">日戳记录 · 筛选范围</option>
+            <option value="selected">日戳记录 · 已勾选</option>
+          </select>
+          <button type="button" id="ic-log" class="btn-secondary">变更日志</button>
+        </div>
+      </div>
+      <div id="ic-tools">
+        <div class="toolbar-row">
+          <button type="button" id="ic-run" class="btn-primary">开始查询</button>
+          <button type="button" id="ic-retry" class="btn-secondary">重试失败</button>
+          <button type="button" id="ic-refresh" class="btn-secondary">全部重查</button>
+          <button type="button" id="ic-stop" class="btn-secondary" disabled>取消查询</button>
+          <button type="button" id="ic-export" class="btn-secondary" title="导出本次范围内全部待核记录，只填写「校正后机构号」列，保留前导零">导出待核 CSV</button>
+          <button type="button" id="ic-import" class="btn-secondary">读入校正 CSV</button>
+          <input id="ic-file" type="file" accept=".csv" hidden>
+        </div>
+        <div class="ic-progress" role="status">
+          <div id="ic-progress" class="crawler-progress-bar" role="progressbar" aria-label="网点核验进度" hidden>
+            <div class="crawler-progress-fill"></div>
+          </div>
+          <span id="ic-state"></span>
+          <span id="ic-cache-note"></span>
+        </div>
+        <p class="maint-hint">已撤销网点、临时邮局、假邮局和港澳台网点不参与核验。按省、市、区县和名称共用 11185 查询结果，缓存保留 7 天。只更新所选记录的机构号和待核标记，坐标、邮编、原图与网点登记保持原样。</p>
+        <div class="toolbar-row">
+          <select id="ic-filter" class="form-select" aria-label="按核验结果筛选">
+            <option value="">全部结果</option>
+            <option value="waiting">未查询</option>
+            <option value="unique">唯一命中</option>
+            <option value="multiple">多个候选</option>
+            <option value="miss">无匹配</option>
+            <option value="throttled">限流</option>
+            <option value="failed">网络或接口失败</option>
+            <option value="csv">CSV 校正</option>
+            <option value="selected">已勾选</option>
+          </select>
+          <input type="text" id="ic-search" class="form-input" placeholder="搜索网点、地区、机构号或记录 ID" autocomplete="off">
+          <button type="button" id="ic-select" class="btn-small">勾选本页无冲突的唯一命中</button>
+          <button type="button" id="ic-clear" class="btn-small">清空勾选</button>
+          <button type="button" id="ic-save" class="btn-primary" disabled>确认写入（0）</button>
+        </div>
+      </div>
+      <div class="records-pager">
+        <span id="ic-count"></span>
+        <div class="records-pager-actions">
+          <button type="button" id="ic-prev" class="btn-small">← 上一页</button>
+          <button type="button" id="ic-next" class="btn-small">下一页 →</button>
+        </div>
+      </div>
+      <div id="ic-scroll">
+        <table class="data-table">
+          <thead id="ic-head"></thead>
+          <tbody id="ic-body"></tbody>
+        </table>
       </div>
     </section>
   </div>
@@ -1377,11 +1589,38 @@
         </div>
       </div>
 
+      <div class="form-row">
+        <div class="form-group">
+          <label><input type="checkbox" class="batch-field-toggle" data-field="tags"> 标签</label>
+          <div class="batch-tag-fields">
+            <select id="bf-tags-mode" class="form-select" disabled>
+              <option value="add">添加标签</option>
+              <option value="remove">移除标签</option>
+            </select>
+            <input type="text" id="bf-tags" class="form-input" placeholder="多个标签用逗号、顿号或分号分隔" autocomplete="off" disabled>
+          </div>
+        </div>
+      </div>
+
       <div class="form-actions">
         <button type="button" id="f-batch-cancel" class="btn-cancel">取消</button>
         <button type="submit" id="f-batch-submit" class="btn-primary">批量更新</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- ===== 标签管理（P1-14）：重命名 / 合并 / 移除 ===== -->
+<div id="tag-manager-overlay" class="modal-overlay">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2>标签管理</h2>
+      <button type="button" class="modal-close" id="tag-manager-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="maint-hint">重命名会把旧标签替换为新名称；输入已有标签即合并。操作只改标签，不删除藏品，也不改动备注和专题成员。</p>
+      <div id="tag-manager-list" class="tag-manager-list"></div>
+    </div>
   </div>
 </div>
 
@@ -1446,6 +1685,59 @@
         <button type="button" id="record-history-clear" class="btn-cancel">清空历史</button>
         <button type="button" id="record-history-ok" class="btn-primary">关闭</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 网点分布 · 旧记录批量补坐标 ===== -->
+<div id="coord-batch-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cb-title">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2 id="cb-title">批量补坐标</h2>
+      <button type="button" id="cb-close" class="modal-close" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="maint-hint" id="cb-scope"></p>
+      <div class="toolbar-row">
+        <button type="button" id="cb-run" class="btn-primary">查询剩余网点</button>
+        <button type="button" id="cb-retry" class="btn-secondary">重试失败</button>
+        <button type="button" id="cb-refresh" class="btn-secondary">全部重查</button>
+        <button type="button" id="cb-stop" class="btn-secondary">取消查询</button>
+        <select id="cb-filter" class="form-select" aria-label="按匹配结果筛选">
+          <option value="">全部记录</option>
+          <option value="waiting">待查询</option>
+          <option value="ready">唯一匹配</option>
+          <option value="choose">需人工选择</option>
+          <option value="unavailable">无有效坐标</option>
+          <option value="failed">限流或失败</option>
+          <option value="skip">已跳过</option>
+          <option value="selected">已勾选</option>
+        </select>
+      </div>
+      <div class="crawler-progress" role="status">
+        <div id="cb-bar" class="crawler-progress-bar" hidden><div class="crawler-progress-fill"></div></div>
+        <span id="cb-status"></span>
+        <span class="maint-warn" id="cb-cache"></span>
+      </div>
+      <div class="records-pager">
+        <span id="cb-count"></span>
+        <div class="records-pager-actions">
+          <button type="button" id="cb-prev" class="btn-small">← 上一页</button>
+          <button type="button" id="cb-next" class="btn-small">下一页 →</button>
+        </div>
+      </div>
+      <div id="cb-results">
+        <table class="data-table">
+          <thead><tr><th>写入</th><th>网点与原坐标</th><th>11185 候选坐标与依据</th><th>处理方式</th></tr></thead>
+          <tbody id="cb-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button type="button" id="cb-select" class="btn-secondary">勾选全部唯一匹配</button>
+      <button type="button" id="cb-clear" class="btn-secondary">清空全部勾选</button>
+      <button type="button" id="cb-cancel" class="btn-secondary">关闭</button>
+      <button type="button" id="cb-save" class="btn-primary">确认回填（0）</button>
     </div>
   </div>
 </div>
@@ -1985,76 +2277,112 @@
 <!-- ===== 工具箱 · 邮资计算器 ===== -->
 <div id="tool-postage-page" class="tool-page" style="display:none;">
   <div class="page-head">
-    <h2>工具箱 · 邮资计算器</h2>
-  <div class="page-head-actions">
-    <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
-  </div>
+    <div class="page-head-main">
+      <h2>工具箱 · 邮资计算器</h2>
+      <p class="page-head-desc">按业务代码、寄达地和重量估算国内、国际及港澳台函件邮资</p>
+    </div>
+    <div class="page-head-actions">
+      <button type="button" class="btn-secondary" data-tool-back>← 返回工具箱</button>
+    </div>
   </div>
   <div class="tool-page-container">
-    <div class="tool-card">
-      <div class="tool-card-header">
-        <h3>邮资计算器</h3>
+    <div class="postage-layout">
+      <div class="tool-card postage-card">
+        <div class="tool-card-header postage-card-header">
+          <span class="postage-card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
+          </span>
+          <div class="postage-card-heading">
+            <h3>计算条件</h3>
+            <p>选择寄达地与业务代码，填写重量后自动计算</p>
+          </div>
+        </div>
+        <div class="tool-card-body">
+          <div class="postage-form">
+            <div class="postage-fields">
+              <div class="form-group">
+                <label for="tool-postage-destination">寄达地</label>
+                <select id="tool-postage-destination" class="form-select">
+                  <option value="">请选择寄达地</option>
+                  <optgroup label="国内">
+                    <option value="local">本埠</option>
+                    <option value="other">外埠</option>
+                  </optgroup>
+                  <optgroup label="港澳台">
+                    <option value="hk">中国香港</option>
+                    <option value="mo">中国澳门</option>
+                    <option value="tw">中国台湾</option>
+                  </optgroup>
+                  <optgroup label="国际及地区">
+                    <option value="intl">其他国家或地区</option>
+                  </optgroup>
+                </select>
+              </div>
+              <div class="form-group" id="tool-postage-country-group" hidden>
+                <label for="tool-postage-country">国家或地区</label>
+                <select id="tool-postage-country" class="form-select">
+                  <option value="">请先选择寄达地</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="tool-postage-code">业务代码</label>
+                <select id="tool-postage-code" class="form-select">
+                  <option value="">请先选择寄达地</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="tool-postage-mode">运输方式</label>
+                <select id="tool-postage-mode" class="form-select" disabled>
+                  <option value="">请先选择寄达地</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="tool-postage-weight">重量（克）</label>
+                <div class="postage-weight-wrap">
+                  <input type="number" id="tool-postage-weight" class="form-input" min="0" step="any"
+                         inputmode="decimal" placeholder="例如 20" autocomplete="off">
+                  <span class="postage-weight-unit" aria-hidden="true">克</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="form-hint postage-hint" id="tool-postage-hint">先选择寄达地和业务代码，再填写重量；结果会自动更新。</p>
+        </div>
       </div>
-      <div class="tool-card-body">
-        <p class="tool-desc">按业务代码、寄达地和重量估算函件邮资。资费来自所给的国内、国际及港澳台函件表，不含可选附加业务。</p>
-        <div class="postage-form">
-          <div class="form-row triple">
-            <div class="form-group">
-              <label for="tool-postage-destination">寄达地</label>
-              <select id="tool-postage-destination" class="form-select">
-                <option value="">请选择寄达地</option>
-                <optgroup label="国内">
-                  <option value="local">本埠</option>
-                  <option value="other">外埠</option>
-                </optgroup>
-                <optgroup label="港澳台">
-                  <option value="hk">中国香港</option>
-                  <option value="mo">中国澳门</option>
-                  <option value="tw">中国台湾</option>
-                </optgroup>
-                <optgroup label="国际及地区">
-                  <option value="intl">其他国家或地区</option>
-                </optgroup>
-              </select>
-            </div>
-            <div class="form-group" id="tool-postage-country-group" hidden>
-              <label for="tool-postage-country">国家或地区</label>
-              <select id="tool-postage-country" class="form-select">
-                <option value="">请先选择寄达地</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="tool-postage-code">业务代码</label>
-              <select id="tool-postage-code" class="form-select">
-                <option value="">请先选择寄达地</option>
-              </select>
-            </div>
-          </div>
-          <div class="form-row triple">
-            <div class="form-group">
-              <label for="tool-postage-mode">运输方式</label>
-              <select id="tool-postage-mode" class="form-select" disabled>
-                <option value="">请先选择寄达地</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="tool-postage-weight">重量（克）</label>
-              <input type="number" id="tool-postage-weight" class="form-input" min="0" step="any"
-                     inputmode="decimal" placeholder="例如 20" autocomplete="off">
-            </div>
+
+      <div class="tool-card postage-card">
+        <div class="tool-card-header postage-card-header">
+          <span class="postage-card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h4"/></svg>
+          </span>
+          <div class="postage-card-heading">
+            <h3>资费明细</h3>
+            <p>按所给资费表计算，列出各项明细</p>
           </div>
         </div>
-        <p class="form-hint postage-hint" id="tool-postage-hint">先选择寄达地和业务代码，再填写重量；结果会自动更新。</p>
-        <div id="tool-postage-result" class="postage-result" hidden>
-          <div class="postage-result-head">
-            <span class="postage-result-title">合计</span>
-            <strong class="postage-result-total"><span id="tool-postage-total"></span><span class="postage-result-unit">元</span></strong>
+        <div class="tool-card-body">
+          <div class="postage-empty" id="tool-postage-empty">
+            <span class="postage-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
+            </span>
+            <strong>等待填写计算条件</strong>
+            <p>选择寄达地和业务代码并填写重量后，这里会显示合计与明细。</p>
           </div>
-          <div class="postage-result-meta" id="tool-postage-meta"></div>
-          <div class="postage-breakdown" id="tool-postage-breakdown"></div>
+          <div id="tool-postage-result" class="postage-result" hidden>
+            <div class="postage-result-hero">
+              <span class="postage-result-title">合计邮资</span>
+              <strong class="postage-result-total"><span id="tool-postage-total"></span><span class="postage-result-unit">元</span></strong>
+              <div class="postage-result-meta" id="tool-postage-meta"></div>
+            </div>
+            <div class="postage-breakdown-title">资费明细</div>
+            <div class="postage-breakdown" id="tool-postage-breakdown"></div>
+          </div>
+          <div id="tool-postage-error" class="postage-error" role="status" hidden></div>
+          <p class="postage-note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>
+            <span>只计算表内的基本资费、挂号费和约投服务费；保价、回执、存局候领等可选业务未计入。未列明的重量或组合不估算。</span>
+          </p>
         </div>
-        <div id="tool-postage-error" class="postage-error" role="status" hidden></div>
-        <p class="postage-note">只计算表内的基本资费、挂号费和约投服务费；保价、回执、存局候领等可选业务未计入。未列明的重量或组合不估算。</p>
       </div>
     </div>
   </div>
@@ -2513,6 +2841,7 @@
         <div class="omap-block-head">
           <h3>未定位记录</h3>
           <span class="omap-count" id="omap-missing-count">0</span>
+          <button type="button" id="omap-fill-coords" class="btn-small" disabled>批量补坐标</button>
         </div>
         <div class="omap-list" id="omap-missing-list"></div>
       </div>
@@ -2525,6 +2854,7 @@
   <div id="po-search-header" class="page-head">
     <h2>网点检索</h2>
   <div class="page-head-actions">
+    <button id="btn-office-watches" class="btn-secondary">管理关注</button>
     <button id="btn-po-search-back" class="btn-secondary">← 返回</button>
   </div>
   </div>
@@ -2545,9 +2875,9 @@
         <option value="post">POST（邮政官网）</option>
         <option value="spb">SPB（邮管局）</option>
       </select>
-      <label class="crawler-check" title="取消勾选只看当前有效网点，历史归档不参与检索">
-        <input type="checkbox" id="tool-po-search-history" checked> 含历史归档
-      </label>
+      <button type="button" id="po-search-advanced" class="btn-small" title="按收集状态 / 历史归档 / 关键字搜索范围筛选">高级筛选</button>
+      <span id="po-filter-badge" class="records-filter-badge" hidden>0</span>
+      <button type="button" id="po-filter-clear" class="btn-small" title="清除高级筛选（收集状态 / 历史归档 / 搜索范围），不影响上方的地区 / 来源 / 关键字" hidden>清除筛选</button>
       <button id="tool-po-search-clear" class="btn-secondary">重置</button>
     </div>
 
@@ -2573,6 +2903,52 @@
       </table>
     </div>
     <div id="tool-po-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
+  </div>
+</div>
+
+<!-- ===== 网点检索 · 高级筛选 ===== -->
+<div id="po-filter-overlay" class="modal-overlay">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2>高级筛选</h2>
+      <button type="button" class="modal-close" id="po-filter-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="maint-hint">与工具栏的地区 / 来源、关键字同时生效；收集状态按该网点是否存在收集记录判断。</p>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="po-filter-collected">收集状态</label>
+          <select id="po-filter-collected" class="form-select">
+            <option value="">全部</option>
+            <option value="yes">只看已收集</option>
+            <option value="no">只看未收集</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>历史归档</label>
+        <label class="checkbox-label"><input type="checkbox" id="po-filter-history" checked> 检索包含历史归档网点</label>
+        <p class="maint-hint">取消勾选则只检索当前有效网点，历史归档（base_old）不参与检索。</p>
+      </div>
+
+      <div class="form-group">
+        <label>关键字搜索范围</label>
+        <div class="postal-filter-scope">
+          <label class="checkbox-label"><input type="checkbox" id="po-scope-name"> 名称</label>
+          <label class="checkbox-label"><input type="checkbox" id="po-scope-address"> 地址</label>
+          <label class="checkbox-label"><input type="checkbox" id="po-scope-postal"> 邮编</label>
+        </div>
+        <p class="maint-hint">一个都不勾选时，关键字按全部字段搜索。</p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="po-filter-reset" class="btn-cancel">重置</button>
+        <button type="button" id="po-filter-cancel" class="btn-cancel">取消</button>
+        <button type="button" id="po-filter-apply" class="btn-primary">应用筛选</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -2731,6 +3107,9 @@
           </select>
           <input type="text" id="postal-search-input" class="form-input"
                  placeholder="输入局名、地址、代号、邮递区号或管辖邮局..." style="flex:1;" autocomplete="off">
+          <button type="button" id="postal-search-advanced" class="btn-small" title="按收集状态 / 关键字搜索范围筛选">高级筛选</button>
+          <span id="postal-filter-badge" class="records-filter-badge" hidden>0</span>
+          <button type="button" id="postal-filter-clear" class="btn-small" title="清除高级筛选（收集状态 / 搜索范围），不影响工具栏的地区 / 类型 / 关键字" hidden>清除筛选</button>
           <button id="postal-search-clear" class="btn-secondary">重置</button>
         </div>
 
@@ -2752,6 +3131,48 @@
           </table>
         </div>
         <div id="postal-search-empty" style="display:none;color:var(--text-5);text-align:center;padding:16px;font-size:13px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 港澳台网点 · 网点查询 · 高级筛选 ===== -->
+<div id="postal-filter-overlay" class="modal-overlay">
+  <div class="modal-container">
+    <div class="modal-header">
+      <h2>高级筛选</h2>
+      <button type="button" class="modal-close" id="pf-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="maint-hint">与工具栏的地区 / 类型、关键字同时生效；收集状态按该网点是否存在收集记录判断。</p>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="pf-collected">收集状态</label>
+          <select id="pf-collected" class="form-select">
+            <option value="">全部</option>
+            <option value="yes">只看已收集</option>
+            <option value="no">只看未收集</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>关键字搜索范围</label>
+        <div class="postal-filter-scope">
+          <label class="checkbox-label"><input type="checkbox" id="pf-scope-name"> 局名</label>
+          <label class="checkbox-label"><input type="checkbox" id="pf-scope-address"> 地址</label>
+          <label class="checkbox-label"><input type="checkbox" id="pf-scope-code"> 代号</label>
+          <label class="checkbox-label"><input type="checkbox" id="pf-scope-postal"> 邮递区号</label>
+          <label class="checkbox-label"><input type="checkbox" id="pf-scope-jurisdiction"> 管辖邮局</label>
+        </div>
+        <p class="maint-hint">一个都不勾选时，关键字按全部字段搜索。</p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="pf-reset" class="btn-cancel">重置</button>
+        <button type="button" id="pf-cancel" class="btn-cancel">取消</button>
+        <button type="button" id="pf-apply" class="btn-primary">应用筛选</button>
       </div>
     </div>
   </div>
@@ -2906,6 +3327,7 @@
           <button id="btn-compare-start" class="btn-primary">开始对比</button>
           <button id="btn-compare-apply" class="btn-secondary" disabled>确认更新 base</button>
           <button id="btn-compare-view-report" class="btn-secondary" disabled>查看上次报告</button>
+          <button id="btn-compare-impact" class="btn-secondary">变更记录</button>
           <button id="btn-compare-cleanup" class="btn-secondary" title="清理 output 目录下非当天、非最新的旧报告与旧抓取数据">清理过期文件</button>
           <span id="compare-status" class="tool-import-status"></span>
         </div>
@@ -3510,6 +3932,8 @@
   <div id="wishlist-header" class="page-head">
     <h2>愿望清单</h2>
   <div class="page-head-actions">
+    <button type="button" id="btn-wish-gaps" class="btn-secondary">收藏查缺清单</button>
+    <button type="button" id="btn-wish-pick" class="btn-primary">选未收集网点</button>
     <button type="button" id="btn-wishlist-back" class="btn-secondary">← 返回</button>
   </div>
   </div>
@@ -3575,6 +3999,93 @@
           </table>
         </div>
         <div id="wish-empty" class="mail-list-empty" style="display:none;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 愿望清单、参考网点和地图共用预览。查看依据时保留原筛选和翻页位置。 -->
+<div id="wp-overlay" class="modal-overlay">
+  <div class="modal-container" role="dialog" aria-modal="true" aria-labelledby="wp-title">
+    <div class="modal-header">
+      <h2 id="wp-title">收藏查缺清单</h2>
+      <button type="button" class="modal-close" id="wp-close" aria-label="关闭">&times;</button>
+    </div>
+    <div id="wp-list" class="modal-body">
+      <div id="wp-filters">
+        <div class="toolbar-row">
+          <select id="wp-province" class="form-select" aria-label="省份"></select>
+          <select id="wp-city" class="form-select" aria-label="地级市"></select>
+          <select id="wp-district" class="form-select" aria-label="区县"></select>
+          <input id="wp-search" class="form-input" placeholder="搜索网点、地址或邮编" autocomplete="off">
+          <button type="button" class="btn-secondary" id="wp-export">导出查缺表</button>
+        </div>
+        <div class="toolbar-row">
+          <select id="wp-mode" class="form-select" aria-label="查缺方式">
+            <option value="all">全部网点</option>
+            <option value="office">按网点查缺</option>
+            <option value="kind">按戳种查缺</option>
+          </select>
+          <select id="wp-kind" class="form-select" aria-label="所缺戳种"></select>
+          <label class="crawler-check"><input id="wp-wished" type="checkbox"> 排除已有愿望</label>
+          <label class="crawler-check"><input id="wp-declined" type="checkbox" checked> 排除放弃收集</label>
+          <span class="wp-meta" id="wp-count" aria-live="polite"></span>
+        </div>
+      </div>
+      <p id="wp-hint" class="wp-meta"></p>
+      <div class="wp-scroll" id="wp-scroll">
+        <table class="data-table">
+          <thead><tr>
+            <th><input type="checkbox" id="wp-page-check" aria-label="全选本页可加入的网点" title="全选本页可加入的网点"></th>
+            <th>网点 / 地区</th><th>邮编 / 地址</th><th>网点收藏</th>
+            <th>普通日戳</th><th>投递日戳</th><th>邮资机戳</th><th>风景日戳</th><th>文化日戳</th>
+            <th>求戳状态</th><th>操作</th>
+          </tr></thead>
+          <tbody id="wp-rows"></tbody>
+        </table>
+        <p id="wp-empty" class="mail-list-empty"></p>
+      </div>
+      <div class="toolbar-row wp-foot">
+        <button type="button" class="btn-small" id="wp-prev">上一页</button>
+        <span id="wp-page"></span>
+        <button type="button" class="btn-small" id="wp-next">下一页</button>
+        <button type="button" class="btn-small" id="wp-clear">清空勾选</button>
+        <button type="button" class="btn-primary" id="wp-preview">预览加入愿望</button>
+      </div>
+    </div>
+    <div id="wp-evidence" class="modal-body" hidden>
+      <div id="wp-sources"></div>
+      <div id="wp-manual" hidden>
+        <div class="form-group">
+          <label for="wp-state">人工核定</label>
+          <select id="wp-state" class="form-select">
+            <option value="unknown">存在情况未知</option>
+            <option value="missing">确认存在</option>
+            <option value="absent">确认没有</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="wp-note">依据或待核线索</label>
+          <textarea class="form-textarea" id="wp-note" rows="3" placeholder="例如来信日期、网点答复或资料出处"></textarea>
+        </div>
+        <p class="wp-meta">有收藏记录时优先显示已收集。选择未知并清空文字可撤回人工依据。</p>
+      </div>
+      <div class="form-actions">
+        <button type="button" id="wp-evidence-back" class="btn-secondary">返回清单</button>
+        <button type="button" id="wp-save" class="btn-primary">保存依据</button>
+      </div>
+    </div>
+    <div id="wp-confirm" class="modal-body" hidden>
+      <p class="wp-meta" id="wp-summary"></p>
+      <div class="wp-scroll">
+        <table class="data-table">
+          <thead><tr><th>加入</th><th>网点 / 地区</th><th>求戳目标</th><th>邮编</th><th>详细地址</th></tr></thead>
+          <tbody id="wp-drafts"></tbody>
+        </table>
+      </div>
+      <div class="toolbar-row wp-foot">
+        <button type="button" id="wp-cancel" class="btn-secondary">返回</button>
+        <button type="button" id="wp-submit" class="btn-primary">确认加入</button>
       </div>
     </div>
   </div>
@@ -3673,8 +4184,10 @@
       </div>
 
       <div class="form-group">
-        <label>求戳内容</label>
-        <textarea id="wish-content" class="form-textarea" rows="3" placeholder="想求的戳种、数量、回邮方式等（选填）"></textarea>
+        <label>所求戳种（选填，用于查缺去重）</label>
+        <div id="wish-targets" class="toolbar-row"></div>
+        <label for="wish-content">求戳内容</label>
+        <textarea id="wish-content" class="form-textarea" rows="3" placeholder="数量、回邮方式等（选填）"></textarea>
       </div>
 
       <div class="form-group">
@@ -4031,6 +4544,8 @@ const Dialog = {
   }
 };
 </script>
+<script src="js/office-changes.js"></script>
+<script src="js/office-change-view.js"></script>
 <script src="js/postage-calc.js"></script>
 <script src="js/tools.js"></script>
 <script src="js/postal-page.js"></script>
@@ -4040,22 +4555,31 @@ const Dialog = {
 <script src="js/wish-list.js"></script>
 <script src="js/meter-list.js"></script>
 <script src="js/scenic-list.js"></script>
+<script src="js/gallery-compare.js"></script>
 <script src="js/gallery.js"></script>
 <script src="js/image-editor.js"></script>
 <script src="js/form.js"></script>
 <script src="js/maintenance.js"></script>
 <script src="js/data-health.js"></script>
 <script src="js/record-detail.js"></script>
+<script src="js/inst-check.js"></script>
+<script src="js/inst-check-page.js"></script>
+<script src="js/record-import.js"></script>
+<script src="js/import-preview.js"></script>
 <script src="js/coord-dialog.js"></script>
 <script src="js/coord-datum.js"></script>
+<script src="js/coord-batch.js"></script>
 <script src="js/osm-layer.js"></script>
 <script src="js/amap-map.js"></script>
 <script src="js/office-refs.js"></script>
+<script src="js/office-gaps.js"></script>
+<script src="js/wish-picker.js"></script>
 <script src="js/office-ref-dialog.js"></script>
 <script src="js/office-map.js"></script>
 <script src="js/trip-plan.js"></script>
 <script src="js/app.js"></script>
 <script src="js/global-search.js"></script>
 <script src="js/about.js"></script>
+<script src="js/external-link.js"></script>
 </body>
 </html>

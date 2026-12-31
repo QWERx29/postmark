@@ -23,6 +23,7 @@
  *   address: string,     // 邮局地址（含省 / 市 / 区 / 街道门牌）
  *   postalCode: string,  // 邮政编码
  *   content: string,     // 求戳内容（想求的戳种 / 数量 / 回邮方式等）
+ *   targetKinds: string[], // 具体所求戳种，空或缺省表示未指定
  *   status: string,      // 'todo' | 'sent' | 'replied' | 'abandoned'
  *   sendDate: string,    // 寄出日期 YYYY-MM-DD
  *   replyDate: string,   // 收到回件日期 YYYY-MM-DD
@@ -98,6 +99,9 @@ const WishStore = {
     abandoned: '放弃',
   },
   DEFAULT_STATUS: 'todo',
+  TARGET_LABEL: {
+    ordinary: '普通日戳', delivery: '投递日戳', meter: '邮资机戳', scenic: '风景日戳', culture: '文化日戳',
+  },
 
   /** 超期阈值（天），界面与统计共用 */
   OVERDUE_DAYS: WISH_OVERDUE_DAYS,
@@ -180,6 +184,7 @@ const WishStore = {
     r.address = r.address.trim();
     r.postalCode = r.postalCode.trim();
     r.content = r.content.trim();
+    if (r.targetKinds != null) r.targetKinds = this.cleanTargets(r.targetKinds);
     r.notes = r.notes.trim();
     if (!this.STATUSES.includes(r.status)) r.status = this.DEFAULT_STATUS;
     r.sendDate = r.sendDate.trim();
@@ -373,6 +378,84 @@ const WishStore = {
     const isMunicipality = ['北京市', '天津市', '上海市', '重庆市'].includes(province);
     const effCity = isMunicipality ? (district || city) : city;
     return [province, effCity, district, wishNormName(o.name || o.postOffice)].join('|');
+  },
+
+  cleanTargets(kinds) {
+    return Object.keys(this.TARGET_LABEL).filter(k => Array.isArray(kinds) && kinds.includes(k));
+  },
+
+  // 旧愿望只识别完整的戳种枚举，避免把「不需要风景日戳」当作求戳目标。
+  targets(wish) {
+    if (wish.targetKinds?.length) return this.cleanTargets(wish.targetKinds);
+    const names = wishClean(wish.content).split(/[、，,\s]+/);
+    const kinds = names.map(name => Object.keys(this.TARGET_LABEL).find(k => this.TARGET_LABEL[k] === name));
+    return kinds.every(Boolean) ? this.cleanTargets(kinds) : [];
+  },
+
+  requestText(wish) {
+    const kinds = this.cleanTargets(wish.targetKinds).map(k => this.TARGET_LABEL[k]).join('、');
+    const content = wishClean(wish.content);
+    return kinds === content ? content : [kinds, content].filter(Boolean).join(' · ');
+  },
+
+  // 批量判重必须能确定网点。沿用归一化名称及区划规则，不用同邮编代替同网点。
+  officeIndex(list = this._load()) {
+    const byName = new Map();
+    const city = o => ['北京市', '天津市', '上海市', '重庆市'].includes(o.province) ? o.province : o.city;
+    const add = w => {
+      const key = wishNormName(w.name);
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(w);
+    };
+    list.forEach(add);
+    const find = po => (byName.get(wishNormName(po.name || po.postOffice)) || []).filter(w => {
+      if (w.province && po.province && w.province !== po.province) return false;
+      // 旧表单可以不选省。仅凭局名会把全国同名局都标成已有愿望。
+      if (!w.province || !po.province) {
+        return Boolean((w.postalCode && w.postalCode === po.postalCode) || (w.address && w.address === po.address));
+      }
+      if (po.regionOffice || this.officeKey(w) === this.officeKey(po)) return true;
+      if (w.district && po.district && w.district !== po.district) return false;
+      if (city(w) && city(po) && city(w) !== city(po)) return false;
+      // 区划不全时，已有的不同邮编可排除同名误匹配。
+      return !w.postalCode || !po.postalCode || w.postalCode === po.postalCode;
+    });
+    return { find, add };
+  },
+
+  /** 网点级目标只建一次。按戳种补求时，仅跳过同局已有的具体目标。 */
+  remainingTargets(wishes, kinds) {
+    const requested = new Set(wishes.flatMap(w => this.targets(w)));
+    return this.cleanTargets(kinds).filter(k => !requested.has(k));
+  },
+
+  /** 从参考库、地图或比对报告加入愿望。prepare 在实际提交前按最新收藏复核。 */
+  async addOfficeTargets(prepare) {
+    const apply = () => {
+      const list = this._load();
+      const index = this.officeIndex(list);
+      const added = [];
+      const now = new Date().toISOString();
+      for (const { po, address, kinds } of prepare()) {
+        const existing = index.find(po);
+        const targetKinds = this.remainingTargets(existing, kinds);
+        if (kinds.length ? !targetKinds.length : existing.length) continue;
+        const name = PODatabase.cleanOfficeName(po.name);
+        if (!name || !wishClean(address)) throw new Error('请补齐网点名称和详细地址');
+        const record = this._normalize({
+          name, province: po.province, city: PostmarkData.normalizeMunicipalityCity(po.province, po.city),
+          district: po.district, postalCode: po.postalCode, address, targetKinds,
+          createdAt: now, updatedAt: now,
+        });
+        added.push(record);
+        index.add(record);
+      }
+      if (added.length) this._save(list.concat(added));
+      return added;
+    };
+    const added = this._dbMode() ? await window.PostmarkDB.commitBatch(apply) : apply();
+    if (added.length) this._notifyChange();
+    return added;
   },
 
   /** 这条愿望关联的邮件记录（不存在 / 未关联时返回 null） */

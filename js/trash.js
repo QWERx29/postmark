@@ -31,6 +31,7 @@
     postmark_trash_wishes: 'wishes',
     postmark_trash_scenics: 'scenics',
     postmark_trash_offices: 'offices',
+    postmark_trash_images: 'images',
   };
 
   function dbMode() {
