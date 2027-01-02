@@ -90,6 +90,23 @@ const Profile = (function () {
     return isMunicipality(p) ? (d || clean(city)) : clean(city);
   }
 
+  /**
+   * 覆盖率条目的查找键，和 scanPost / scanHmt 建 Map 时用的键保持一致。
+   * 传省名 → 省条目；传省名 + 市名 → 市条目（直辖市传区县名）；
+   * 传省名 + 市名 + 区县名 → 区县条目。
+   */
+  function coverageKey(province, city, district) {
+    const p = clean(province);
+    if (!p) return '';
+    const c = clean(city);
+    const d = clean(district);
+    if (!d) {
+      const effCity = effectiveCity(p, c, '');
+      return effCity ? p + SEP + effCity : p;
+    }
+    return p + SEP + effectiveCity(p, c, d) + SEP + d;
+  }
+
   function officeKey(province, city, district, name) {
     return [
       clean(province),
@@ -135,7 +152,7 @@ const Profile = (function () {
   // 日期
   // ------------------------------------------------------------
   // 盖销日期在库里出现过两种写法：YYYYMMDDHH 与 YYYY.MM.DD.HH。
-  // 解析不出来就返回 null，由调用方回退 createdAt，不猜。
+  // 日期无法识别时返回 null，日戳不以录入时间推算盖销日期。
   // ============================================================
   function parseCancelDate(value) {
     const s = clean(value);
@@ -159,14 +176,14 @@ const Profile = (function () {
       d = Number(m[3]);
       h = m[4] ? Number(m[4]) : 0;
     }
-    if (!(y >= 1900 && y <= 2200) || !(mo >= 1 && mo <= 12) || !(d >= 1 && d <= 31)) return null;
+    if (y < 1000 || mo < 1 || mo > 12 || h > 23 || new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d) return null;
 
     return {
-      y, m: mo, d, h,
+      y, m: mo, d, h: m[4] ? h : null,
       year: String(y),
       monthKey: `${y}-${pad2(mo)}`,
       dateKey: `${y}-${pad2(mo)}-${pad2(d)}`,
-      digits: `${y}${pad2(mo)}${pad2(d)}${pad2(h)}`,
+      digits: `${y}${pad2(mo)}${pad2(d)}${m[4] ? pad2(h) : ""}`,
     };
   }
 
@@ -473,7 +490,10 @@ const Profile = (function () {
       slice = {
         year,
         records: 0,
-        dated: 0,
+        dated: 0, // 该年首次盖销的日戳把数
+        activeStamps: 0,
+        cancellations: 0,
+        newOffices: new Set(),
         fallback: 0,
         created: 0,
         offices: new Set(),
@@ -506,136 +526,79 @@ const Profile = (function () {
     map.set(key, (map.get(key) || 0) + 1);
   }
 
-  function buildYears(records, offices) {
+  function buildYears(records, inventory) {
     const years = new Map();
-    const firstYear = {
-      province: new Map(),
-      city: new Map(),
-      county: new Map(),
-    };
-
-    // 第一遍：每个地区最早出现的年份（用于「本年新点亮」）
-    records.forEach((record) => {
-      const parsed = parseCancelDate(record.cancelDate);
-      const year = parsed ? parsed.year : yearOfDate(record.createdAt);
-      if (!year) return;
-      const province = clean(record.province);
-      const city = clean(record.city);
-      const district = clean(record.district);
-      if (!province) return;
-      const setFirst = (map, key) => {
-        if (!key) return;
-        const prev = map.get(key);
-        if (!prev || year < prev) map.set(key, year);
-      };
-      setFirst(firstYear.province, province);
-      if (city) setFirst(firstYear.city, province + SEP + city);
-      if (district) setFirst(firstYear.county, province + SEP + city + SEP + district);
-    });
-
-    // 第二遍：按年汇总
-    records.forEach((record) => {
-      const parsed = parseCancelDate(record.cancelDate);
-      const createdYear = yearOfDate(record.createdAt);
-      const year = parsed ? parsed.year : createdYear;
-      if (!year) return;
-
-      const slice = getYearSlice(years, year);
-      slice.records++;
-      if (parsed) {
-        slice.dated++;
-        incMap(slice.monthCount, parsed.monthKey);
-      } else {
-        slice.fallback++;
-      }
-      if (createdYear) {
-        getYearSlice(years, createdYear).created++;
-      }
-
-      const province = clean(record.province);
-      const city = clean(record.city);
-      const district = clean(record.district);
-      if (province) {
-        slice.provinces.add(province);
-        incMap(slice.provinceCount, province);
-        if (firstYear.province.get(province) === year) slice.newProvinces.add(province);
-      }
-      if (province && city) {
-        const cityKey = province + SEP + city;
-        slice.cities.add(cityKey);
-        incMap(slice.cityCount, cityKey);
-        if (firstYear.city.get(cityKey) === year) slice.newCities.add(cityKey);
-      }
-      if (province && district) {
-        const countyKey = province + SEP + city + SEP + district;
-        slice.counties.add(countyKey);
-        if (firstYear.county.get(countyKey) === year) slice.newCounties.add(countyKey);
-      }
-      const officeKeyOfRecord = officeKey(province, city, district, record.postOffice);
-      if (province && normName(record.postOffice)) {
-        incMap(slice.officeCount, officeKeyOfRecord);
-      }
-
-      const photos = Array.isArray(record.photos) ? record.photos.filter(Boolean) : [];
-      slice.photos += photos.length;
-
-      const stamps = stampsOf(record);
-      stamps.forEach((stamp) => {
-        const material = clean(stamp && stamp.material);
-        if (material) incMap(slice.materials, material);
-      });
-
-      if (record.hasPostageMeter) {
-        slice.meters++;
-        const model = clean(record.meterModel);
-        if (model) incMap(slice.meterModels, model);
-      }
-
-      photos.forEach((relPath) => {
-        let kind = '';
-        try {
+    const first = new Map();
+    const photos = new Map();
+    // 每个原记录在涉及年份只计一条。图片没有逐戳归属，跨年时只计入生涯。
+    for (const record of records) {
+      const created = yearOfDate(record.createdAt);
+      if (created) getYearSlice(years, created).created++;
+      const dates = RecordStore.getStampDates(record);
+      const involved = new Set(dates.map(d => d.slice(0,4)));
+      for (const year of involved) {
+        const slice = getYearSlice(years, year);
+        slice.records++;
+        if (involved.size !== 1) continue;
+        if (!photos.has(year)) photos.set(year, new Set());
+        for (const path of record.photos || []) {
+          if (!path || photos.get(year).has(path)) continue;
+          photos.get(year).add(path);
+          slice.photos++;
           if (typeof PhotoKind !== 'undefined' && PhotoKind.idOf) {
-            kind = PhotoKind.idOf(record.photoKinds, relPath) || '';
+            incMap(slice.kinds, PhotoKind.idOf(record.photoKinds, path));
           }
-        } catch (e) { kind = ''; }
-        if (kind) incMap(slice.kinds, kind);
-      });
+        }
+        if (record.hasPostageMeter) {
+          slice.meters++;
+          incMap(slice.meterModels, clean(record.meterModel));
+        }
+        for (const name of record.scenicNames || []) if (clean(name)) slice.scenic.add(clean(name));
+      }
+    }
 
-      const scenic = Array.isArray(record.scenicNames) ? record.scenicNames : [];
-      scenic.forEach((name) => {
-        const s = clean(name);
-        if (s) slice.scenic.add(s);
-      });
-
-      // 首末记录：统一成 10 位数字串再比较（缺日期按录入日补 00 时）
-      const fallbackKey = localDateKey(record.createdAt).replace(/-/g, '');
-      const dateKey = parsed ? parsed.digits : (fallbackKey ? fallbackKey + '00' : '');
-      const label = parsed
-        ? `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`
-        : localDateKey(record.createdAt);
-      const item = { dateKey, label, name: clean(record.postOffice), province };
-      if (dateKey && (!slice.first || dateKey < slice.first.dateKey)) slice.first = item;
-      if (dateKey && (!slice.last || dateKey > slice.last.dateKey)) slice.last = item;
-    });
-
-    // 每个网点的记录归属年份（概览里的「不同网点」按年去重）
-    const byId = new Map();
-    records.forEach((record) => { if (record && record.id) byId.set(record.id, record); });
-    offices.forEach((office) => {
-      const yearsOfOffice = new Set();
-      office.recordIds.forEach((id) => {
-        const record = byId.get(id);
-        if (!record) return;
-        const parsed = parseCancelDate(record.cancelDate);
-        const year = parsed ? parsed.year : yearOfDate(record.createdAt);
-        if (year) yearsOfOffice.add(year);
-      });
-      yearsOfOffice.forEach((year) => {
-        const slice = years.get(year);
-        if (slice) slice.offices.add(office.key);
-      });
-    });
-
+    // 每把日戳只新增一次。足迹保留所有年份，同年多次盖销只计一把。
+    for (const stamp of inventory) {
+      let lastYear = '';
+      for (const value of stamp.cancelDates) {
+        const r = stamp.sources.get(value);
+        const parsed = parseCancelDate(value);
+        if (!parsed) continue;
+        const { year, monthKey, dateKey } = parsed;
+        const slice = getYearSlice(years, year);
+        const province = clean(r.province), city = effectiveCity(province, r.city, r.district);
+        const district = clean(r.district);
+        const keys = [
+          ['provinces', 'newProvinces', province],
+          ['cities', 'newCities', province && city && province + SEP + city],
+          ['counties', 'newCounties', province && district && [province, city, district].join(SEP)],
+          ['offices', 'newOffices', province && normName(r.postOffice) && stamp.office],
+        ];
+        slice.cancellations++;
+        if (value === stamp.first) {
+          slice.dated++;
+          incMap(slice.monthCount, monthKey);
+        }
+        if (lastYear !== year) {
+          lastYear = year;
+          slice.activeStamps++;
+          incMap(slice.materials, clean(stamp.material));
+          incMap(slice.provinceCount, province);
+          incMap(slice.cityCount, keys[1][2]);
+          incMap(slice.officeCount, keys[3][2]);
+          for (const [field, newField, key] of keys) {
+            if (!key) continue;
+            slice[field].add(key);
+            const id = newField + SEP + key;
+            if (!first.has(id) || first.get(id).year > year) first.set(id, { year, newField, key });
+          }
+        }
+        const item = { dateKey: value, label: dateKey, name: clean(r.postOffice), province };
+        if (!slice.first || value < slice.first.dateKey) slice.first = item;
+        if (!slice.last || value > slice.last.dateKey) slice.last = item;
+      }
+    }
+    for (const { year, newField, key } of first.values()) years.get(year)[newField].add(key);
     return years;
   }
 
@@ -873,12 +836,6 @@ const Profile = (function () {
         if (kind) kinds.set(kind, (kinds.get(kind) || 0) + 1);
       });
 
-      stampsOf(record).forEach((stamp) => {
-        totals.stamps++;
-        const material = clean(stamp && stamp.material);
-        if (material) materials.set(material, (materials.get(material) || 0) + 1);
-      });
-
       const scenic = Array.isArray(record.scenicNames) ? record.scenicNames : [];
       scenic.forEach((name) => {
         const s = clean(name);
@@ -886,7 +843,12 @@ const Profile = (function () {
       });
     });
 
-    const years = buildYears(records, offices);
+    const inventory = RecordStore.stampInventory(records);
+    totals.stamps = inventory.length;
+    totals.undated = inventory.filter(s => !s.first).length;
+    totals.cancellations = inventory.reduce((n, s) => n + s.cancelDates.length, 0);
+    for (const stamp of inventory) incMap(materials, clean(stamp.material));
+    const years = buildYears(records, inventory);
     const streaks = buildStreaks(records);
     const metersAgg = buildMeters(meters);
     const mailsAgg = buildMails(mails);
@@ -956,7 +918,7 @@ const Profile = (function () {
         })(),
       },
       hmt,
-      totals,
+      totals, inventory,
       kinds,
       materials,
       scenicNames,
@@ -979,6 +941,7 @@ const Profile = (function () {
     parseCancelDate,
     officeKey,
     effectiveCity,
+    coverageKey,
     isMunicipality,
     mainlandProvinces,
     HMT,

@@ -68,14 +68,11 @@ const EntryForm = (function () {
       instCode:     document.getElementById('f-instcode'),
       status:     document.getElementById('f-status'),
       statusHint: document.getElementById('f-status-hint'),
-      dateInput:    document.getElementById('date-input'),
-      dateText:     document.getElementById('date-text'),
       calPopup:     document.getElementById('cal-popup'),
       calGrid:      document.getElementById('cal-grid'),
       calTitle:     document.getElementById('cal-title'),
       calPrev:      document.getElementById('cal-prev'),
       calNext:      document.getElementById('cal-next'),
-      cancelDateHour: document.getElementById('f-canceldate-hour'),
       stampList:    document.getElementById('f-stamp-list'),
       addStampBtn:  document.getElementById('f-add-stamp'),
       notes:        document.getElementById('f-notes'),
@@ -90,6 +87,7 @@ const EntryForm = (function () {
       submitBtn:    document.getElementById('f-submit'),
       submitContinueBtn: document.getElementById('f-submit-continue'),
       cancelBtn:    document.getElementById('f-cancel'),
+      closeTopBtn:  document.getElementById('f-close-top'),
       copyLastBtn:  document.getElementById('f-copy-last'),
       recentBtn:    document.getElementById('f-recent-office'),
       recentList:   document.getElementById('f-recent-list'),
@@ -298,119 +296,57 @@ const EntryForm = (function () {
   // ============================================================
   // 日历弹窗（统一组件，见 js/calendar.js）
   // ============================================================
-  let _selYear = 0, _selMonth = 0, _selDay = 0;
-  let cal = null;
+  let cal = null, dateTarget = null;
+  const two = n => String(n).padStart(2, '0');
+  function closeCalendar() { cal?.close(); }
 
-  function openCalendar() {
-    if (!cal) return;
-    cal.open({
-      selected: _selYear ? { y: _selYear, m: _selMonth, d: _selDay } : null,
-      anchor: dom.dateInput,
-    });
-  }
-
-  function closeCalendar() {
-    if (cal) cal.close();
-  }
-
-  function toggleCalendar() {
-    if (!cal) return;
-    if (cal.isOpen()) closeCalendar();
-    else openCalendar();
+  function setStampDay(button, day) {
+    button.dataset.day = day;
+    button.textContent = day ? RecordStore.displayStampDate(day).slice(0, 10) : '请选择日期';
   }
 
   function selectDate(y, m, d) {
-    _selYear = y; _selMonth = m; _selDay = d;
-    dom.dateText.textContent = `${y}年${String(m).padStart(2, '0')}月${String(d).padStart(2, '0')}日`;
-    dom.dateText.style.color = 'var(--text)';
+    if (!dateTarget) return;
+    setStampDay(dateTarget, String(y) + two(m) + two(d));
+    dateTarget.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function populateHourSelect(sel, selected) {
-    const h = selected || '08';
-    sel.innerHTML = '';
-    for (let i = 0; i < 24; i++) {
-      const v = String(i).padStart(2, '0');
-      const opt = document.createElement('option');
-      opt.value = v;
-      opt.textContent = v + ':00';
-      if (v === h) opt.selected = true;
-      sel.appendChild(opt);
-    }
+  function lineDate(line) {
+    const day = line.querySelector('.stamp-day').dataset.day;
+    return day ? day + line.querySelector('select').value : '';
   }
 
-  /**
-   * 解析记录里的盖销日期，返回 { y, m, d, h } 或 null。
-   *
-   * 记录里的日期并不总是标准的 10 位整数：批量编辑、Excel / JSON 导入、
-   * 旧版本都会带进别的写法，所以这里按"能认的都认"处理：
-   *   2026102008 / 20261020         纯数字（10 位带小时，8 位只有日期）
-   *   2026.10.20.08 / 2026.10.20    点分隔（旧格式，小时可省略）
-   *   2026-10-20 08:00 / 2026/10/20 横线 / 斜线，可带时间
-   */
-  function parseCancelDateValue(val) {
-    const s = String(val == null ? '' : val).trim();
-    if (!s) return null;
-
-    if (/^\d{10}$/.test(s)) {
-      return { y: +s.slice(0, 4), m: +s.slice(4, 6), d: +s.slice(6, 8), h: s.slice(8, 10) };
-    }
-    if (/^\d{8}$/.test(s)) {
-      return { y: +s.slice(0, 4), m: +s.slice(4, 6), d: +s.slice(6, 8), h: '08' };
-    }
-
-    const m = s.match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[.\- T](\d{1,2}))?/);
-    if (!m) return null;
-    const h = m[4] == null ? '08' : String(Number(m[4])).padStart(2, '0');
-    return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]), h };
-  }
-
-  /**
-   * 年月日时分是否落在合理范围内。
-   * 只挡明显拼不出来的值（月份 13、小时 24、位数不够等）；像 2025-02-30 这种
-   * 历史脏数据仍然按原样回填 —— 编辑时不该被强制改成别的日期。
-   */
-  function isPlausibleDateTime(parts) {
-    if (!parts) return false;
-    const { y, m, d, h } = parts;
-    return y >= 1000 && y <= 9999
-      && m >= 1 && m <= 12
-      && d >= 1 && d <= 31
-      && /^([01]\d|2[0-3])$/.test(h);
-  }
-
-  /**
-   * 把记录里的盖销日期回填到日历。
-   *
-   * 关键点：**认不出来就清空，绝不沿用上一条记录的日期**。
-   * 以前的写法是识别失败直接 return，_selYear/_selMonth/_selDay 还留着上一条
-   * 记录（或上一次录入）的值，于是编辑这条记录时：
-   *   · 日期框和日历都停在上一条记录的月份 —— 看起来像"日期倒退一个月"；
-   *   · 用户不改日期直接保存，盖销日期会被悄悄改成上一条记录的日期。
-   */
-  function setCancelDateValue(val) {
-    const parts = parseCancelDateValue(val);
-    if (!isPlausibleDateTime(parts)) { clearDate(); return; }
-    _selYear = parts.y; _selMonth = parts.m; _selDay = parts.d;
-    dom.dateText.textContent = `${parts.y}年${String(parts.m).padStart(2, '0')}月${String(parts.d).padStart(2, '0')}日`;
-    dom.dateText.style.color = 'var(--text)';
-    // 小时下拉里只有 00~23；认不出来就落回 08，免得保存时拼出 9 位日期
-    dom.cancelDateHour.value = parts.h;
-  }
-
-  function clearDate() {
-    _selYear = 0; _selMonth = 0; _selDay = 0;
-    dom.dateText.textContent = '请选择日期';
-    dom.dateText.style.color = 'var(--text-7)';
-  }
-
-  /** 合并日历 + 小时为 10 位整数 (YYYYMMDDHH) */
   function getCancelDateValue() {
-    if (!_selYear) return '';
-    const y = String(_selYear);
-    const m = String(_selMonth).padStart(2, '0');
-    const d = String(_selDay).padStart(2, '0');
-    const h = dom.cancelDateHour.value;
-    return y + m + d + h;
+    return getStampValues().flatMap(s => s.cancelDates).filter(Boolean).sort()[0] || '';
+  }
+
+  function addDateLine(row, value) {
+    const list = row.querySelector('.stamp-dates');
+    const line = document.createElement('div');
+    line.className = 'stamp-date-line';
+    line.innerHTML = '<button type="button" class="form-input stamp-day" aria-label="盖销日期"></button>'
+      + '<select class="form-select" aria-label="盖销小时"><option value="">--</option></select>'
+      + '<button type="button" class="btn-small date-minus" title="删除日期" aria-label="删除日期">−</button>';
+    const button = line.querySelector('.stamp-day');
+    const select = line.querySelector('select');
+    const date = RecordStore.importDate(value);
+    setStampDay(button, date.slice(0,8));
+    for (let h=0; h<24; h++) select.add(new Option(two(h), two(h)));
+    select.value = date.slice(8);
+    button.onclick = () => {
+      if (cal?.isOpen() && dateTarget === button) return closeCalendar();
+      dateTarget = button;
+      const d = button.dataset.day;
+      cal?.open({ anchor: button, selected: d ? { y: +d.slice(0,4), m: +d.slice(4,6), d: +d.slice(6) } : null });
+    };
+    line.querySelector('.date-minus').onclick = () => {
+      if (list.children.length <= 1) return;
+      closeCalendar();
+      line.remove();
+      syncStampRowControls();
+      row.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    list.appendChild(line);
   }
 
   // ============================================================
@@ -795,7 +731,7 @@ const EntryForm = (function () {
   // ============================================================
   // 动态列表: 戳号 + 材质（一把日戳一行）
   // ============================================================
-  function addStampRow(value, material, isDefault) {
+  function addStampRow(value, material, isDefault, dates) {
     const row = document.createElement('div');
     row.className = 'dynamic-row stamp-row';
     // 新建表单默认带一行：用户没填它、却另外填了别的戳号时，这一行不应变成多余的「无戳号」
@@ -813,9 +749,21 @@ const EntryForm = (function () {
         <option value="">材质（必选）</option>
         ${materialOptions.map(m => `<option value="${escAttr(m)}"${m === selectedMaterial ? ' selected' : ''}>${escHtml(m)}</option>`).join('')}
       </select>
-      <button type="button" class="btn-remove" title="删除">×</button>
+      <div class="stamp-date-box"><div class="stamp-dates"></div>
+        <button type="button" class="btn-small date-plus">＋ 添加日期</button>
+      </div>
+      <button type="button" class="btn-remove" title="删除日戳">×</button>
     `;
     row.querySelector('.btn-remove').addEventListener('click', () => removeStampRow(row));
+    const previous = Array.from(dom.stampList.querySelectorAll('.stamp-date-line')).at(-1);
+    const values = dates == null ? [previous ? lineDate(previous) : nowFormatted()] : dates;
+    (values.length ? values : ['']).forEach(d => addDateLine(row, d));
+    row.querySelector('.date-plus').onclick = event => {
+      event.stopPropagation(); // 避免外层点击事件立即关闭新打开的日历
+      addDateLine(row, '');
+      syncStampRowControls();
+      row.querySelector('.stamp-date-line:last-child .stamp-day').click();
+    };
     dom.stampList.appendChild(row);
     syncStampRowControls();
     return row;
@@ -836,8 +784,11 @@ const EntryForm = (function () {
   function syncStampRowControls() {
     const rows = Array.from(dom.stampList.querySelectorAll('.stamp-row'));
     const onlyOne = rows.length <= 1;
+    document.getElementById('stamp-copy-date').disabled = onlyOne || rows.some(row => row.querySelectorAll('.stamp-date-line').length > 1);
 
     rows.forEach((row) => {
+      const minus = row.querySelectorAll('.date-minus');
+      minus.forEach(btn => { btn.disabled = minus.length <= 1; });
       const removeBtn = row.querySelector('.btn-remove');
       if (!removeBtn) return;
       removeBtn.disabled = onlyOne;
@@ -847,7 +798,7 @@ const EntryForm = (function () {
 
   /**
    * 表单里实际会保存的日戳行（带 DOM 引用，校验时能定位到具体哪一行）。
-   * 戳号留空不是「没填」，而是「无戳号」；完全相同的行只保留一条。
+   * 戳号留空记为「无戳号」。先保留各行做校验，提交时归并日期。
    */
   function collectStampRows() {
     const rows = Array.from(dom.stampList.querySelectorAll('.stamp-row')).map((row) => {
@@ -856,6 +807,7 @@ const EntryForm = (function () {
         row,
         number: rawNumber === '无戳号' ? '' : rawNumber,
         material: row.querySelector('.stamp-material').value,
+        cancelDates: Array.from(row.querySelectorAll('.stamp-date-line'), lineDate),
         isDefault: row.dataset.defaultRow === '1',
       };
     });
@@ -864,20 +816,12 @@ const EntryForm = (function () {
     const hasOtherContent = rows.some(r => !r.isDefault && (r.number || r.material));
     const kept = rows.filter(r => !(r.isDefault && !r.number && !r.material && hasOtherContent));
 
-    const seen = new Set();
-    const out = [];
-    kept.forEach((r) => {
-      const key = `${r.number}\u0000${r.material}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push(r);
-    });
-    return out;
+    return kept;
   }
 
   /** 提交 / 草稿用的日戳列表（去掉 DOM 引用） */
   function getStampValues() {
-    return collectStampRows().map(r => ({ number: r.number, material: r.material }));
+    return collectStampRows().map(({ number, material, cancelDates }) => ({ number, material, cancelDates }));
   }
 
   // ============================================================
@@ -1513,7 +1457,7 @@ const EntryForm = (function () {
       instCode: dom.instCode.value,
       status: dom.status.value,
       cancelDate: getCancelDateValue(),
-      stamps: getStampValues().map(s => ({ number: s.number, material: s.material })),
+      stamps: getStampValues(),
       notes: dom.notes.value,
       tags: getTagValues(),
       coords: formCoords,
@@ -1583,14 +1527,14 @@ const EntryForm = (function () {
     dom.postalCode.value = state.postalCode || '';
     dom.instCode.value = state.instCode || '';
     dom.status.value = state.status || 'open';
-    if (state.cancelDate) setCancelDateValue(state.cancelDate);
+
 
     dom.stampList.innerHTML = '';
     const stamps = Array.isArray(state.stamps) && state.stamps.length
       ? state.stamps
       : [{ number: '', material: '' }];
     stamps.forEach((s, i) => {
-      addStampRow(s.number || '', s.material || '', i === 0 && !s.number && !s.material);
+      addStampRow(s.number || '', s.material || '', i === 0 && !s.number && !s.material, s.cancelDates || [state.cancelDate]);
     });
 
     dom.notes.value = state.notes || '';
@@ -1609,11 +1553,12 @@ const EntryForm = (function () {
   // 清掉网点名称、邮编、机构号等录入字段
   // ============================================================
   function resetForNextRecord() {
+    const lastDate = Array.from(dom.stampList.querySelectorAll('.stamp-date-line')).at(-1);
     const keep = {
       province: dom.province.value,
       city: dom.city.value,
       status: dom.status.value,
-      cancelDate: getCancelDateValue(),
+      cancelDate: lastDate && lineDate(lastDate) || getCancelDateValue(),
     };
 
     isEditMode = false;
@@ -1629,7 +1574,7 @@ const EntryForm = (function () {
     formCoords = null;
     updateInstCodeHint();
     dom.stampList.innerHTML = '';
-    addStampRow('', '', true);
+    addStampRow('', '', true, [keep.cancelDate]);
 
     dom.notes.value = '';
     refreshNotesPreview();
@@ -1646,7 +1591,7 @@ const EntryForm = (function () {
     setDistrictValue('');
     dom.status.value = keep.status;
     updateInstCodeHint();
-    if (keep.cancelDate) setCancelDateValue(keep.cancelDate);
+
 
     dom.postOffice.focus();
   }
@@ -1748,17 +1693,12 @@ const EntryForm = (function () {
   // 同网点：把本次日戳追加到已有记录
   // ============================================================
   async function appendStampsToRecord(existing, incoming) {
-    const merged = RecordStore.getStamps(existing).slice();
-    let added = 0;
-
-    (incoming.stamps || []).forEach((s) => {
-      const number = String(s.number || '').trim();
-      const material = String(s.material || '').trim();
-      if (!number && !material) return;
-      if (merged.some(m => m.number === number && m.material === material)) return;
-      merged.push({ number, material });
-      added++;
-    });
+    const old = RecordStore.getStamps(existing);
+    const merged = RecordStore.getStamps({ stamps: old.concat(incoming.stamps) });
+    const count = stamps => stamps.reduce((n,s) => n + s.cancelDates.length, 0);
+    const added = merged.length - old.length;
+    const dates = count(merged) - count(old);
+    const duplicates = count(incoming.stamps) - dates;
 
     const photos = Array.isArray(existing.photos) ? existing.photos.slice() : [];
     let photoAdded = 0;
@@ -1801,15 +1741,16 @@ const EntryForm = (function () {
       patch.coordSource = incoming.coordSource;
     }
 
-    RecordStore.update(existing.id, patch);
+    if (merged.some(s => !s.cancelDates.length || s.cancelDates.some(d => !RecordStore.importDate(d)))) {
+      await Dialog.alert('已有记录中存在缺失或异常的日期，请选择「编辑已有记录」补齐后再保存。');
+      return false;
+    }
+    if (dates || added || photoAdded || patch.latitude != null) RecordStore.update(existing.id, patch);
 
-    const head = added > 0
-      ? `已把 ${added} 把日戳追加到「${existing.postOffice}」。`
-      : `「${existing.postOffice}」已有相同的戳号 / 材质，未新增日戳。`;
+    const head = '「' + existing.postOffice + '」新增 ' + added + ' 把日戳、' + dates + ' 个盖销日期，跳过 ' + duplicates + ' 个重复日期。';
     const photoNote = photoAdded > 0 ? `\n同时追加了 ${photoAdded} 张图片。` : '';
-    await Dialog.alert(
-      `${head}${photoNote}\n\n原记录保留盖销日期 ${existing.cancelDate || '—'}；如需改日期请编辑该记录。`
-    );
+    await Dialog.alert(head + photoNote);
+    return true;
   }
 
   // ============================================================
@@ -1839,16 +1780,14 @@ const EntryForm = (function () {
     instLookupState = null;
     formCoords = coordsFromRecord(record);
     updateInstCodeHint();
-    // 兼容新旧日期格式
-    setCancelDateValue(record.cancelDate);
 
     // 戳号 / 材质：旧记录的 stampNumbers + material 由 RecordStore 归一化
     dom.stampList.innerHTML = '';
     const stamps = RecordStore.getStamps(record);
     if (stamps.length > 0) {
-      stamps.forEach(s => addStampRow(s.number, s.material));
+      stamps.forEach(s => addStampRow(s.number, s.material, false, s.cancelDates));
     } else {
-      addStampRow('', '', true);
+      addStampRow('', '', true, [record.cancelDate]);
     }
 
     // 图片：记录里只存相对路径，界面按路径从 /images/ 取缩略图
@@ -1933,7 +1872,9 @@ const EntryForm = (function () {
     let ic = dom.instCode.value.trim();
     const cd = getCancelDateValue();
     const stampRows = collectStampRows();
-    const stampValues = stampRows.map(r => ({ number: r.number, material: r.material }));
+    const stampValues = RecordStore.getStamps({ stamps: getStampValues() });
+    const repeated = stampRows.reduce((n, s) => n + s.cancelDates.length, 0)
+      - stampValues.reduce((n, s) => n + s.cancelDates.length, 0);
     const isFake = dom.status.value === 'fake';
 
     if (!prov) { await Dialog.alert('请选择省份'); return; }
@@ -1959,7 +1900,12 @@ const EntryForm = (function () {
       if (!ic) { await Dialog.alert('请输入有效的6位邮政编码'); return; }
     }
 
-    if (!cd || !/^\d{10}$/.test(cd)) { await Dialog.alert('请选择完整的盖销日期和时间'); return; }
+    const invalid = stampRows.find(s => s.cancelDates.some(d => !RecordStore.importDate(d)));
+    if (invalid) {
+      await Dialog.alert('请为每把日戳填写完整的盖销日期，小时可留空。');
+      invalid.row.querySelector('.stamp-day[data-day=""]')?.focus();
+      return;
+    }
 
     // 材质必选：每把日戳（包括无戳号的那把）都要选材质
     const missingMaterial = stampRows.filter(r => !r.material);
@@ -1975,6 +1921,7 @@ const EntryForm = (function () {
     }
 
     if (stampValues.length === 0) { await Dialog.alert('请至少保留一把日戳'); return; }
+    if (repeated && !await Dialog.confirm('同号同材质的日戳有 ' + repeated + ' 个重复日期，合并后继续保存？')) return;
 
     // 坐标不在表单里显示，也不在编辑时改：只给新建记录写入本次查询到的坐标。
     // 已有记录要改坐标，走记录详情 / 网点分布页的「定位」。
@@ -2053,10 +2000,10 @@ const EntryForm = (function () {
         const choice = await Dialog.choice(
           `「${loc} / ${record.postOffice}」已有 ${sameOffice.length} 条记录。\n\n`
           + `现有：机构号 ${existing.institutionCode || '—'}，`
-          + `盖销 ${existing.cancelDate || '—'}，`
+          + `盖销 ${RecordStore.dateSummary(existing)}，`
           + `${RecordStore.formatStamps(existing) || '无戳号'}\n\n`
           + '请选择处理方式：\n'
-          + '· 追加戳号：把本次填写的日戳并入已有记录（保留原盖销日期）\n'
+          + '· 追加戳号：把本次填写的日戳并入已有记录（同号同材质追加日期）\n'
           + '· 编辑已有记录：打开已有记录，并把本次戳号带过去\n'
           + '· 仍然新建：另存为一条新记录',
           [
@@ -2069,7 +2016,7 @@ const EntryForm = (function () {
         if (!choice || choice === 'cancel') return;
 
         if (choice === 'append') {
-          await appendStampsToRecord(existing, record);
+          if (!await appendStampsToRecord(existing, record)) return;
           clearDraft();
           if (continueNext) resetForNextRecord();
           else closeForm({ skipDraft: true });
@@ -2137,7 +2084,7 @@ const EntryForm = (function () {
   }
 
   // ============================================================
-  // 辅助: 当前时间格式化为 YYYY.MM.DD.HH
+  // 辅助: 当前时间格式化为 YYYYMMDDHH
   // ============================================================
   function nowFormatted() {
     const d = new Date();
@@ -2153,20 +2100,10 @@ const EntryForm = (function () {
     const opts = options || {};
 
     if (Array.isArray(opts.extraStamps) && opts.extraStamps.length > 0) {
-      let merged = getStampValues()
-        .filter(s => s.number || s.material)
-        .map(s => ({ number: s.number, material: s.material }));
-      opts.extraStamps.forEach((s) => {
-        const number = String(s.number || '').trim();
-        const material = String(s.material || '').trim();
-        if (!number && !material) return;
-        if (!merged.some(m => m.number === number && m.material === material)) {
-          merged.push({ number, material });
-        }
-      });
-      if (merged.length === 0) merged = [{ number: '', material: '' }];
+      const merged = RecordStore.getStamps({ stamps: getStampValues()
+        .filter(s => s.number || s.material).concat(opts.extraStamps) });
       dom.stampList.innerHTML = '';
-      merged.forEach(s => addStampRow(s.number, s.material, false));
+      merged.forEach(s => addStampRow(s.number, s.material, false, s.cancelDates));
     }
 
     if (Array.isArray(opts.extraPhotos) && opts.extraPhotos.length > 0) {
@@ -2277,13 +2214,6 @@ const EntryForm = (function () {
       instLookupState = null;
       updateInstCodeHint();
       resetPhotos();
-      // 默认日期为今天，时间为当前小时
-      const now = new Date();
-      const pad = n => String(n).padStart(2, '0');
-      _selYear = now.getFullYear(); _selMonth = now.getMonth() + 1; _selDay = now.getDate();
-      dom.dateText.textContent = `${_selYear}年${String(_selMonth).padStart(2,'0')}月${String(_selDay).padStart(2,'0')}日`;
-      dom.dateText.style.color = 'var(--text)';
-      dom.cancelDateHour.value = pad(now.getHours());
       clearSelect(dom.city, '请先选择省份');
       dom.city.disabled = true;
       // 重置区县下拉框
@@ -2342,13 +2272,6 @@ const EntryForm = (function () {
     // 填充省份下拉
     const provs = PostmarkData.getAllProvinces();
     populateSelect(dom.province, provs.map(p => p.name), '请选择省份');
-
-    // 日历默认今天 + 小时下拉
-    const now = new Date();
-    _selYear = now.getFullYear(); _selMonth = now.getMonth() + 1; _selDay = now.getDate();
-    dom.dateText.textContent = `${_selYear}年${String(_selMonth).padStart(2,'0')}月${String(_selDay).padStart(2,'0')}日`;
-    dom.dateText.style.color = 'var(--text)';
-    populateHourSelect(dom.cancelDateHour, String(now.getHours()).padStart(2, '0'));
 
     // 日历组件（独立测试页可能没有加载 calendar.js，此时只保留日期默认值）
     if (typeof CalendarPopup !== 'undefined' && CalendarPopup && CalendarPopup.create) {
@@ -2434,7 +2357,16 @@ const EntryForm = (function () {
     });
 
     // 日历弹窗：点击输入框切换（翻月 / 年历切换由组件内部处理）
-    dom.dateInput.addEventListener('click', toggleCalendar);
+    document.getElementById('stamp-copy-date').onclick = () => {
+      const lines = [...dom.stampList.querySelectorAll('.stamp-date-line')];
+      const date = lineDate(lines[0]);
+      if (!date) return Dialog.alert('请先选择首行日期');
+      for (const line of lines.slice(1)) {
+        setStampDay(line.querySelector('.stamp-day'), date.slice(0,8));
+        line.querySelector('select').value = date.slice(8);
+      }
+      dom.stampList.dispatchEvent(new Event('change', { bubbles: true }));
+    };
 
     // 添加戳号
     dom.addStampBtn.addEventListener('click', () => addStampRow('', ''));
@@ -2520,6 +2452,7 @@ const EntryForm = (function () {
 
     // 取消：关闭弹窗（新建模式下 closeForm 会先留一份草稿）
     dom.cancelBtn.addEventListener('click', closeForm);
+    if (dom.closeTopBtn) dom.closeTopBtn.addEventListener('click', () => closeForm());
 
     // 页面刷新 / 关闭窗口前留一份草稿
     window.addEventListener('beforeunload', () => {
@@ -2539,7 +2472,7 @@ const EntryForm = (function () {
 
       if (e.key !== 'Escape') return;
 
-      // 录入表单只由「取消」「保存」关闭：Esc 收起已展开的浮层
+      // 录入表单不响应 Esc 关闭：Esc 收起已展开的浮层
       // （戳种类菜单 / 日历 / 最近网点列表）后到此为止，不再关闭弹窗。
       e.preventDefault();
       closeKindPopover();

@@ -185,9 +185,9 @@
 }
 
 /* ---- 表格 / 列表行尾的行内小按钮 ----
-   外观在这里定义一次；各页只保留 hover 时的语义色（编辑蓝 / 删除绿等）。
-   表格「操作」栏按钮取 .btn-small（28px）的 2/3，行更紧凑；
-   列表行（.maint-row-actions）不跟表格走，保持 28px。 */
+   外观在这里定义一次；各页只保留 hover 时的语义色（编辑蓝 / 推进绿 / 删除红等）。
+   表格「操作」栏按钮用 24px 高的圆角描边样式，悬停叠加浅底与语义色；
+   列表行（.maint-row-actions）不跟表格走，保持 28px 描边按钮。 */
 .rec-actions button,
 .mail-actions button,
 .maint-row-actions button {
@@ -207,15 +207,38 @@
   cursor: pointer;
   transition: border-color .15s, color .15s, background-color .15s;
 }
-/* 表格「操作」栏里的按钮：高度取 .btn-small（28px）的 2/3。
-   记录表、邮资机戳表的 .rec-actions 与邮件 / 退信 / 愿望清单的 .mail-actions
-   都在表格的操作列里，统一在这里收高；列表行（.maint-row-actions）不跟表格走。 */
+/* 记录、风景戳、邮资机戳表的 .rec-actions 与邮件 / 退信 / 愿望清单的
+   .mail-actions 都在表格的操作列里，统一为紧凑的圆角描边按钮。 */
+.rec-actions button,
+.mail-actions button {
+  padding: 0 6px;
+  border-color: var(--border);
+  border-radius: var(--r-2);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.rec-actions button:hover,
+.mail-actions button:hover {
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.rec-actions button:focus-visible,
+.mail-actions button:focus-visible,
+.maint-row-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .data-table .rec-actions button,
 .data-table .mail-actions button {
-  height: calc(28px * 2 / 3);
+  height: 24px;
+  padding: 0 6px;
 }
 /* 邮件 / 退信 / 愿望清单的操作按钮是拼成一个字符串塞进单元格的，靠 margin 留缝 */
-.mail-actions button { margin-right: 4px; }
+.mail-actions button { margin-right: 2px; }
+.mail-actions button:last-child { margin-right: 0; }
 
 /* ---- 页头：标题 + 说明在左，操作在右 ---- */
 .page-head {

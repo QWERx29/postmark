@@ -29,6 +29,13 @@
   let detailOpen = false;
   let searchTerm = '';
 
+  /** 每页展示的退信条数 */
+  const RETURN_PAGE_SIZE = 18;
+  /** 当前页码（1 起）；搜索 / 排序变化时回到第 1 页 */
+  let pageNo = 1;
+  let fitRaf = 0;
+  let fitObserver = null;
+
   /** 排序要素与方向（默认：寄出时间新的在前） */
   let sortKey = 'sendDate';
   let sortDir = 'desc';
@@ -59,7 +66,12 @@
       importBtn: $('btn-return-import'),
       importFile: $('f-return-import-file'),
       tbody: $('return-tbody'),
+      tableWrap: $('return-table-wrap'),
       empty: $('return-list-empty'),
+      pager: $('return-pager'),
+      pagerInfo: $('return-pager-info'),
+      pagerPrev: $('btn-return-prev'),
+      pagerNext: $('btn-return-next'),
       overlay: $('return-form-overlay'),
       form: $('return-form'),
       formTitle: $('return-form-title'),
@@ -143,6 +155,42 @@
     ].some(v => String(v || '').toLowerCase().includes(term)));
   }
 
+  function fitRows() {
+    if (!els || !els.tableWrap || !els.tbody) return;
+    if (typeof PanelTable === 'undefined') return;
+    PanelTable.fitRows(els.tableWrap, els.tbody, { pageSize: RETURN_PAGE_SIZE });
+  }
+
+  function scheduleFitRows() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      fitRows();
+    });
+  }
+
+  function bindRowFit() {
+    window.addEventListener('resize', scheduleFitRows);
+    if (typeof ResizeObserver !== 'undefined' && els.tableWrap && !fitObserver) {
+      fitObserver = new ResizeObserver(scheduleFitRows);
+      fitObserver.observe(els.tableWrap);
+    }
+  }
+
+  function renderPager(page, totalPages, total) {
+    if (!els || !els.pager) return;
+    if (!total) {
+      els.pager.hidden = true;
+      return;
+    }
+    els.pager.hidden = false;
+    if (els.pagerInfo) {
+      els.pagerInfo.textContent = `第 ${page} / ${totalPages} 页 · 共 ${total} 条`;
+    }
+    if (els.pagerPrev) els.pagerPrev.disabled = page <= 1;
+    if (els.pagerNext) els.pagerNext.disabled = page >= totalPages;
+  }
+
   function render() {
     if (!els) cacheEls();
     if (!els.card) return;
@@ -153,13 +201,23 @@
 
     if (list.length === 0) {
       els.tbody.innerHTML = '';
+      if (els.tableWrap) els.tableWrap.hidden = true;
       els.empty.style.display = '';
       els.empty.textContent = total === 0 ? '暂无国际退信记录' : '没有匹配的记录';
+      renderPager(1, 1, 0);
+      scheduleFitRows();
       return;
     }
+    if (els.tableWrap) els.tableWrap.hidden = false;
     els.empty.style.display = 'none';
 
-    els.tbody.innerHTML = list.map(r => {
+    const totalPages = Math.max(1, Math.ceil(list.length / RETURN_PAGE_SIZE));
+    if (pageNo > totalPages) pageNo = totalPages;
+    if (pageNo < 1) pageNo = 1;
+    const start = (pageNo - 1) * RETURN_PAGE_SIZE;
+    const pageRows = list.slice(start, start + RETURN_PAGE_SIZE);
+
+    els.tbody.innerHTML = pageRows.map(r => {
       const route = ReturnStore.routeSummary(r.route);
       // 邮路 / 备注不占列：单击「寄达地」弹窗看
       const detailTip = [
@@ -195,6 +253,8 @@
     }).join('');
 
     bindRowEvents();
+    renderPager(pageNo, totalPages, list.length);
+    scheduleFitRows();
   }
 
   function bindRowEvents() {
@@ -687,6 +747,7 @@
   function init() {
     cacheEls();
     if (!els.card) return;
+    bindRowFit();
 
     if (typeof Markdown !== 'undefined') Markdown.preview(els.fNotes);
 
@@ -711,19 +772,38 @@
 
     els.search.addEventListener('input', () => {
       searchTerm = els.search.value;
+      pageNo = 1;
       render();
     });
     els.sortSel.addEventListener('change', () => {
       sortKey = els.sortSel.value;
       saveSortPref();
+      pageNo = 1;
       render();
     });
     els.sortDirBtn.addEventListener('click', () => {
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
       saveSortPref();
       renderSortUI();
+      pageNo = 1;
       render();
     });
+
+    if (els.pagerPrev) {
+      els.pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        render();
+      });
+    }
+    if (els.pagerNext) {
+      els.pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(currentList().length / RETURN_PAGE_SIZE));
+        if (pageNo >= totalPages) return;
+        pageNo++;
+        render();
+      });
+    }
 
     els.addBtn.addEventListener('click', () => openForm(null));
     els.exportBtn.addEventListener('click', handleExport);
@@ -810,6 +890,7 @@
       if (key) sortKey = key;
       if (dir) sortDir = dir === 'asc' ? 'asc' : 'desc';
       saveSortPref();
+      pageNo = 1;
       if (els) { renderSortUI(); render(); }
     },
   };

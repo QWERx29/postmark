@@ -24,6 +24,7 @@ const MapView = (function () {
   const CHART_DOM = 'map-chart';
   const GEO_ROOT = 'geo';
   const ADCODE_NATION = 100000;
+  const COLOR_MODE_KEY = 'postmark_map_color_mode';
 
   // 固定的地图注册名：每次下钻覆盖注册，避免 329 个市级地图常驻内存。
   const MAP_NAME_NATION = 'china';
@@ -78,16 +79,22 @@ const MapView = (function () {
   }
 
   /**
-   * 按层级生成连续色阶的上限。
-   * 全国默认铺到 200，省到 50，市到 10；实际最大值超过时自动抬高。
+   * 按层级生成连续色阶的范围。
+   * 数量模式：全国默认铺到 200，省到 50，市到 10；实际最大值超过时自动抬高。
+   * 覆盖模式：固定 0~100（百分比）。
    * 颜色仍然交给 ECharts 的连续渐变（inRange.color），不切成分段图例。
    */
-  function buildScale(levelName, mapData) {
+  function buildScale(levelName, mapData, mode) {
+    if (mode === 'coverage') {
+      // 0% 单独落在白色，之后按原色阶从浅到深；无参考数据的区域仍走 outOfRange 灰色
+      return { min: 0, max: 100, colors: ['#ffffff', ...colorRamp()] };
+    }
     const values = (mapData || []).map(d => Number(d.value) || 0);
     const dataMax = values.length ? Math.max(...values) : 0;
     const baseline = LEVEL_BASELINE[levelName] || 50;
     return {
       // visualMap 的 min 是 1，max 至少为 2，避免出现 1~1 的零区间
+      min: 1,
       max: Math.max(2, niceCeil(Math.max(baseline, dataMax))),
       colors: [...colorRamp()],
     };
@@ -109,26 +116,76 @@ const MapView = (function () {
     return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
   }
 
-  /** 和 ECharts 连续 visualMap 一样，在 [1, max] 区间按比例插值 */
+  /** 和 ECharts 连续 visualMap 一样，在 [min, max] 区间按比例插值 */
   function getGradientColor(rate, scale) {
-    const raw = Number(rate) || 0;
-    if (raw <= 0) return noDataColor();
-
-    const max = Math.max(2, scale.max);
-    const value = Math.min(max, raw);
+    const raw = Number(rate);
+    if (!Number.isFinite(raw)) return noDataColor();
+    const min = Number.isFinite(Number(scale.min)) ? Number(scale.min) : 1;
+    const max = Math.max(min + 1, Number(scale.max) || 1);
+    // 数量模式里 0 是「没有数据」，覆盖模式里 0% 是有效值，落在色阶起点。
+    if (min >= 1 && raw <= 0) return noDataColor();
+    const value = Math.min(max, Math.max(min, raw));
     const colors = scale.colors;
     if (!colors || colors.length === 0) return noDataColor();
     if (colors.length === 1) return colors[0];
 
-    const pos = ((value - 1) / (max - 1)) * (colors.length - 1);
+    const pos = ((value - min) / (max - min)) * (colors.length - 1);
     const index = Math.min(colors.length - 2, Math.floor(pos));
     return mixHex(colors[index], colors[index + 1], pos - index);
+  }
+
+  /** 覆盖比例的小数规则：极小值给 <0.1%，其余按一位小数或整数显示 */
+  function formatPercent(value) {
+    const n = Math.max(0, Math.min(100, Number(value) || 0));
+    if (n > 0 && n < 0.1) return '<0.1';
+    if (n < 10) return String(Math.round(n * 10) / 10);
+    return String(Math.round(n));
   }
 
   // ============================================================
   // 状态
   // ============================================================
   let chart = null;
+
+  /** 着色方式：'count' 收藏数量（默认） | 'coverage' 网点覆盖比例 */
+  let colorMode = readColorMode();
+
+  /** 覆盖率快照（Profile.build() 的结果）；数据变化时作废 */
+  let coverageProfile = null;
+  let coverageLoad = null;
+  let coverageVersion = 0;
+
+  function readColorMode() {
+    try {
+      if (typeof PostmarkDB !== 'undefined' && typeof PostmarkDB.getPref === 'function') {
+        if (PostmarkDB.getPref(COLOR_MODE_KEY) === 'coverage') return 'coverage';
+      }
+    } catch (e) { /* 读取失败用默认的数量模式 */ }
+    return 'count';
+  }
+
+  function invalidateCoverage() {
+    coverageVersion++;
+    coverageProfile = null;
+    coverageLoad = null;
+  }
+
+  /**
+   * 取网点覆盖率数据。Profile.build() 会扫描参考库 5.6 万行，这里缓存一份；
+   * 记录变化时 refresh 默认作废，参考库导入时由 app.js 显式作废；
+   * 主题切换与切换着色方式只重绘，复用快照。
+   */
+  function ensureCoverage() {
+    if (coverageProfile) return Promise.resolve(coverageProfile.coverage);
+    if (coverageLoad && coverageLoad.version === coverageVersion) return coverageLoad.promise;
+    const version = coverageVersion;
+    const promise = Profile.build().then(profile => {
+      if (version === coverageVersion) coverageProfile = profile;
+      return profile.coverage;
+    });
+    coverageLoad = { version, promise };
+    return promise;
+  }
 
   /** 当前视图；level: 'nation' | 'province' | 'city' */
   let view = { level: 'nation', province: null, city: null };
@@ -150,10 +207,24 @@ const MapView = (function () {
   // 视图快照 / 回调
   // ============================================================
   function snapshotView() {
+    const districts = [];
+    if (view.level === 'city' && currentGeoJson) {
+      for (const f of (currentGeoJson.features || [])) {
+        const name = f && f.properties ? f.properties.name : '';
+        if (name) {
+          districts.push({
+            name,
+            adcode: f.properties.adcode != null ? f.properties.adcode : null,
+          });
+        }
+      }
+    }
     return {
       level: view.level,
       province: view.province ? { ...view.province } : null,
       city: view.city ? { ...view.city } : null,
+      districts,
+      colorMode,
     };
   }
 
@@ -169,8 +240,9 @@ const MapView = (function () {
   // ============================================================
   // ECharts 通用配置
   // ============================================================
-  function makeMapOption(mapName, mapData, levelName) {
-    const scale = buildScale(levelName, mapData);
+  function makeMapOption(mapName, mapData, levelName, mode) {
+    const isCoverage = mode === 'coverage';
+    const scale = buildScale(levelName, mapData, mode);
     const series = [{
       type: 'map',
       map: mapName,
@@ -196,9 +268,11 @@ const MapView = (function () {
       },
       data: mapData.map(d => ({
         name: d.name,
-        // 0 不交给 visualMap（否则会被钳到第一档绿色），让它回落到
-        // itemStyle.areaColor 的灰色；tooltip 仍从 _raw 读原始 0。
-        value: d.value > 0 ? d.value : null,
+        // 数量模式里 0 不交给 visualMap，让它回落灰色；
+        // 覆盖模式里只有「没有参考库分母」才返回 null，0% 是有效色阶起点。
+        value: isCoverage
+          ? (d.hasCoverage ? d.value : null)
+          : (d.value > 0 ? d.value : null),
         _raw: d   // 挂载原始数据供点击回调使用
       }))
     }];
@@ -211,20 +285,30 @@ const MapView = (function () {
         textStyle: { color: ChartTheme.color('text') },
         formatter(params) {
           const d = params.data?._raw || {};
-          const val = d.value != null ? d.value : 0;
-          const color = getGradientColor(val, scale);
-          const bar = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};margin-right:4px"></span>`;
           if (!d.name) return `${params.name}<br/>暂无数据`;
+
+          const val = d.value != null ? d.value : 0;
+          const color = isCoverage
+            ? (d.hasCoverage ? getGradientColor(val, scale) : noDataColor())
+            : getGradientColor(val, scale);
+          const bar = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};margin-right:4px"></span>`;
+
+          if (isCoverage) {
+            if (!d.hasCoverage) {
+              return `${bar} <b>${d.name}</b><br/>网点覆盖: 暂无参考数据<br/>已收集: ${d.collected || 0} 枚`;
+            }
+            return `${bar} <b>${d.name}</b><br/>网点覆盖: <b>${d.covered}/${d.collectable}</b>（${formatPercent(val)}%）<br/>已收集: ${d.collected || 0} 枚`;
+          }
           return `${bar} <b>${d.name}</b><br/>已收集: <b>${val}</b> 枚`;
         }
       },
       visualMap: {
-        // 0 在 series.data 里写成 null，回落到 itemStyle.areaColor 的灰色；
+        // 数量模式里 0 在 series.data 中写成 null，回落到灰色；
         // 连续 visualMap 会把低于 min 的 0 钳到第一档，不能靠 min/outOfRange 解决。
-        min: 1,
+        min: scale.min,
         max: scale.max,
-        // 仍是原来的渐变条，只在“多”端标出当前层级的色阶上限
-        text: [`多 ≥${scale.max}`, '少'],
+        // 数量模式在“多”端标出当前层级的色阶上限；覆盖模式标百分比
+        text: isCoverage ? ['100%', '0%'] : [`多 ≥${scale.max}`, '少'],
         textStyle: { color: ChartTheme.color('text2'), fontSize: 11 },
         inRange: {
           color: scale.colors
@@ -336,9 +420,9 @@ const MapView = (function () {
   // ============================================================
   // 渲染 (清空后重绘)
   // ============================================================
-  function renderMap(geoJson, mapData, mapName, levelName) {
+  function renderMap(geoJson, mapData, mapName, levelName, mode = colorMode) {
     echarts.registerMap(mapName, geoJson);
-    const option = makeMapOption(mapName, mapData, levelName);
+    const option = makeMapOption(mapName, mapData, levelName, mode);
     chart.clear();
     chart.setOption(option, true);
     chart.resize();
@@ -347,13 +431,21 @@ const MapView = (function () {
   /** 渲染全国省级地图 */
   async function renderNation() {
     if (!chart) return false;
+    const mode = colorMode;
     const seq = ++renderSeq;
     try {
       const geo = await ensureNationGeo();
       if (seq !== renderSeq) return false;
 
-      const mapData = PostmarkData.getMapData('province');
-      renderMap(geo, mapData, MAP_NAME_NATION, 'nation');
+      let mapData;
+      if (mode === 'coverage') {
+        const coverage = await ensureCoverage();
+        if (seq !== renderSeq) return false;
+        mapData = PostmarkData.getMapData('province', null, { mode: 'coverage', coverage });
+      } else {
+        mapData = PostmarkData.getMapData('province');
+      }
+      renderMap(geo, mapData, MAP_NAME_NATION, 'nation', mode);
 
       currentGeoJson = geo;
       view = { level: 'nation', province: null, city: null };
@@ -370,6 +462,7 @@ const MapView = (function () {
   /** 渲染某省份的市级地图 */
   async function renderProvince(provinceAdcode) {
     if (!chart) return false;
+    const mode = colorMode;
     const code = Number(provinceAdcode);
     if (!code || NO_GEO_ADCODES.has(code)) return false;
 
@@ -381,8 +474,15 @@ const MapView = (function () {
       const geo = await loadGeoJson(code);
       if (seq !== renderSeq) return true; // 已被更新的下钻取代，由新请求负责提示/渲染
 
-      const mapData = PostmarkData.getMapData('city', code);
-      renderMap(geo, mapData, MAP_NAME_PROVINCE, 'province');
+      let mapData;
+      if (mode === 'coverage') {
+        const coverage = await ensureCoverage();
+        if (seq !== renderSeq) return true;
+        mapData = PostmarkData.getMapData('city', code, { mode: 'coverage', coverage });
+      } else {
+        mapData = PostmarkData.getMapData('city', code);
+      }
+      renderMap(geo, mapData, MAP_NAME_PROVINCE, 'province', mode);
 
       currentGeoJson = geo;
       view = {
@@ -402,6 +502,7 @@ const MapView = (function () {
   /** 渲染某市的区县地图 */
   async function renderCity(provinceAdcode, cityAdcode, { skipDrillCheck = false } = {}) {
     if (!chart) return false;
+    const mode = colorMode;
     const pcode = Number(provinceAdcode);
     const ccode = Number(cityAdcode);
     if (!pcode || !ccode) return false;
@@ -427,12 +528,22 @@ const MapView = (function () {
         .filter(f => f.name);
       if (features.length === 0) throw new Error('区县边界为空');
 
-      const { data, unmatched } = PostmarkData.getCityDistrictMapData(pcode, ccode, features);
+      let data;
+      let unmatched = 0;
+      if (mode === 'coverage') {
+        const coverage = await ensureCoverage();
+        if (seq !== renderSeq) return true;
+        ({ data, unmatched } = PostmarkData.getCityDistrictMapData(
+          pcode, ccode, features, { mode: 'coverage', coverage }
+        ));
+      } else {
+        ({ data, unmatched } = PostmarkData.getCityDistrictMapData(pcode, ccode, features));
+      }
       if (unmatched > 0) {
         console.warn(`[Map] ${city.name} 有 ${unmatched} 条记录的区县名未匹配到边界`);
       }
 
-      renderMap(geo, data, MAP_NAME_CITY, 'city');
+      renderMap(geo, data, MAP_NAME_CITY, 'city', mode);
 
       currentGeoJson = geo;
       view = {
@@ -500,6 +611,58 @@ const MapView = (function () {
     });
   }
 
+  function syncModeButtons() {
+    document.querySelectorAll('.map-mode-switch').forEach((group) => {
+      group.dataset.activeMode = colorMode;
+    });
+    document.querySelectorAll('[data-map-mode]').forEach((btn) => {
+      const active = btn.dataset.mapMode === colorMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function bindModeButtons() {
+    document.querySelectorAll('[data-map-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.mapMode === colorMode) return;
+        setColorMode(btn.dataset.mapMode);
+      });
+    });
+    syncModeButtons();
+  }
+
+  /**
+   * 按当前视图重绘。
+   * 默认作废覆盖率缓存（记录 / 参考库变化时由调用方触发 refresh）；
+   * 仅换配色（主题切换）或切换着色方式时传 keepCoverage: true 复用快照。
+   */
+  async function refreshView({ keepCoverage = false } = {}) {
+    if (!keepCoverage) invalidateCoverage();
+    if (!chart) return false;
+    if (view.level === 'city') {
+      return renderCity(view.province.adcode, view.city.adcode, { skipDrillCheck: true });
+    }
+    if (view.level === 'province') return renderProvince(view.province.adcode);
+    return renderNation();
+  }
+
+  async function setColorMode(mode) {
+    const next = mode === 'coverage' ? 'coverage' : 'count';
+    if (next === colorMode) {
+      syncModeButtons();
+      return true;
+    }
+    colorMode = next;
+    try {
+      if (typeof PostmarkDB !== 'undefined' && typeof PostmarkDB.setPref === 'function') {
+        PostmarkDB.setPref(COLOR_MODE_KEY, colorMode);
+      }
+    } catch (e) { /* 持久化失败不影响本次切换 */ }
+    syncModeButtons();
+    return refreshView({ keepCoverage: true });
+  }
+
   // ============================================================
   // 公开 API
   // ============================================================
@@ -515,6 +678,7 @@ const MapView = (function () {
 
       chart = echarts.init(dom, null, { renderer: 'canvas' });
       bindEvents();
+      bindModeButtons();
 
       // 窗口自适应
       window.addEventListener('resize', () => chart?.resize());
@@ -545,13 +709,20 @@ const MapView = (function () {
     },
 
     /** 按当前层级重绘（记录变化 / 刷新时用） */
-    async refresh() {
-      if (view.level === 'city') {
-        return renderCity(view.province.adcode, view.city.adcode, { skipDrillCheck: true });
-      }
-      if (view.level === 'province') return renderProvince(view.province.adcode);
-      return renderNation();
+    async refresh(options) {
+      return refreshView(options);
     },
+
+    /** 切换着色方式：'count' 收藏数量 | 'coverage' 网点覆盖比例 */
+    setColorMode,
+
+    /** 当前着色方式 */
+    getColorMode() {
+      return colorMode;
+    },
+
+    /** 作废覆盖率快照（记录 / 参考库变化后由 app.js 或 refresh 调用） */
+    invalidateCoverage,
 
     /** 当前视图快照 */
     getViewState() {

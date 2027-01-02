@@ -1006,8 +1006,13 @@
       if (typeof StatsView !== 'undefined' && typeof MapView !== 'undefined') {
         const state = MapView.getViewState();
         StatsView.update(
-          state.level === 'nation' ? 'nation' : 'city',
-          state.province ? state.province.adcode : null
+          state.level,
+          state.province ? state.province.adcode : null,
+          state.city ? state.city.adcode : null,
+          {
+            districts: state.districts || [],
+            sortBy: state.colorMode === 'count' ? 'count' : 'rate',
+          }
         );
       }
 
@@ -2518,18 +2523,49 @@
       : '');
 
     for (const view of INTELLIGENT_VIEWS) {
-      const hit = changes.filter(
+      let hit = changes.filter(
         (c) => (c.categories || []).some((cat) => view.cats.indexOf(cat) >= 0) &&
                (!view.match || view.match(c)));
-      if (!hit.length) continue;
+      let paused = 0;
+      let resumed = 0;
+      let opened = 0;
+      let openRemoved = 0;
+      if (view.title === '营业状态变化') {
+        // 同时改了地址等字段的网点仍会出现在其他表中。
+        hit = hit.filter(({ details: { status_old: from, status_new: to } }) => {
+          if ((from === '正常' || from === '假期营业') && to === '假期暂停') paused++;
+          else if (from === '假期暂停' && to === '正常') resumed++;
+          else if ((from === '正常' || from === '假期暂停') && to === '假期营业') opened++;
+          else if (from === '假期营业' && to === '正常') openRemoved++;
+          else return true;
+          return false;
+        });
+        // 优先使用裁剪预览前的全量统计。
+        paused = p.summary?.holidayPause ?? paused;
+        resumed = p.summary?.holidayResume ?? resumed;
+        opened = p.summary?.holidayOpen ?? opened;
+        openRemoved = p.summary?.holidayOpenRemoved ?? openRemoved;
+      }
+      const holiday = paused + resumed + opened + openRemoved;
+      if (!hit.length && !holiday) continue;
 
       const total = view.cats.reduce(
         (n, cat) => n + (((p.summary || {}).byCategory || {})[cat] || 0), 0);
       nodes.push(makeHeading(view.title));
+      if (holiday) {
+        const line = document.createElement('p');
+        line.className = 'rm-footnote';
+        const parts = [];
+        if (paused || resumed) parts.push(`假期暂停 ${paused} · 假期恢复 ${resumed}`);
+        if (opened || openRemoved) parts.push(`假期营业 ${opened} · 移除“假期营业”标注 ${openRemoved}`);
+        line.textContent = parts.join(' · ');
+        nodes.push(line);
+      }
+      if (!hit.length) continue;
       // noNote：本视图额外做了排除（如地市变化去掉已进区县视图的记录），
       // 行数少于类别总数不是裁剪，不该提示「只列前 N 条」
       nodes.push(makeTable(view.columns, hit.map(view.row),
-        view.noNote ? '' : note(hit.length, total)));
+        view.noNote ? '' : note(hit.length, total - holiday)));
     }
 
     // 疑似新增 / 疑似撤下。
@@ -2854,8 +2890,8 @@
     // 只统计「网点记录」层面的变化。文件层面的对比对数 / 新增文件 / 缺失文件
     // 不再占卡片：output、base 各有几个文件、哪边多出来已经在副标题和逐文件明细里，
     // 混在这排数字里会被读成网点数的增减。
-    const cardItems = intelList.length ? intelligentCardItems(intelList) : [];
-    if (cardItems.length) box.appendChild(makeCards(cardItems));
+    const cardsHost = document.createElement('div');
+    box.appendChild(cardsHost);
 
     // ── 左栏选省、右栏看明细 ──
     const options = compareProvinceOptions(result);
@@ -2902,6 +2938,12 @@
     }
 
     function show(key, btn) {
+      // 与侧栏口径一致，合计本省邮政和邮管。报告全文显示全国合计。
+      const scoped = key === INTEL_REPORT || key === FULL_REPORT
+        ? intelList
+        : intelList.filter((p) => p.prefix === 'post' + key || p.prefix === 'spb' + key);
+      cardsHost.textContent = '';
+      if (scoped.length) cardsHost.appendChild(makeCards(intelligentCardItems(scoped)));
       if (activeBtn) activeBtn.classList.remove('is-active');
       activeBtn = btn;
       if (btn) btn.classList.add('is-active');

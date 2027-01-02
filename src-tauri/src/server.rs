@@ -81,11 +81,9 @@ async fn open_external_handler(request: axum::extract::Request) -> axum::respons
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return (axum::http::StatusCode::BAD_REQUEST, "仅支持打开 http/https 外部链接").into_response();
     }
-    // Windows 下 explorer 会把 http(s) URL 转交默认浏览器；CreateProcess 不经 cmd 解析，
-    // URL 里的 & 等字符不会被 shell 截断。
-    match std::process::Command::new("explorer").arg(&url).spawn() {
-        Ok(_) => axum::http::StatusCode::OK.into_response(),
-        Err(e) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("无法调用系统默认浏览器：{e}")).into_response(),
+    match crate::open_url::open_external_url(&url) {
+        Ok(()) => axum::http::StatusCode::OK.into_response(),
+        Err(e) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 

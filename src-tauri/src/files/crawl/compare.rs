@@ -229,9 +229,26 @@ fn details(prefix: &str, src: &str, new: &Rows, old: &Rows, analysis: &Analysis,
     let mut right = vec![];
     let mut counts = BTreeMap::new();
     let mut comprehensive = 0;
+    let mut holiday_pause = 0usize;
+    let mut holiday_resume = 0usize;
+    let mut holiday_open = 0usize;
+    let mut holiday_open_removed = 0usize;
+    let mut preview = Vec::new();
     report.push_str(&format!("\n=== {prefix} 新表 {} 条，旧表 {} 条 ===\n",new.len(),old.len()));
     for c in &analysis.changes {
         let cats: Vec<_> = array(&c["categories"]).iter().map(text).collect();
+        // 假期标注互换只计入新状态。仅假期变化的记录不占预览名额。
+        let status = &c["details"];
+        let holiday = match (status["status_old"].as_str(), status["status_new"].as_str()) {
+            (Some("正常" | "假期营业"), Some("假期暂停")) => { holiday_pause += 1; true }
+            (Some("假期暂停"), Some("正常")) => { holiday_resume += 1; true }
+            (Some("正常" | "假期暂停"), Some("假期营业")) => { holiday_open += 1; true }
+            (Some("假期营业"), Some("正常")) => { holiday_open_removed += 1; true }
+            _ => false,
+        };
+        if preview.len() < 200 && (!holiday || cats.len() > 1) {
+            preview.push(c);
+        }
         for cat in &cats {
             if cat.starts_with('⚠') { comprehensive+=1; }
             else { *counts.entry(cat.clone()).or_insert(0usize)+=1; }
@@ -259,8 +276,10 @@ fn details(prefix: &str, src: &str, new: &Rows, old: &Rows, analysis: &Analysis,
     let cap = |a: &Vec<Value>| json!(&a[..a.len().min(200)]);
     json!({"prefix":prefix,"sourceType":src,"newCount":new.len(),"oldCount":old.len(),
         "ignoredNew":analysis.left.len()-left.len(),"summary":{"byCategory":counts,"new":left.len(),
-        "removed":right.len(),"blocks":groups.len(),"comprehensive":comprehensive},
-        "changes":cap(&analysis.changes),"unmatched1":cap(&left),"unmatched2":cap(&right),"blocks":cap(&groups)})
+        "removed":right.len(),"blocks":groups.len(),"comprehensive":comprehensive,
+        "holidayPause":holiday_pause,"holidayResume":holiday_resume,
+        "holidayOpen":holiday_open,"holidayOpenRemoved":holiday_open_removed},
+        "changes":preview,"unmatched1":cap(&left),"unmatched2":cap(&right),"blocks":cap(&groups)})
 }
 
 fn history(path: &Path) -> Result<Rows> {

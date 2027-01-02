@@ -19,8 +19,8 @@
  *   longitude: number,    // 可选：11185 网点经度；与 latitude 成对出现，缺一个即视为没有
  *   coordCheckedAt: string, // 可选：坐标核验时间（ISO 时间戳，随机构号查询写入）
  *   coordSource: string,  // 可选：坐标来源 'lookup'=11185 查询 | 'manual'=手填 | 'amap'=高德候选
- *   cancelDate: string,   // 盖销日期 YYYY.MM.DD.HH
- *   stamps: Array<{number: string, material: string}>, // 每把日戳：戳号 + 材质
+ *   cancelDate: string,   // 最早盖销日期（兼容字段）
+ *   stamps: Array<{number: string, material: string, cancelDates: string[]}>, // YYYYMMDD[HH]
  *                        //   number 为空串表示「无戳号」
  *   stampNumbers: string[], // 旧字段：仅有戳号的戳号列表（由 stamps 派生，兼容旧代码）
  *   material: string,     // 旧字段：材质摘要（由 stamps 派生，兼容旧代码）
@@ -129,7 +129,7 @@ function normalizeStampNumber(value) {
 }
 
 /** 把一条记录归一化成 stamps: [{ number, material }]（兼容旧 stampNumbers + material） */
-function normalizeStamps(record) {
+function readStampRows(record) {
   if (!record) return [];
 
   // 已经是新结构：保留显式空行（{number:'', material:''} 表示无戳号且材质未填）
@@ -138,6 +138,7 @@ function normalizeStamps(record) {
     record.stamps.forEach((item) => {
       if (item && typeof item === 'object') {
         out.push({
+          ...item,
           number: normalizeStampNumber(item.number),
           material: cleanStampText(item.material),
         });
@@ -169,6 +170,8 @@ function normalizeStamps(record) {
 
 /** 反向派生旧字段，避免旧导出 / 外部脚本读到过期数据 */
 function syncLegacyStampFields(record) {
+  const first = stampDates(record)[0];
+  if (first) record.cancelDate = first;
   const stamps = Array.isArray(record.stamps) ? record.stamps : [];
   record.stampNumbers = stamps.map(s => s.number).filter(Boolean);
   const materials = Array.from(new Set(stamps.map(s => s.material).filter(Boolean)));
@@ -345,7 +348,7 @@ function tagsOf(record) {
 
 // 文件解析和库内候选使用同一套日期规则。无效的旧日期视为待核对，不用于排除候选。
 function normalizeImportDate(value) {
-  const text = String(value ?? '').trim();
+  const text = String(value ?? '').trim().replace(/^(\d{4}[./-]\d{1,2}[./-]\d{1,2})\.--$/, '$1');
   const match = text.match(/^(\d{4})(\d{2})(\d{2})(\d{2})?$/)
     || text.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?:[. T-](\d{1,2})(?::[0-5]\d(?::[0-5]\d)?)?)?$/);
   if (!match) return '';
@@ -354,7 +357,80 @@ function normalizeImportDate(value) {
   const date = new Date(Date.UTC(year, month - 1, day));
   if (year < 1000 || date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month
       || date.getUTCDate() !== day || hour >= 24) return '';
-  return String(year) + [month, day, hour].map(n => String(n).padStart(2, '0')).join('');
+  return String(year) + (match[4] == null ? [month, day] : [month, day, hour]).map(n => String(n).padStart(2, '0')).join('');
+}
+
+// 只在旧戳项没有独立日期字段时继承整条日期。异常值留给体检和手工修正。
+function datesOfStamp(stamp, fallback) {
+  const values = Object.hasOwn(stamp, 'cancelDates')
+    ? (Array.isArray(stamp.cancelDates) ? stamp.cancelDates : [stamp.cancelDates])
+    : cleanStampText(fallback) ? [fallback] : [];
+  return [...new Set(values.map(v => normalizeImportDate(v) || cleanStampText(v)))].sort();
+}
+
+function normalizeStamps(record) {
+  const groups = new Map();
+  for (const s of readStampRows(record)) {
+    const key = JSON.stringify([s.number, s.material]);
+    const dates = datesOfStamp(s, record.cancelDate);
+    const prev = groups.get(key);
+    if (prev) prev.cancelDates = [...new Set([...prev.cancelDates, ...dates])].sort();
+    else groups.set(key, { ...s, cancelDates: dates });
+  }
+  return [...groups.values()];
+}
+
+function stampDates(record) {
+  const stamps = normalizeStamps(record);
+  const raw = stamps.length ? stamps.flatMap(s => s.cancelDates) : [record?.cancelDate];
+  return [...new Set(raw.map(normalizeImportDate).filter(Boolean))].sort();
+}
+
+function displayStampDate(value) {
+  const d = normalizeImportDate(value);
+  return d ? [d.slice(0,4), d.slice(4,6), d.slice(6,8), d.slice(8) || '--'].join('.') : '—';
+}
+
+// 迁移时保留原戳项顺序、重复行、额外属性和历史时间戳。仅在读取和主动保存时归并。
+function fillStampDates(record) {
+  if (!Array.isArray(record.stamps)) return false;
+  let changed = false;
+  record.stamps.forEach((item, i) => {
+    if (item && typeof item === 'object' && Object.hasOwn(item, 'cancelDates')) return;
+    const s = item && typeof item === 'object' ? item : readStampRows({ ...record, stamps: [item] })[0];
+    if (!s) return;
+    record.stamps[i] = { ...s, cancelDates: datesOfStamp(s, record.cancelDate) };
+    changed = true;
+  });
+  const first = stampDates(record)[0];
+  if (first && record.cancelDate !== first) {
+    record.cancelDate = first;
+    changed = true;
+  }
+  return changed;
+}
+
+// 合并同网点的同号同材质日戳，保留每次盖销的原始记录，便于年度统计和追溯。
+function stampInventory(records) {
+  const map = new Map();
+  for (const r of records) {
+    const office = typeof Profile !== 'undefined' && Profile.officeKey
+      ? Profile.officeKey(r.province, r.city, r.district, r.postOffice)
+      : JSON.stringify([r.province, r.city, r.district, r.postOffice].map(cleanStampText));
+    for (const s of normalizeStamps(r)) {
+      const key = JSON.stringify([r.postOffice ? office : r.id, s.number, s.material]);
+      if (!map.has(key)) map.set(key, { key, office, r, number: s.number, material: s.material, sources: new Map() });
+      const item = map.get(key);
+      for (const value of s.cancelDates) {
+        const d = normalizeImportDate(value);
+        if (d && !item.sources.has(d)) item.sources.set(d, r);
+      }
+    }
+  }
+  return [...map.values()].map(item => {
+    const cancelDates = [...item.sources.keys()].sort();
+    return { ...item, cancelDates, first: cancelDates[0] || '' };
+  });
 }
 
 // 导入时只有已核实的 8 位号码能标识网点。待核占位号、假邮局号码不参与按号判重。
@@ -366,10 +442,11 @@ function importIdentity(r) {
   const name = compact(r.postOffice).replace(/(?:\((?:已?撤销|假期暂停|暂停|停用|歇业|装修中|临时停业)\))+$/, '');
   const region = [r.province, r.city, r.district].map(compact);
   const place = region[0] && name ? JSON.stringify([...region, name, r.status === 'fake']) : '';
-  const day = normalizeImportDate(r.cancelDate).slice(0, 8);
-  // 一条记录可能有多把戳。按「戳号、材质」成对比较，忽略录入顺序，保留多把同号。
-  const stamps = normalizeStamps(r).map(s => JSON.stringify([compact(s.number), compact(s.material)])).sort();
-  return { id: r.id, code: reliable ? code : '', place, day, stamps: stamps.length ? JSON.stringify(stamps) : '' };
+  const days = new Set(stampDates(r).map(d => d.slice(0, 8)));
+  const day = days.values().next().value || '';
+  // 一条记录可能有多把戳。按「戳号、材质、日期」比较，忽略录入顺序。
+  const stamps = normalizeStamps(r).map(s => JSON.stringify([compact(s.number), compact(s.material), s.cancelDates])).sort();
+  return { id: r.id, code: reliable ? code : '', place, day, days, stamps: stamps.length ? JSON.stringify(stamps) : '' };
 }
 
 // 两份索引分别维护原文件 / 库中的证据，以及按本次逐行选择推演出的可覆盖对象。
@@ -400,7 +477,7 @@ function importIndex() {
     function consider(entry, conflict) {
       const other = entry.identity;
       if (conflict) result.conflict = true;
-      if (!conflict && day && other.day && day !== other.day) {
+      if (!conflict && day && other.day && ![...identity.days].some(d => other.days.has(d))) {
         if (!byId.has(entry)) result.otherDay ??= entry;
         return;
       }
@@ -418,6 +495,17 @@ function importIndex() {
 
 const RecordStore = {
   importDate: normalizeImportDate,
+  getStampDates: stampDates,
+  stampInventory,
+  displayStampDate,
+  dateSummary(record) {
+    const dates = stampDates(record);
+    return displayStampDate(dates[0]) + (dates.length > 1 ? ' 等' : '');
+  },
+  datedStamps(record) {
+    return normalizeStamps(record).map(s => this.formatStamp(s) + ' · ' +
+      (s.cancelDates.map(displayStampDate).join('、') || '未填日期')).join('；');
+  },
 
   // ==========================================================
   // 内部方法
@@ -431,6 +519,8 @@ const RecordStore = {
       const records = window.PostmarkDB.load('records');
       if (!_recordsDbNormalized) {
         let migrated = false;
+        const marker = 'postmark_stamp_dates_v1';
+        const firstRun = !window.PostmarkDB.getSetting(marker);
         for (const r of records) {
           if (!r || typeof r !== 'object') continue;
           if (r.status == null) {
@@ -439,14 +529,20 @@ const RecordStore = {
             migrated = true;
           }
           if (!Array.isArray(r.stamps)) {
-            r.stamps = normalizeStamps(r);
-            syncLegacyStampFields(r);
+            r.stamps = readStampRows(r);
             migrated = true;
           }
+          if (firstRun || r.stamps.some(s => !s || !Object.hasOwn(s, 'cancelDates'))) {
+            if (fillStampDates(r)) migrated = true;
+          }
         }
+        // save 和 setSetting 同步入队，由 dbclient 在同一笔 /tx 中提交。
         _recordsDbNormalized = true;
-        if (migrated) {
-          try { this._save(records); } catch (e) { console.warn('[RecordStore] 旧数据迁移写回失败:', e); }
+        if (migrated || firstRun) {
+          try {
+            if (migrated) this._save(records);
+            if (firstRun) window.PostmarkDB.setSetting(marker, '1');
+          } catch (e) { console.warn('[RecordStore] 旧数据迁移写回失败:', e); }
         }
       }
       _recordsCache = records;
@@ -485,10 +581,10 @@ const RecordStore = {
           migrated = true;
         }
         if (!Array.isArray(r.stamps)) {
-          r.stamps = normalizeStamps(r);
-          syncLegacyStampFields(r);
+          r.stamps = readStampRows(r);
           migrated = true;
         }
+        if (fillStampDates(r)) migrated = true;
       }
       _recordsCache = records;
       if (migrated) {
@@ -974,6 +1070,9 @@ const RecordStore = {
     if (!record.id) record.id = this._genId();
     if (!record.createdAt) record.createdAt = new Date().toISOString();
     record.stamps = normalizeStamps(record);
+    if (!record.stamps.length || record.stamps.some(s => !s.cancelDates.length || s.cancelDates.some(d => !normalizeImportDate(d)))) {
+      throw new Error('每把日戳均须填写有效的盖销日期');
+    }
     syncLegacyStampFields(record);
     if (!record.scenicNames) record.scenicNames = [];
     if (!record.photos) record.photos = [];
@@ -997,27 +1096,26 @@ const RecordStore = {
     const current = records[idx];
     const merged = { ...current, ...updates, id }; // 保护 ID
 
-    // 三种更新方式都要照顾：
-    //   1) 表单直接给 stamps；
-    //   2) 批量编辑只给 material —— 套到这把记录的所有日戳上；
-    //   3) 旧代码只给 stampNumbers / material。
-    if (updates && Array.isArray(updates.stamps)) {
-      merged.stamps = normalizeStamps({ stamps: updates.stamps, material: merged.material });
-    } else if (updates && updates.material != null && updates.stampNumbers == null) {
+    // 旧调用仅修改材质或戳号时，尽量保留对应日戳已有的日期。
+    if (!Array.isArray(updates.stamps) && updates.stampNumbers != null) {
+      const old = normalizeStamps(current);
+      merged.stamps = readStampRows({ stampNumbers: updates.stampNumbers, material: merged.material })
+        .map(s => old.find(t => t.number === s.number && t.material === s.material) || s);
+    } else if (!Array.isArray(updates.stamps) && updates.material != null) {
       const material = cleanStampText(updates.material);
       const base = normalizeStamps(current);
-      merged.stamps = base.length
-        ? base.map(s => ({ ...s, material }))
-        : [{ number: '', material }];
-    } else if (updates && updates.stampNumbers != null) {
-      merged.stamps = normalizeStamps({
-        stampNumbers: updates.stampNumbers,
-        material: updates.material != null ? updates.material : merged.material,
-      });
-    } else {
-      merged.stamps = normalizeStamps(merged);
+      merged.stamps = base.length ? base.map(s => ({ ...s, material })) : [{ number: '', material }];
     }
-
+    if (updates.cancelDate != null && !updates.stamps) {
+      const date = normalizeImportDate(updates.cancelDate);
+      if (!date) throw new Error('无效的盖销日期');
+      merged.cancelDate = date;
+      merged.stamps = readStampRows(merged).map(s => ({ ...s, cancelDates: [date] }));
+    }
+    merged.stamps = normalizeStamps(merged);
+    if (Array.isArray(updates.stamps) && merged.stamps.some(s => !s.cancelDates.length || s.cancelDates.some(d => !normalizeImportDate(d)))) {
+      throw new Error('每把日戳均须填写有效的盖销日期');
+    }
     syncLegacyStampFields(merged);
     normalizePhotoKinds(merged);
     normalizePhotoStopped(merged);
@@ -1112,7 +1210,7 @@ const RecordStore = {
 
   /**
    * 一条记录里的日戳明细（兼容旧记录）。
-   * @returns {Array<{number:string, material:string}>} number 为空串表示「无戳号」
+   * @returns {Array<{number:string, material:string, cancelDates:string[]}>} number 为空串表示「无戳号」
    */
   getStamps(record) {
     return normalizeStamps(record);
@@ -1375,7 +1473,7 @@ const RecordStore = {
       if (target) {
         row.preserveCode = !identity.code && !!target.identity.code;
         row.stampMatch = !identity.stamps || !target.identity.stamps ? '戳号或材质信息不全'
-          : identity.stamps === target.identity.stamps ? '戳号和材质一致' : '戳号或材质有差异，可作为独立藏品';
+          : identity.stamps === target.identity.stamps ? '戳号、材质和日期一致' : '戳号、材质或日期有差异，可作为独立藏品';
       }
       const requiresChoice = row.duplicate || row.missingDate;
       const strategy = row.duplicate && opts.strategy;

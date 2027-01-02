@@ -423,13 +423,13 @@ const Achievements = (function () {
     },
     {
       id: 'time-goal', tier: 'silver', category: 'time', short: '目标',
-      title: '目标达成', desc: '当年年度目标大于 0 且已达成（按盖销日期）',
+      title: '目标达成', desc: '当年年度目标大于 0 且已达成（按新增日戳把数）',
       measure(p) {
         const goal = Number(p.goals.annual) || 0;
         const slice = currentYearSlice(p);
         const done = slice ? slice.dated : 0;
         if (goal <= 0) return { value: 0, goal: 1, text: '先在统计页设置年度目标' };
-        return { value: done, goal, text: `${done}/${goal} 条` };
+        return { value: done, goal, text: `${done}/${goal} 把` };
       },
     },
     {

@@ -235,34 +235,41 @@
 </div>
 
 <div id="main-container">
-  <div id="overview">
-    <div class="ov-item is-clickable" data-ov="records" role="button" tabindex="0" title="在「日戳记录」中查看全部日戳">
-      <span class="ov-label">收集日戳</span>
-      <span class="ov-value" id="ov-stamps">0</span>
+  <section id="overview" aria-label="收藏概览">
+    <div class="overview-intro">
+      <span class="overview-kicker">收藏概览</span>
     </div>
-    <div class="ov-item is-clickable" data-ov="province" role="button" tabindex="0" title="按省汇总，点击查看每省多少条记录">
-      <span class="ov-label">覆盖省级</span>
-      <span class="ov-value" id="ov-provinces">0</span>
+    <div class="overview-grid">
+      <div class="ov-item is-clickable" data-ov="records" role="button" tabindex="0" title="在「日戳记录」中查看全部日戳">
+        <span class="ov-label">收集日戳</span>
+        <span class="ov-value" id="ov-stamps">0</span>
+      </div>
+      <div class="ov-item is-clickable" data-ov="province" role="button" tabindex="0" title="按省汇总，点击查看每省多少条记录">
+        <span class="ov-label">覆盖省级</span>
+        <span class="ov-value" id="ov-provinces">0</span>
+      </div>
+      <div class="ov-item is-clickable" data-ov="city" role="button" tabindex="0" title="按市汇总，点击查看每市多少条记录">
+        <span class="ov-label">覆盖地级</span>
+        <span class="ov-value" id="ov-cities">0</span>
+      </div>
+      <div class="ov-item is-clickable" data-ov="district" role="button" tabindex="0" title="按县汇总，点击查看每县多少条记录">
+        <span class="ov-label">覆盖县级</span>
+        <span class="ov-value" id="ov-districts">0</span>
+      </div>
     </div>
-    <div class="ov-item is-clickable" data-ov="city" role="button" tabindex="0" title="按市汇总，点击查看每市多少条记录">
-      <span class="ov-label">覆盖地级</span>
-      <span class="ov-value" id="ov-cities">0</span>
-    </div>
-    <div class="ov-item is-clickable" data-ov="district" role="button" tabindex="0" title="按县汇总，点击查看每县多少条记录">
-      <span class="ov-label">覆盖县级</span>
-      <span class="ov-value" id="ov-districts">0</span>
-    </div>
-  </div>
+  </section>
   <div class="stats-section" id="ranking-section">
-    <div class="section-head"><h3>省份排名</h3></div>
+    <div class="section-head">
+      <h3 id="ranking-title">省份排名</h3>
+    </div>
     <div id="stats-table-wrapper">
       <table id="stats-table" class="data-table">
         <thead>
           <tr>
             <th>#</th>
-            <th>省份</th>
+            <th id="ranking-name-col">省份</th>
             <th title="状态为「营业」的记录条数；参考库归档中标记为「撤销」的网点不计入">已收集</th>
-            <th title="该省邮政网点总数，取自 base 参考库里的邮政官网数据（无官网数据时退回内置估算值）">总计</th>
+            <th id="ranking-total-col" title="该省邮政网点总数，取自 base 参考库里的邮政官网数据（无官网数据时退回内置估算值）">总计</th>
             <th>完成率</th>
           </tr>
         </thead>
@@ -274,13 +281,25 @@
     <div id="map-toolbar">
       <button id="btn-zoom-back" title="返回全国视图" disabled>← 返回全国</button>
       <span id="map-title">全国邮局日戳收集进度</span>
+      <div class="map-mode-switch" role="group" aria-label="地图着色方式">
+        <button type="button" class="map-mode-btn is-active" id="map-mode-count" data-map-mode="count" aria-pressed="true" title="按已收集的营业记录条数着色">
+          <svg class="map-mode-btn-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 13.5V8.5M8 13.5V4.5M13 13.5V2.5"/></svg>
+          <span>收藏数量</span>
+        </button>
+        <button type="button" class="map-mode-btn" id="map-mode-coverage" data-map-mode="coverage" aria-pressed="false" title="按已收集网点数 / 参考库可收集网点数着色">
+          <svg class="map-mode-btn-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 4 6 2.5l4 1.5 3.5-1.5v9.5L10 13.5 6 12 2.5 13.5z"/><path d="M6 2.5V12M10 4v9.5"/></svg>
+          <span>覆盖比例</span>
+        </button>
+      </div>
       <button id="btn-office-unread" class="btn-secondary" hidden>关注变化</button>
     </div>
     <div id="map-chart"></div>
   </div>
   <div id="stats-panel">
     <div class="stats-section">
-      <div class="section-head"><h3>采集日历</h3></div>
+      <div class="section-head">
+        <h3>采集日历</h3>
+      </div>
       <div id="stats-heatmap"></div>
     </div>
   </div>
@@ -297,131 +316,127 @@
         <h2 id="form-title">录入日戳记录</h2>
         <p class="form-subtitle">带 <span class="required">*</span> 的为必填项</p>
       </div>
+      <button type="button" class="modal-close" id="f-close-top" title="关闭录入窗口" aria-label="关闭录入窗口">&times;</button>
     </div>
     <form id="entry-form" class="modal-body">
       <input type="hidden" id="f-save-id">
 
-      <!-- 网点位置（原「位置」+「网点」合并；网点四项并排一行，压缩表单高度避免滚动） -->
-      <div class="form-section">
-        <div class="form-section-title">网点位置</div>
-        <div class="form-row triple">
-          <div class="form-group">
-            <label>省/自治区/直辖市 <span class="required">*</span></label>
-            <select id="f-province" class="form-select" required></select>
-          </div>
-          <div class="form-group">
-            <label>市 <span class="required">*</span></label>
-            <select id="f-city" class="form-select" required disabled></select>
-          </div>
-          <div class="form-group">
-            <label>县/区/县级市</label>
-            <div id="f-district-container">
-              <select id="f-district" class="form-select" disabled>
-                <option value="">请先选择市</option>
-              </select>
-            </div>
-          </div>
-        </div>
-        <div class="form-row quad">
-          <div class="form-group postoffice-group">
-            <label>邮局名称 <span class="required">*</span></label>
-            <input type="text" id="f-postoffice" class="form-input" placeholder="如: 中南海邮政支局" required autocomplete="off">
-          </div>
-          <div class="form-group postalcode-group">
-            <label>邮政编码 <span class="required">*</span></label>
-            <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required autocomplete="off">
-          </div>
-          <div class="form-group instcode-group">
-            <label>机构号 <span class="required">*</span></label>
-            <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8" autocomplete="off">
-          </div>
-          <div class="form-group status-group">
-            <label>邮局类型/状态</label>
-            <select id="f-status" class="form-select" title="选择「投递部」用于录入投递日戳；「假邮局」= 仍在营业但不在参考库">
-              <option value="open">营业</option>
-              <option value="delivery">投递部</option>
-              <option value="closed">已撤销</option>
-              <option value="themed">主题邮局</option>
-              <option value="temporary">临时邮局</option>
-              <option value="fake">假邮局</option>
-            </select>
-          </div>
-        </div>
-        <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
-      </div>
-
-      <!-- 日戳信息 -->
-      <div class="form-section">
-        <div class="form-section-title">日戳要素</div>
-        <div class="form-row date-row">
-          <div class="form-group date-group">
-            <label>盖销日期 <span class="required">*</span></label>
-            <div class="date-wrap">
-              <div class="date-input" id="date-input">
-                <span class="date-text" id="date-text">请选择日期</span>
-                <svg class="date-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#888" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+      <div class="form-columns">
+        <div class="form-column form-column-main">
+          <!-- 网点位置（原「位置」+「网点」合并；网点四项并排一行，压缩表单高度避免滚动） -->
+          <div class="form-section">
+            <div class="form-section-title">网点位置</div>
+            <div class="form-row triple">
+              <div class="form-group">
+                <label>省/自治区/直辖市 <span class="required">*</span></label>
+                <select id="f-province" class="form-select" required></select>
               </div>
-              <div class="cal-popup" id="cal-popup">
-                <div class="cal-head">
-                  <button type="button" class="cal-btn" id="cal-prev">‹</button>
-                  <span class="cal-title" id="cal-title"></span>
-                  <button type="button" class="cal-btn" id="cal-next">›</button>
-                </div>
-                <div class="cal-dow">
-                  <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
-                </div>
-                <div class="cal-grid" id="cal-grid"></div>
+              <div class="form-group">
+                <label>市 <span class="required">*</span></label>
+                <select id="f-city" class="form-select" required disabled></select>
               </div>
-              <select id="f-canceldate-hour" class="hour-select"></select>
+              <div class="form-group">
+                <label>县/区/县级市</label>
+                <div id="f-district-container">
+                  <select id="f-district" class="form-select" disabled>
+                    <option value="">请先选择市</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="form-row quad">
+              <div class="form-group postoffice-group">
+                <label>邮局名称 <span class="required">*</span></label>
+                <input type="text" id="f-postoffice" class="form-input" placeholder="如: 中南海邮政支局" required autocomplete="off">
+              </div>
+              <div class="form-group postalcode-group">
+                <label>邮政编码 <span class="required">*</span></label>
+                <input type="text" id="f-postalcode" class="form-input" placeholder="6位数字" maxlength="6" required autocomplete="off">
+              </div>
+              <div class="form-group instcode-group">
+                <label>机构号 <span class="required">*</span></label>
+                <input type="text" id="f-instcode" class="form-input" placeholder="8位数字，按网点名称自动查询" maxlength="8" autocomplete="off">
+              </div>
+              <div class="form-group status-group">
+                <label>邮局类型/状态</label>
+                <select id="f-status" class="form-select" title="选择「投递部」用于录入投递日戳；「假邮局」= 仍在营业但不在参考库">
+                  <option value="open">营业</option>
+                  <option value="delivery">投递部</option>
+                  <option value="closed">已撤销</option>
+                  <option value="themed">主题邮局</option>
+                  <option value="temporary">临时邮局</option>
+                  <option value="fake">假邮局</option>
+                </select>
+              </div>
+            </div>
+            <p class="status-hint" id="f-status-hint" hidden>假邮局：仍在营业、有日戳，但不在 11185 网点参考库；不计入收集完成度，机构号会按邮编生成占位号。</p>
+          </div>
+
+          <!-- 日戳信息 -->
+          <div class="form-section">
+            <div class="form-section-title">日戳要素</div>
+            <div class="cal-popup" id="cal-popup">
+              <div class="cal-head">
+                <button type="button" class="cal-btn" id="cal-prev">‹</button>
+                <span class="cal-title" id="cal-title"></span>
+                <button type="button" class="cal-btn" id="cal-next">›</button>
+              </div>
+              <div class="cal-dow">
+                <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+              </div>
+              <div class="cal-grid" id="cal-grid"></div>
+            </div>
+
+            <div class="form-row stamp-row-wrap">
+              <div class="form-group stamp-group">
+                <div class="stamp-group-head">
+                  <label title="每把日戳都必须选择材质；戳号留空记为「无戳号」">戳号 / 材质 / 盖销日期 <span class="required">*</span>（小时选填）</label>
+                  <button type="button" id="stamp-copy-date" class="btn-small">首行日期应用到全部</button>
+                  <!-- 「新增戳号」固定在分组标题右侧，不随戳号行增减而移动 -->
+                  <button type="button" id="f-add-stamp" class="btn-small stamp-add-btn">新增戳号</button>
+                </div>
+                <div id="f-stamp-list"></div>
+              </div>
             </div>
           </div>
+
         </div>
 
-        <div class="form-row stamp-row-wrap">
-          <div class="form-group stamp-group">
-            <div class="stamp-group-head">
-              <label title="每把日戳都必须选择材质；戳号留空记为「无戳号」">戳号 / 材质 <span class="required">*</span></label>
-              <!-- 「新增戳号」固定在分组标题右侧，不随戳号行增减而移动 -->
-              <button type="button" id="f-add-stamp" class="btn-small stamp-add-btn">新增戳号</button>
+        <div class="form-column form-column-side">
+          <!-- 日戳图片 (上传/编辑/保存) -->
+          <div class="form-section">
+            <div class="form-section-title">日戳图片 <span class="photo-count" id="f-photo-count"></span></div>
+            <div id="f-photo-area" class="photo-area">
+              <div id="f-photo-list" class="photo-list"></div>
+              <div class="photo-actions">
+                <button type="button" id="f-photo-add" class="btn-small">+ 上传图片</button>
+                <span class="photo-hint" title="支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选、拖入或 Ctrl+V 粘贴截图，拖动缩略图调整顺序，上传后自动保存。">JPG / PNG / WebP / BMP，≤ 50 MB；支持多选、拖入、粘贴，拖动排序并自动保存。</span>
+              </div>
+              <input type="file" id="f-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
             </div>
-            <div id="f-stamp-list"></div>
+          </div>
+
+          <!-- 收藏标签（P1-14）：自由输入多个标签，候选来自已保存记录 -->
+          <div class="form-section">
+            <label class="form-section-title" for="f-tags">标签</label>
+            <div class="form-group tag-input-group">
+              <input type="text" id="f-tags" class="form-input" placeholder="输入标签后按回车或逗号分隔，如：铁路邮局、待考证、需要重收" autocomplete="off">
+              <div id="f-tag-chips" class="tag-chip-box"></div>
+              <div id="f-tag-suggestions" class="po-suggestions"></div>
+            </div>
+            <div class="form-hint">回车、逗号、顿号或分号分隔；空输入框按退格删除最后一个标签。</div>
+          </div>
+
+          <!-- 备注 -->
+          <div class="form-section">
+            <label class="form-section-title" for="f-notes">备注</label>
+            <textarea id="f-notes" class="form-textarea" rows="3" placeholder="备注信息（选填，支持 Markdown）"></textarea>
           </div>
         </div>
-      </div>
-
-      <!-- 日戳图片 (上传/编辑/保存) -->
-      <div class="form-section">
-        <div class="form-section-title">日戳图片 <span class="photo-count" id="f-photo-count"></span></div>
-        <div id="f-photo-area" class="photo-area">
-          <div id="f-photo-list" class="photo-list"></div>
-          <div class="photo-actions">
-            <button type="button" id="f-photo-add" class="btn-small">+ 上传图片</button>
-            <span class="photo-hint">支持 JPG / PNG / WebP / BMP，单张不超过 50 MB；可多选或拖入文件，Ctrl+V 粘贴截图，拖动缩略图调整顺序，上传后自动保存。</span>
-          </div>
-          <input type="file" id="f-photo-input" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.jfif,.jpe,.png,.webp,.bmp" multiple style="display:none">
-        </div>
-      </div>
-
-      <!-- 收藏标签（P1-14）：自由输入多个标签，候选来自已保存记录 -->
-      <div class="form-section">
-        <label class="form-section-title" for="f-tags">标签</label>
-        <div class="form-group tag-input-group">
-          <input type="text" id="f-tags" class="form-input" placeholder="输入标签后按回车或逗号分隔，如：铁路邮局、待考证、需要重收" autocomplete="off">
-          <div id="f-tag-chips" class="tag-chip-box"></div>
-          <div id="f-tag-suggestions" class="po-suggestions"></div>
-        </div>
-        <div class="form-hint">同一藏品可设置多个标签；回车、逗号、顿号或分号分隔，输入框为空时按退格删除最后一个标签。</div>
-      </div>
-
-      <!-- 备注 -->
-      <div class="form-section">
-        <label class="form-section-title" for="f-notes">备注</label>
-        <textarea id="f-notes" class="form-textarea" rows="3" placeholder="备注信息（选填，支持 Markdown）"></textarea>
       </div>
 
       <!-- 按钮：「取消」或「保存」关闭弹窗；「保存并继续」留在当前表单 -->
       <div class="form-actions">
-        <span class="form-actions-hint">「保存并继续」不关闭弹窗</span>
         <button type="button" id="f-cancel" class="btn-cancel">取消</button>
         <button type="button" id="f-submit-continue" class="btn-secondary" title="保存后保留省 / 市 / 日期，区/县回到「请选择」，清空网点名称、邮编、机构号，继续录入下一张">保存并继续</button>
         <button type="submit" id="f-submit" class="btn-primary">保存</button>
@@ -526,7 +541,7 @@
         <button type="button" class="tool-entry" data-io="export-excel">
           <span class="tool-entry-text">
             <strong>导出 Excel</strong>
-            <small>全字段表格，戳号 / 材质逐把占列</small>
+            <small>全字段表格，戳号 / 材质 / 日期逐把占列</small>
           </span>
           <span class="tool-entry-arrow">↓</span>
         </button>
@@ -1303,7 +1318,7 @@
         </div>
         <p class="maint-hint">
           只读检查，不会改动任何数据：重复机构号、机构号待补、机构号前缀与邮编不符、邮编格式、
-          盖销日期、同网点戳号材质冲突、机戳字段、照片缺失、未引用图片、愿望关联、回收站超期、
+          盖销日期、同网点重复盖销、机戳字段、照片缺失、未引用图片、愿望关联、回收站超期、
           名称未匹配参考库。条目里的「查看」可直接打开对应记录；导出 CSV 便于离线核对。
         </p>
         <div id="maint-health-body"></div>
@@ -1558,7 +1573,7 @@
       <div class="form-row triple">
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="cancelDate"> 盖销日期</label>
-          <input type="text" id="bf-canceldate" class="form-input" placeholder="YYYY.MM.DD.HH" disabled autocomplete="off">
+          <input type="text" id="bf-cancelDate" class="form-input" placeholder="YYYY.MM.DD 或 YYYY.MM.DD.HH" disabled autocomplete="off">
         </div>
         <div class="form-group">
           <label><input type="checkbox" class="batch-field-toggle" data-field="material"> 材质（应用到所有戳号）</label>
@@ -2405,7 +2420,7 @@
       <div class="stat-kpi">
         <div class="stat-kpi-label">日戳记录</div>
         <div class="stat-kpi-value" id="stat-kpi-records">0</div>
-        <div class="stat-kpi-sub" id="stat-kpi-records-sub">本月盖销 +0 · 有日期 0 条</div>
+        <div class="stat-kpi-sub" id="stat-kpi-records-sub">共 0 把 · 本月新增 0 把</div>
       </div>
       <div class="stat-kpi">
         <div class="stat-kpi-label">覆盖范围</div>
@@ -2729,7 +2744,7 @@
               <thead>
                 <tr>
                   <th>月份</th>
-                  <th>日戳</th>
+                  <th>新增日戳（把）</th>
                   <th>邮资机</th>
                   <th>图片</th>
                   <th>活跃网点</th>
@@ -3562,11 +3577,9 @@
         </script>
       </div>
     </div>
-    <!-- 国际退信卡片：一件寄往境外的邮件被退回、直至收回的全过程 -->
-    <div class="tool-card" id="mail-return-card" style="display:none;">
-      <div class="tool-card-header">
-        <h3>国际退信</h3>
-        <div class="mail-list-toolbar toolbar-row">
+    <!-- 国际退信：单层列表，每页 18 条 -->
+    <div class="mail-panel" id="mail-return-card" style="display:none;">
+      <div class="mail-list-toolbar toolbar-row">
           <span id="return-count" class="mail-list-count">共 0 条</span>
           <input type="text" id="f-return-search" class="form-input" placeholder="搜索号码 / 国家 / 互换局 / 邮路 / 备注" autocomplete="off">
           <label class="meter-sort-label" for="f-return-sort">排序</label>
@@ -3577,58 +3590,64 @@
           <button type="button" id="btn-return-export-excel" class="btn-small" title="导出为 Excel">导出 Excel</button>
           <button type="button" id="btn-return-import" class="btn-small" title="从 JSON 导入">导入</button>
           <input type="file" id="f-return-import-file" accept=".json" style="display:none">
+      </div>
+      <div id="return-table-wrap">
+        <table class="return-table data-table">
+          <colgroup>
+            <col style="width:13%;">
+            <col style="width:7%;">
+            <col style="width:12%;">
+            <col style="width:8.5%;">
+            <col style="width:8.5%;">
+            <col style="width:8.5%;">
+            <col style="width:8.5%;">
+            <col style="width:10%;">
+            <col style="width:10%;">
+            <col style="width:14%;">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>寄达国家（地区）</th>
+              <th>寄出方式</th>
+              <th>邮件号码</th>
+              <th>寄出时间</th>
+              <th>寄达时间</th>
+              <th>返回时间</th>
+              <th>收回时间</th>
+              <th>境外接收互换局</th>
+              <th>境外出口互换局</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="return-tbody"></tbody>
+        </table>
+      </div>
+      <div id="return-pager" class="records-pager" hidden>
+        <span class="records-pager-meta">
+          <span id="return-pager-info"></span>
+        </span>
+        <div class="records-pager-actions">
+          <button type="button" id="btn-return-prev" class="btn-small" title="上一页">← 上一页</button>
+          <button type="button" id="btn-return-next" class="btn-small" title="下一页">下一页 →</button>
         </div>
       </div>
-      <div class="tool-card-body">
-        <div id="return-table-wrap">
-          <table class="return-table data-table">
-            <colgroup>
-              <col style="width:170px;">
-              <col style="width:88px;">
-              <col style="width:160px;">
-              <col style="width:110px;">
-              <col style="width:110px;">
-              <col style="width:110px;">
-              <col style="width:110px;">
-              <col style="width:140px;">
-              <col style="width:140px;">
-              <col style="width:170px;">
-            </colgroup>
-            <thead>
-              <tr>
-                <th>寄达国家（地区）</th>
-                <th>寄出方式</th>
-                <th>邮件号码</th>
-                <th>寄出时间</th>
-                <th>寄达时间</th>
-                <th>返回时间</th>
-                <th>收回时间</th>
-                <th>境外接收互换局</th>
-                <th>境外出口互换局</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="return-tbody"></tbody>
-          </table>
-        </div>
-        <div id="return-list-empty" class="mail-list-empty" style="display:none;"></div>
-      </div>
+      <div id="return-list-empty" class="mail-list-empty" style="display:none;"></div>
     </div>
 
-    <!-- 列表卡片：待发 / 在途 / 妥收 合成一页，用卡片头部的标签页切换状态 -->
-    <div class="tool-card" id="mail-list-card" style="display:none;">
-      <div class="tool-card-header">
+    <!-- 收发邮件：待发 / 在途 / 妥收 合成一页，用顶部标签切换状态 -->
+    <div class="mail-panel" id="mail-list-card" role="tabpanel" aria-label="邮件列表" style="display:none;">
+      <div class="mail-list-head">
         <div class="mail-tabs" id="mail-tabs" role="tablist" aria-label="邮件状态">
           <button type="button" class="mail-tab is-active" data-mail-tab="pending" role="tab"
-                  aria-selected="true" aria-controls="mail-list-panel">
+                  aria-selected="true" aria-controls="mail-list-card">
             待发<span class="mail-tab-count" hidden>0</span>
           </button>
           <button type="button" class="mail-tab" data-mail-tab="transit" role="tab"
-                  aria-selected="false" aria-controls="mail-list-panel">
+                  aria-selected="false" aria-controls="mail-list-card">
             在途<span class="mail-tab-count" hidden>0</span>
           </button>
           <button type="button" class="mail-tab" data-mail-tab="delivered" role="tab"
-                  aria-selected="false" aria-controls="mail-list-panel">
+                  aria-selected="false" aria-controls="mail-list-card">
             妥收<span class="mail-tab-count" hidden>0</span>
           </button>
         </div>
@@ -3642,56 +3661,54 @@
           <button type="button" id="btn-mail-export-excel" class="btn-small" title="导出当前状态的邮件为 Excel">导出 Excel</button>
         </div>
       </div>
-      <div class="tool-card-body" id="mail-list-panel" role="tabpanel" aria-label="邮件列表">
-        <div id="mail-table-wrap">
+      <div id="mail-table-wrap">
+        <table class="mail-table data-table">
+          <colgroup>
+            <col style="width:9%;">
+            <col style="width:9%;">
+            <col style="width:15%;">
+            <col style="width:10%;">
+            <col style="width:10%;">
+            <col style="width:24%;">
+            <col style="width:23%;">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>发出日期</th>
+              <th>邮件种类</th>
+              <th>邮件号码</th>
+              <th>寄出地</th>
+              <th>寄达地</th>
+              <th>内容</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+        </table>
+        <div id="mail-tbody-scroll">
           <table class="mail-table data-table">
             <colgroup>
-              <col style="width:106px;">
-              <col style="width:106px;">
-              <col style="width:170px;">
-              <col style="width:130px;">
-              <col style="width:130px;">
-              <col>
-              <col style="width:290px;">
+              <col style="width:9%;">
+              <col style="width:9%;">
+              <col style="width:15%;">
+              <col style="width:10%;">
+              <col style="width:10%;">
+              <col style="width:24%;">
+              <col style="width:23%;">
             </colgroup>
-            <thead>
-              <tr>
-                <th>发出日期</th>
-                <th>邮件种类</th>
-                <th>邮件号码</th>
-                <th>寄出地</th>
-                <th>寄达地</th>
-                <th>内容</th>
-                <th>操作</th>
-              </tr>
-            </thead>
+            <tbody id="mail-tbody"></tbody>
           </table>
-          <div id="mail-tbody-scroll">
-            <table class="mail-table data-table">
-              <colgroup>
-                <col style="width:106px;">
-                <col style="width:106px;">
-                <col style="width:170px;">
-                <col style="width:130px;">
-                <col style="width:130px;">
-                <col>
-                <col style="width:290px;">
-              </colgroup>
-              <tbody id="mail-tbody"></tbody>
-            </table>
-          </div>
         </div>
-        <div id="mail-pager" class="records-pager mail-pager" hidden>
-          <span class="records-pager-meta">
-            <span id="mail-pager-info"></span>
-          </span>
-          <div class="records-pager-actions">
-            <button type="button" id="btn-mail-prev" class="btn-small" title="上一页">← 上一页</button>
-            <button type="button" id="btn-mail-next" class="btn-small" title="下一页">下一页 →</button>
-          </div>
-        </div>
-        <div id="mail-list-empty" class="mail-list-empty" style="display:none;"></div>
       </div>
+      <div id="mail-pager" class="records-pager mail-pager" hidden>
+        <span class="records-pager-meta">
+          <span id="mail-pager-info"></span>
+        </span>
+        <div class="records-pager-actions">
+          <button type="button" id="btn-mail-prev" class="btn-small" title="上一页">← 上一页</button>
+          <button type="button" id="btn-mail-next" class="btn-small" title="下一页">下一页 →</button>
+        </div>
+      </div>
+      <div id="mail-list-empty" class="mail-list-empty" style="display:none;"></div>
     </div>
   </div>
 </div>
@@ -3938,69 +3955,71 @@
   </div>
   </div>
   <div id="wishlist-container">
-    <div class="tool-card">
-      <div class="tool-card-header">
-        <h3>要去信求戳的邮局</h3>
-        <div class="mail-list-toolbar toolbar-row">
-          <span id="wish-count" class="mail-list-count">共 0 条</span>
-          <input type="text" id="f-wish-search" class="form-input" placeholder="搜索邮局 / 地址 / 邮编 / 内容 / 备注" autocomplete="off">
-          <label class="meter-sort-label" for="f-wish-status-filter">状态</label>
-          <select id="f-wish-status-filter" class="form-select" title="按状态筛选">
-            <option value="">全部状态</option>
-            <option value="todo">待寄</option>
-            <option value="sent">已寄</option>
-            <option value="replied">已回</option>
-            <option value="abandoned">放弃</option>
-          </select>
-          <label class="meter-sort-label" for="f-wish-sort">排序</label>
-          <select id="f-wish-sort" class="form-select" title="选择排序要素"></select>
-          <button type="button" id="btn-wish-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
-          <button type="button" id="btn-wish-overdue" class="btn-small" title="只看待寄超过 30 天 / 已寄超过 60 天的愿望">超期 0</button>
-          <button type="button" id="btn-wish-export" class="btn-small" title="把当前筛选或已勾选的愿望导出为地址标签">导出地址标签</button>
-          <button type="button" id="btn-wish-add" class="btn-primary">+ 新增</button>
-        </div>
-      </div>
-      <div class="tool-card-body">
-        <div id="wish-batch-bar" class="wish-batch-bar toolbar-row" hidden>
-          <span id="wish-batch-count" class="wish-batch-count">已选 0 条</span>
-          <button type="button" class="btn-small" data-wish-batch="sent" title="把已选愿望标记为已寄；寄出日期为空时补当天">标记已寄</button>
-          <button type="button" class="btn-small" data-wish-batch="replied" title="把已选愿望标记为已回；收到日期为空时补当天">标记已回</button>
-          <button type="button" class="btn-small" data-wish-batch="abandoned" title="把已选愿望标记为放弃">标记放弃</button>
-          <button type="button" class="btn-small wish-danger" data-wish-batch="delete" title="删除已选愿望（不可恢复）">删除</button>
-          <button type="button" class="btn-small" id="wish-batch-clear">取消选择</button>
-        </div>
-        <div id="wish-table-wrap">
-          <table class="wish-table data-table">
-            <colgroup>
-              <col style="width:36px;">
-              <col style="width:170px;">
-              <col style="width:250px;">
-              <col style="width:80px;">
-              <col style="width:220px;">
-              <col style="width:84px;">
-              <col style="width:100px;">
-              <col style="width:100px;">
-              <col style="width:320px;">
-            </colgroup>
-            <thead>
-              <tr>
-                <th class="wish-check-col"><input type="checkbox" id="wish-check-all" title="全选当前筛选结果"></th>
-                <th>邮局名称</th>
-                <th>地址</th>
-                <th>邮编</th>
-                <th>求戳内容</th>
-                <th>状态</th>
-                <th>寄出日期</th>
-                <th>收到日期</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="wish-tbody"></tbody>
-          </table>
-        </div>
-        <div id="wish-empty" class="mail-list-empty" style="display:none;"></div>
+    <div class="mail-list-toolbar toolbar-row">
+      <span id="wish-count" class="mail-list-count">共 0 条</span>
+      <input type="text" id="f-wish-search" class="form-input" placeholder="搜索邮局 / 地址 / 邮编 / 内容 / 备注" autocomplete="off">
+      <label class="meter-sort-label" for="f-wish-status-filter">状态</label>
+      <select id="f-wish-status-filter" class="form-select" title="按状态筛选">
+        <option value="">全部状态</option>
+        <option value="todo">待寄</option>
+        <option value="sent">已寄</option>
+        <option value="replied">已回</option>
+        <option value="abandoned">放弃</option>
+      </select>
+      <label class="meter-sort-label" for="f-wish-sort">排序</label>
+      <select id="f-wish-sort" class="form-select" title="选择排序要素"></select>
+      <button type="button" id="btn-wish-sort-dir" class="btn-small" title="切换升序 / 降序">↓ 降序</button>
+      <button type="button" id="btn-wish-overdue" class="btn-small" title="只看待寄超过 30 天 / 已寄超过 60 天的愿望">超期 0</button>
+      <button type="button" id="btn-wish-export" class="btn-small" title="把当前筛选或已勾选的愿望导出为地址标签">导出地址标签</button>
+      <button type="button" id="btn-wish-add" class="btn-primary">+ 新增</button>
+    </div>
+    <div id="wish-batch-bar" class="wish-batch-bar toolbar-row" hidden>
+      <span id="wish-batch-count" class="wish-batch-count">已选 0 条</span>
+      <button type="button" class="btn-small" data-wish-batch="sent" title="把已选愿望标记为已寄；寄出日期为空时补当天">标记已寄</button>
+      <button type="button" class="btn-small" data-wish-batch="replied" title="把已选愿望标记为已回；收到日期为空时补当天">标记已回</button>
+      <button type="button" class="btn-small" data-wish-batch="abandoned" title="把已选愿望标记为放弃">标记放弃</button>
+      <button type="button" class="btn-small wish-danger" data-wish-batch="delete" title="删除已选愿望（不可恢复）">删除</button>
+      <button type="button" class="btn-small" id="wish-batch-clear">取消选择</button>
+    </div>
+    <div id="wish-table-wrap">
+      <table class="wish-table data-table">
+        <colgroup>
+          <col style="width:3%;">
+          <col style="width:14%;">
+          <col style="width:16%;">
+          <col style="width:6%;">
+          <col style="width:11%;">
+          <col style="width:11%;">
+          <col style="width:7.5%;">
+          <col style="width:7.5%;">
+          <col style="width:24%;">
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="wish-check-col"><input type="checkbox" id="wish-check-all" title="全选当前筛选结果"></th>
+            <th>邮局名称</th>
+            <th>地址</th>
+            <th>邮编</th>
+            <th>求戳内容</th>
+            <th>状态</th>
+            <th>寄出日期</th>
+            <th>收到日期</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="wish-tbody"></tbody>
+      </table>
+    </div>
+    <div id="wish-pager" class="records-pager" hidden>
+      <span class="records-pager-meta">
+        <span id="wish-pager-info"></span>
+      </span>
+      <div class="records-pager-actions">
+        <button type="button" id="btn-wish-prev" class="btn-small" title="上一页">← 上一页</button>
+        <button type="button" id="btn-wish-next" class="btn-small" title="下一页">下一页 →</button>
       </div>
     </div>
+    <div id="wish-empty" class="mail-list-empty" style="display:none;"></div>
   </div>
 </div>
 
@@ -4550,6 +4569,7 @@ const Dialog = {
 <script src="js/tools.js"></script>
 <script src="js/postal-page.js"></script>
 <script src="js/crawler.js"></script>
+<script src="js/panel-table.js"></script>
 <script src="js/mail-list.js"></script>
 <script src="js/return-list.js"></script>
 <script src="js/wish-list.js"></script>

@@ -971,7 +971,8 @@
     RecordStore.getAll().forEach((rec) => {
       if (!rec) return;
       const d = digits(rec.cancelDate);
-      const dp = dateParts([rec.cancelDate]);
+      const dates = RecordStore.getStampDates(rec);
+      const dp = dateParts(dates);
       const title = rec.postOffice || '(无名称)';
       const loc = locText(rec.province, rec.city, rec.district);
       const stamps = (typeof RecordStore.formatStamps === 'function')
@@ -981,7 +982,7 @@
       const meter = [rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing]
         .filter(Boolean).join(' ');
       const tags = Array.isArray(rec.tags) ? rec.tags.join(' ') : '';
-      const dateText = d ? fmtDigitsDate(d) + ' ' + d : '';
+      const dateText = dates.map(v => fmtDigitsDate(v) + ' ' + v).join(' ');
 
       out.push({
         type: 'record',
@@ -993,7 +994,7 @@
           rec.institutionCode ? `机构号 ${rec.institutionCode}` : '',
           rec.postalCode ? `邮编 ${rec.postalCode}` : '',
           tags ? `标签 ${tags}` : '',
-          d ? fmtDigitsDate(d) : '',
+          d ? RecordStore.dateSummary(rec) : '',
         ].filter(Boolean).join(' · '),
         meta: RECORD_STATUS_LABEL[rec.status || 'open'] || '',
         fields: [
@@ -1341,7 +1342,10 @@
           const stamps = (typeof RecordStore !== 'undefined' && typeof RecordStore.getStamps === 'function')
             ? RecordStore.getStamps(rec)
             : [];
-          if (!stamps.some((s) => !s.number)) return false;
+          if (!stamps.some(s => !s.number && ((!f.year && !f.month) || s.cancelDates.some(d => {
+            const parts = dateParts([d]);
+            return (!f.year || parts.years.includes(f.year)) && (!f.month || parts.ym.some(pair => pair[1] === f.month));
+          })))) return false;
         }
         if (f.hasCoords || f.noCoords) {
           const coords = (typeof RecordStore !== 'undefined' && typeof RecordStore.getCoords === 'function')

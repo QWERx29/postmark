@@ -3,6 +3,7 @@
 mod db;
 mod files;
 mod logs;
+mod open_url;
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -205,18 +206,7 @@ fn startup_background() -> Color {
 /// 仅放行 http/https，避免被当成任意程序启动器。
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("仅支持打开 http/https 外部链接".to_owned());
-    }
-    // Windows 下 explorer 会把 http(s) URL 转交默认浏览器；CreateProcess 不经 cmd 解析，
-    // URL 里的 & 等字符不会被 shell 截断，也无需处理 cmd start 的引号规则。
-    std::process::Command::new("explorer")
-        .arg(trimmed)
-        .spawn()
-        .map_err(|e| format!("无法调用系统默认浏览器：{e}"))?;
-    Ok(())
+    open_url::open_external_url(&url)
 }
 
 fn main() -> Result<()> {

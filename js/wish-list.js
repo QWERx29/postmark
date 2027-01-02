@@ -41,6 +41,13 @@
   /** 批量操作勾选的愿望 id（跨筛选保留，删除 / 批量改状态后清空） */
   let selected = new Set();
 
+  /** 每页展示的愿望条数 */
+  const WISH_PAGE_SIZE = 20;
+  /** 当前页码（1 起）；搜索 / 筛选 / 排序变化时回到第 1 页 */
+  let pageNo = 1;
+  let fitRaf = 0;
+  let fitObserver = null;
+
   /** 排序要素与方向（默认：录入时间新的在前） */
   let sortKey = 'createdAt';
   let sortDir = 'desc';
@@ -73,7 +80,12 @@
       batchBar: $('wish-batch-bar'),
       batchCount: $('wish-batch-count'),
       tbody: $('wish-tbody'),
+      tableWrap: $('wish-table-wrap'),
       empty: $('wish-empty'),
+      pager: $('wish-pager'),
+      pagerInfo: $('wish-pager-info'),
+      pagerPrev: $('btn-wish-prev'),
+      pagerNext: $('btn-wish-next'),
       overlay: $('wish-form-overlay'),
       form: $('wish-form'),
       formTitle: $('wish-form-title'),
@@ -550,6 +562,42 @@
     if (els.batchCount) els.batchCount.textContent = `已选 ${n} 条`;
   }
 
+  function fitRows() {
+    if (!els || !els.tableWrap || !els.tbody) return;
+    if (typeof PanelTable === 'undefined') return;
+    PanelTable.fitRows(els.tableWrap, els.tbody, { pageSize: WISH_PAGE_SIZE });
+  }
+
+  function scheduleFitRows() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      fitRows();
+    });
+  }
+
+  function bindRowFit() {
+    window.addEventListener('resize', scheduleFitRows);
+    if (typeof ResizeObserver !== 'undefined' && els.tableWrap && !fitObserver) {
+      fitObserver = new ResizeObserver(scheduleFitRows);
+      fitObserver.observe(els.tableWrap);
+    }
+  }
+
+  function renderPager(page, totalPages, total) {
+    if (!els || !els.pager) return;
+    if (!total) {
+      els.pager.hidden = true;
+      return;
+    }
+    els.pager.hidden = false;
+    if (els.pagerInfo) {
+      els.pagerInfo.textContent = `第 ${page} / ${totalPages} 页 · 共 ${total} 条`;
+    }
+    if (els.pagerPrev) els.pagerPrev.disabled = page <= 1;
+    if (els.pagerNext) els.pagerNext.disabled = page >= totalPages;
+  }
+
   function render() {
     if (!els) cacheEls();
     if (!els.page) return;
@@ -588,16 +636,26 @@
 
     if (list.length === 0) {
       els.tbody.innerHTML = '';
+      if (els.tableWrap) els.tableWrap.hidden = true;
       els.empty.style.display = '';
       els.empty.textContent = total === 0
         ? '暂无愿望清单记录，点「+ 新增」记录要去信求戳的邮局。'
         : (overdueOnly ? '当前没有超期的愿望' : '没有匹配的记录');
+      renderPager(1, 1, 0);
       updateBatchBar();
+      scheduleFitRows();
       return;
     }
+    if (els.tableWrap) els.tableWrap.hidden = false;
     els.empty.style.display = 'none';
 
-    els.tbody.innerHTML = list.map(r => `
+    const totalPages = Math.max(1, Math.ceil(list.length / WISH_PAGE_SIZE));
+    if (pageNo > totalPages) pageNo = totalPages;
+    if (pageNo < 1) pageNo = 1;
+    const start = (pageNo - 1) * WISH_PAGE_SIZE;
+    const pageRows = list.slice(start, start + WISH_PAGE_SIZE);
+
+    els.tbody.innerHTML = pageRows.map(r => `
       <tr${selected.has(r.id) ? ' class="is-selected"' : ''}>
         <td class="wish-check-col"><input type="checkbox" class="wish-row-check" data-id="${escAttr(r.id)}"${selected.has(r.id) ? ' checked' : ''} title="勾选后可批量改状态 / 删除 / 导出"></td>
         <td class="wish-name-cell">
@@ -617,7 +675,9 @@
       </tr>`).join('');
 
     bindRowEvents();
+    renderPager(pageNo, totalPages, list.length);
     updateBatchBar();
+    scheduleFitRows();
   }
 
   /** 行内操作：编辑 / 状态流转 / 邮件 / 日戳 / 删除 */
@@ -655,9 +715,10 @@
         const tr = box.closest('tr');
         if (tr) tr.classList.toggle('is-selected', box.checked);
         if (els.checkAll) {
-          const boxes = Array.from(els.tbody.querySelectorAll('.wish-row-check'));
-          els.checkAll.checked = boxes.length > 0 && boxes.every(b => b.checked);
-          els.checkAll.indeterminate = boxes.some(b => b.checked) && !els.checkAll.checked;
+          const list = currentList();
+          const chosen = list.filter(r => selected.has(r.id)).length;
+          els.checkAll.checked = list.length > 0 && chosen === list.length;
+          els.checkAll.indeterminate = chosen > 0 && chosen < list.length;
         }
         updateBatchBar();
       });
@@ -1078,6 +1139,7 @@
   function init() {
     cacheEls();
     if (!els.page) return;
+    bindRowFit();
 
     if (typeof Markdown !== 'undefined') Markdown.preview(els.fNotes);
 
@@ -1105,27 +1167,48 @@
 
     els.search.addEventListener('input', () => {
       searchTerm = els.search.value;
+      pageNo = 1;
       render();
     });
     els.statusFilter.addEventListener('change', () => {
       statusFilter = els.statusFilter.value;
+      pageNo = 1;
       render();
     });
     els.sortSel.addEventListener('change', () => {
       sortKey = els.sortSel.value;
       saveSortPref();
+      pageNo = 1;
       render();
     });
     els.sortDirBtn.addEventListener('click', () => {
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
       saveSortPref();
       renderSortUI();
+      pageNo = 1;
       render();
     });
 
     if (els.overdueBtn) {
       els.overdueBtn.addEventListener('click', () => {
         overdueOnly = !overdueOnly;
+        pageNo = 1;
+        render();
+      });
+    }
+
+    if (els.pagerPrev) {
+      els.pagerPrev.addEventListener('click', () => {
+        if (pageNo <= 1) return;
+        pageNo--;
+        render();
+      });
+    }
+    if (els.pagerNext) {
+      els.pagerNext.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(currentList().length / WISH_PAGE_SIZE));
+        if (pageNo >= totalPages) return;
+        pageNo++;
         render();
       });
     }

@@ -12,7 +12,7 @@
  * 检查项
  * ------
  *   重复机构号 / 机构号待补 / 机构号前缀≠邮编 / 邮编格式 / 盖销日期
- *   同网点戳号材质冲突 / 机戳字段不全 / 照片文件缺失 / 未引用图片
+ *   同网点重复盖销 / 机戳字段不全 / 照片文件缺失 / 未引用图片
  *   愿望关联悬空 / 回收站超期 / 名称未匹配参考库
  *
  * 结果会缓存，数据有改动（任一 store onChange）后下次打开才重算，
@@ -90,24 +90,6 @@
 
   function safe(fn, fallback) {
     try { return fn(); } catch (e) { return fallback; }
-  }
-
-  /** 盖销日期：规范写法是 YYYYMMDDHH，也认 YYYY.MM.DD.HH / YYYY-MM-DD 等旧格式 */
-  function parseCancelDate(value) {
-    const s = norm(value);
-    if (!s) return null;
-    let m = s.match(/^(\d{4})(\d{2})(\d{2})(\d{2})$/);
-    if (!m) m = s.match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[.\- T](\d{1,2}))?$/);
-    if (!m) return null;
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const d = Number(m[3]);
-    const h = m[4] == null ? 8 : Number(m[4]);
-    if (!(y >= 1000 && y <= 9999)) return null;
-    if (!(mo >= 1 && mo <= 12)) return null;
-    if (!(d >= 1 && d <= 31)) return null;
-    if (!(h >= 0 && h <= 23)) return null;
-    return { y, mo, d, h };
   }
 
   // ============================================================
@@ -271,10 +253,12 @@
   function checkBadDate(ctx) {
     const items = [];
     ctx.records.forEach((r) => {
-      const raw = norm(r.cancelDate);
-      if (!raw || parseCancelDate(raw)) return;
-      items.push(makeItem(r, r.postOffice || '(无名称)',
-        `盖销日期「${raw}」无法识别`, 'record'));
+      const stamps = RecordStore.getStamps(r);
+      if (!stamps.length) stamps.push({ cancelDates: [r.cancelDate] });
+      for (const s of stamps) for (const d of s.cancelDates) {
+        if (norm(d) && !RecordStore.importDate(d)) items.push(makeItem(r, r.postOffice || '(无名称)',
+          RecordStore.formatStamp(s) + ' 的盖销日期「' + d + '」无法识别', 'record'));
+      }
     });
     return { items, note: '' };
   }
@@ -283,48 +267,30 @@
   function checkNoDate(ctx) {
     const items = [];
     ctx.records.forEach((r) => {
-      if (norm(r.cancelDate)) return;
-      items.push(makeItem(r, r.postOffice || '(无名称)', '盖销日期为空', 'record'));
+      const stamps = RecordStore.getStamps(r);
+      if (!stamps.length) stamps.push({ cancelDates: [r.cancelDate] });
+      for (const s of stamps) if (!s.cancelDates.length || s.cancelDates.some(d => !norm(d))) {
+        items.push(makeItem(r, r.postOffice || '(无名称)', RecordStore.formatStamp(s) + ' 盖销日期为空', 'record'));
+      }
     });
     return { items, note: '' };
   }
 
-  /** 同网点同戳号，材质却写得不一样 */
+  /** 同号异材质属于不同日戳。只提示同一把戳的重复盖销，保留原记录。 */
   function checkStampConflict(ctx) {
     const items = [];
-    const map = new Map();
-    ctx.records.forEach((r) => {
-      const name = stripStatusSuffix(r.postOffice);
-      if (!name) return;
-      const office = [r.province, r.city, r.district, name].map(v => norm(v)).join('|');
-      const stamps = [];
-      if (Array.isArray(r.stamps) && r.stamps.length > 0) {
-        r.stamps.forEach((s) => {
-          const number = norm(s && s.number);
-          if (number) stamps.push({ number, material: norm(s && s.material) });
-        });
-      } else {
-        (Array.isArray(r.stampNumbers) ? r.stampNumbers : []).forEach((n) => {
-          const number = norm(n);
-          if (number) stamps.push({ number, material: norm(r.material) });
-        });
+    const seen = new Set();
+    for (const r of ctx.records) {
+      if (!r.postOffice) continue;
+      const office = Profile.officeKey(r.province, r.city, r.district, r.postOffice);
+      for (const s of RecordStore.getStamps(r)) for (const date of s.cancelDates) {
+        if (!RecordStore.importDate(date)) continue;
+        const key = JSON.stringify([office, s.number, s.material, date]);
+        if (seen.has(key)) items.push(makeItem(r, r.postOffice,
+          RecordStore.formatStamp(s) + ' · ' + RecordStore.displayStampDate(date) + ' 已在其他记录出现', 'record'));
+        seen.add(key);
       }
-      stamps.forEach((s) => {
-        const key = `${office}#${s.number}`;
-        if (!map.has(key)) map.set(key, { number: s.number, materials: new Map(), records: [] });
-        const entry = map.get(key);
-        entry.records.push(r);
-        if (s.material) entry.materials.set(s.material, (entry.materials.get(s.material) || 0) + 1);
-      });
-    });
-    map.forEach((entry) => {
-      if (entry.materials.size < 2) return;
-      const desc = Array.from(entry.materials.keys()).join(' / ');
-      entry.records.forEach((r) => {
-        items.push(makeItem(r, r.postOffice || '(无名称)',
-          `戳号 ${entry.number} 的材质不一致：${desc}`, 'record'));
-      });
-    });
+    }
     return { items, note: '' };
   }
 
@@ -459,8 +425,8 @@
     { key: 'prefixMismatch', label: '机构号前缀 ≠ 邮编', hint: '机构号前 6 位一般就是邮编，两边对不上时多半有一条错。', run: checkPrefixMismatch },
     { key: 'badPostal', label: '邮编格式异常', hint: '邮编应为 6 位数字。', run: checkBadPostal },
     { key: 'badDate', label: '盖销日期无法识别', hint: '日期应为 YYYYMMDDHH 或 YYYY.MM.DD 等可识别写法。', run: checkBadDate },
-    { key: 'noDate', label: '缺盖销日期', hint: '这些记录没有填盖销日期。', run: checkNoDate },
-    { key: 'stampConflict', label: '戳号材质冲突', hint: '同一网点同一戳号在不同记录里材质不同。', run: checkStampConflict },
+    { key: 'noDate', label: '缺盖销日期', hint: '这些日戳尚未填写盖销日期。', run: checkNoDate },
+    { key: 'stampConflict', label: '重复盖销', hint: '同一网点、戳号、材质和盖销日期在多条记录中出现，统计只计一次。', run: checkStampConflict },
     { key: 'meterIncomplete', label: '机戳字段不全', hint: '勾了「有邮资机」但型号 / 编号为空（Neopost、湘邮科技、制签机、YFM118 没有编号，不查编号）。', run: checkMeterIncomplete },
     { key: 'photoMissing', label: '照片文件缺失', hint: '记录引用的图片在图片目录里找不到。', run: checkPhotoMissing },
     { key: 'orphanImages', label: '未引用图片', hint: '磁盘上存在、但没有记录引用的图片。', run: checkOrphanImages },

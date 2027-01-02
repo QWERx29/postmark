@@ -31,6 +31,8 @@
   /** 当前页码（1 起）；切换标签 / 搜索 / 只看超期变化时回到第 1 页 */
   let pageNo = 1;
 
+  let fitRaf = 0;
+  let fitObserver = null;
   let els = null;
 
   function cacheEls() {
@@ -41,6 +43,8 @@
       search: $('mail-list-search'),
       addBtn: $('btn-mail-add'),
       tbody: $('mail-tbody'),
+      tableWrap: $('mail-table-wrap'),
+      tbodyScroll: $('mail-tbody-scroll'),
       empty: $('mail-list-empty'),
       pager: $('mail-pager'),
       pagerInfo: $('mail-pager-info'),
@@ -218,6 +222,31 @@
     });
   }
 
+  function fitRows() {
+    if (!els || !els.tableWrap || !els.tbody) return;
+    if (typeof PanelTable === 'undefined') return;
+    PanelTable.fitRows(els.tableWrap, els.tbody, {
+      scroll: els.tbodyScroll,
+      pageSize: MAIL_PAGE_SIZE,
+    });
+  }
+
+  function scheduleFitRows() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      fitRows();
+    });
+  }
+
+  function bindRowFit() {
+    window.addEventListener('resize', scheduleFitRows);
+    if (typeof ResizeObserver !== 'undefined' && els.tableWrap && !fitObserver) {
+      fitObserver = new ResizeObserver(scheduleFitRows);
+      fitObserver.observe(els.tableWrap);
+    }
+  }
+
   function render() {
     if (!els) cacheEls();
     // 每次进入 / 刷新列表前先清理过期妥收邮件（幂等，没有可清理项时不通知）
@@ -256,13 +285,16 @@
 
     if (list.length === 0) {
       els.tbody.innerHTML = '';
+      if (els.tableWrap) els.tableWrap.hidden = true;
       els.empty.style.display = '';
       els.empty.textContent = total === 0
         ? `暂无${MailStore.STATUS_LABEL[currentStatus]}邮件`
         : (overdueOnly ? '当前没有超期邮件' : '没有匹配的记录');
       renderPager(1, 1, 0);
+      scheduleFitRows();
       return;
     }
+    if (els.tableWrap) els.tableWrap.hidden = false;
     els.empty.style.display = 'none';
 
     const totalPages = Math.max(1, Math.ceil(list.length / MAIL_PAGE_SIZE));
@@ -279,20 +311,19 @@
         : '';
       return `
       <tr${days > 0 ? ' class="is-overdue"' : ''}>
-        <td style="width:110px;">${esc(r.sendDate) || '-'}</td>
-        <td style="width:110px;">${esc(r.mailType) || '-'}</td>
-        <td style="width:170px;" class="mail-no-cell">${esc(r.mailNo) || '-'}${days > 0 ? `<span class="mail-overdue-badge" title="已超过 ${OVERDUE_DAYS[r.status]} 天">超期 ${days} 天</span>` : ''}</td>
-        <td style="width:130px;">${esc(r.fromPlace) || '-'}</td>
-        <td style="width:130px;">${esc(r.toPlace) || '-'}</td>
+        <td>${esc(r.sendDate) || '-'}</td>
+        <td>${esc(r.mailType) || '-'}</td>
+        <td class="mail-no-cell">${esc(r.mailNo) || '-'}${days > 0 ? `<span class="mail-overdue-badge" title="已超过 ${OVERDUE_DAYS[r.status]} 天">超期 ${days} 天</span>` : ''}</td>
+        <td>${esc(r.fromPlace) || '-'}</td>
+        <td>${esc(r.toPlace) || '-'}</td>
         <td class="mail-content-cell" title="${escAttr(r.content)}">${wishChip}${esc(r.content) || (wishChip ? '' : '-')}</td>
-        <td style="width:290px;" class="mail-actions">${rowActions(r)}</td>
+        <td class="mail-actions">${rowActions(r)}</td>
       </tr>`;
     }).join('');
 
     bindRowEvents();
     renderPager(pageNo, totalPages, list.length);
-    const scrollEl = $('mail-tbody-scroll');
-    if (scrollEl) scrollEl.scrollTop = 0;
+    scheduleFitRows();
   }
 
   /** 底部分页信息与上一页 / 下一页按钮 */
@@ -647,6 +678,7 @@
   function init() {
     cacheEls();
     if (!els.card) return;
+    bindRowFit();
 
     if (typeof CalendarPopup !== 'undefined' && CalendarPopup && CalendarPopup.create) {
       cal = CalendarPopup.create({

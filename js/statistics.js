@@ -377,32 +377,6 @@ const StatisticsPage = (function () {
       // 假邮局虽然营业但不在参考库，不能进分子。
       if (r.status === 'open' && province !== '未填写') openRecords++;
 
-      // 材质与戳号绑定：按「把」统计，一把日戳一个材质
-      const stampDetails = getRecordStampsDetailed(r);
-      if (stampDetails.length) {
-        const seenStamp = new Set();
-        stampDetails.forEach((s) => {
-          const label = clean(s.number) || '无戳号';
-          if (!seenStamp.has(label)) {
-            seenStamp.add(label);
-            stampCount.set(label, (stampCount.get(label) || 0) + 1);
-          }
-          const material = clean(s.material) || '未填写';
-          materialCount.set(material, (materialCount.get(material) || 0) + 1);
-        });
-      } else {
-        materialCount.set('未填写', (materialCount.get('未填写') || 0) + 1);
-        stampCount.set('无戳号', (stampCount.get('无戳号') || 0) + 1);
-      }
-
-      const dt = parseDate(r.cancelDate);
-      if (dt) {
-        datedRecords++;
-        hourCount[dt.h]++;
-        dayCount.set(dt.dateKey, (dayCount.get(dt.dateKey) || 0) + 1);
-        monthRecordCount.set(dt.monthKey, (monthRecordCount.get(dt.monthKey) || 0) + 1);
-      }
-
       const photos = Array.isArray(r.photos) ? r.photos.filter(Boolean) : [];
       photoTotal += photos.length;
       if (photos.length) photoRecords++;
@@ -422,6 +396,22 @@ const StatisticsPage = (function () {
       scenicTotal += scenic.length;
       if (scenic.length) scenicRecords++;
     });
+
+    // 新增按首次盖销归月；日历和小时分布展示实际盖销次数。
+    const inventory = RecordStore.stampInventory(records);
+    for (const stamp of inventory) {
+      const label = stamp.number || '无戳号', material = stamp.material || '未填写';
+      stampCount.set(label, (stampCount.get(label) || 0) + 1);
+      materialCount.set(material, (materialCount.get(material) || 0) + 1);
+      for (const value of stamp.cancelDates) {
+        const dt = parseDate(value);
+        if (!dt) continue;
+        datedRecords++;
+        if (value.length === 10) hourCount[dt.h]++;
+        dayCount.set(dt.dateKey, (dayCount.get(dt.dateKey) || 0) + 1);
+        if (value === stamp.first) monthRecordCount.set(dt.monthKey, (monthRecordCount.get(dt.monthKey) || 0) + 1);
+      }
+    }
 
     meters.forEach((m) => {
       if (!m || typeof m !== 'object') return;
@@ -473,7 +463,7 @@ const StatisticsPage = (function () {
       meterProvinces, meterModelCount,
       mailStatusCount, returnCountries, returnStageCount,
       photoTotal, photoRecords, photoUnlabeled, scenicTotal, scenicRecords,
-      datedRecords,
+      datedRecords, inventory,
       monthAddedRecords, monthAddedMeters,
       collectedOpen: openRecords, totalPostal, coveragePct,
     };
@@ -527,7 +517,7 @@ const StatisticsPage = (function () {
     }
     setText(textId, goal > 0
       ? `${fmtNum(value)} / ${fmtNum(goal)} · ${pct}%`
-      : `${fmtNum(value)} 条 · 未设置目标`);
+      : `${fmtNum(value)} 把 · 未设置目标`);
   }
 
   function renderGoals(data) {
@@ -543,7 +533,7 @@ const StatisticsPage = (function () {
 
     setGoalProgress('stat-goal-annual-bar', 'stat-goal-annual-text', yearRecordCount(data), goals.annual);
     setGoalProgress('stat-goal-monthly-bar', 'stat-goal-monthly-text', currentMonthRecordCount(data), goals.monthly);
-    setText('stat-goal-note', '按盖销日期统计 · 目标只保存在本机');
+    setText('stat-goal-note', '按首次盖销统计新增日戳把数 · 目标只保存在本机');
   }
 
   // 分页 → 图表 key（「导出 PNG」按当前分页逐张取）
@@ -594,7 +584,7 @@ const StatisticsPage = (function () {
   function renderKpi(data) {
     setText('stat-kpi-records', fmtNum(data.records.length));
     setText('stat-kpi-records-sub',
-      `本月盖销 +${fmtNum(data.monthAddedRecords)} · 有日期 ${fmtNum(data.datedRecords)} 条`);
+      `共 ${fmtNum(data.inventory.length)} 把 · 本月新增 ${fmtNum(data.monthAddedRecords)} 把 · 日期待补 ${data.inventory.filter(s => !s.first).length} 把`);
 
     setText('stat-kpi-provinces', fmtNum(data.provinceSet.size));
     setText('stat-kpi-coverage-sub',
@@ -736,7 +726,7 @@ const StatisticsPage = (function () {
     }
 
     const range = buildMonthRange(keys, 36);
-    setText('stat-trend-note', `按盖销 / 打印月份 · ${range.length} 个月`);
+    setText('stat-trend-note', `按首次盖销 / 打印月份 · ${range.length} 个月`);
 
     const labels = range.map(k => k.slice(2).replace('-', '/'));
     const recordSeries = range.map(k => data.monthRecordCount.get(k) || 0);
@@ -744,7 +734,7 @@ const StatisticsPage = (function () {
     const monthlyGoal = Number(goals.monthly) || 0;
 
     const recordLine = {
-      name: '日戳',
+      name: '新增日戳',
       type: 'line',
       smooth: true,
       symbol: 'circle',
@@ -774,7 +764,7 @@ const StatisticsPage = (function () {
     setChart('trend', {
       tooltip: { trigger: 'axis', renderMode: 'richText', confine: true },
       legend: {
-        data: ['日戳', '邮资机戳'],
+        data: ['新增日戳', '邮资机戳'],
         right: 4,
         top: 0,
         itemWidth: 12,
@@ -839,7 +829,20 @@ const StatisticsPage = (function () {
       select.value = String(year);
     }
 
-    setText('stat-calendar-note', `按盖销日期 · ${fmtNum(data.datedRecords)} 条`);
+    const active = new Set(), prior = new Set();
+    let stamps = 0, added = 0;
+    for (const item of data.inventory) {
+      if (!item.first) continue;
+      const named = item.r.province && item.r.postOffice;
+      if (named && Number(item.first.slice(0,4)) < year) prior.add(item.office);
+      if (!item.cancelDates.some(d => d.startsWith(String(year)))) continue;
+      stamps++;
+      if (named) active.add(item.office);
+      if (item.first.startsWith(String(year))) added++;
+    }
+    const revisited = [...active].filter(key => prior.has(key)).length;
+    setText('stat-calendar-note', '日戳 ' + fmtNum(stamps) + ' 把（新增 ' + fmtNum(added)
+      + '） · 网点 ' + fmtNum(active.size) + ' 个（新增 ' + fmtNum(active.size - revisited) + '，重访 ' + fmtNum(revisited) + '）');
 
     const points = [];
     data.dayCount.forEach((count, key) => {
@@ -859,7 +862,7 @@ const StatisticsPage = (function () {
         trigger: 'item',
         renderMode: 'richText',
         confine: true,
-        formatter: (p) => `${p.value[0]} 采集 ${p.value[1]} 条`,
+        formatter: (p) => `${p.value[0]} 盖销 ${p.value[1]} 次`,
       },
       visualMap: {
         min: 0,
@@ -1148,10 +1151,11 @@ const StatisticsPage = (function () {
   // 采集时段分布（柱状图）
   // ============================================================
   function renderHour(data) {
-    setText('stat-hour-note', `按盖销小时 · ${fmtNum(data.datedRecords)} 条`);
+    const timed = data.hourCount.reduce((n,v) => n+v, 0);
+    setText('stat-hour-note', '有小时 ' + fmtNum(timed) + ' 次 · 无小时 ' + fmtNum(data.datedRecords - timed) + ' 次');
 
-    if (!data.datedRecords) {
-      setChart('hour', emptyOption('暂无带盖销日期的记录'));
+    if (!timed) {
+      setChart('hour', emptyOption('暂无注明盖销小时的日戳'));
       return;
     }
 
@@ -1163,7 +1167,7 @@ const StatisticsPage = (function () {
         formatter: (params) => {
           const p = params && params[0];
           if (!p) return '';
-          return `${String(p.axisValue).padStart(2, '0')}:00 采集 ${p.value} 条`;
+          return `${String(p.axisValue).padStart(2, '0')}:00 盖销 ${p.value} 次`;
         },
       },
       grid: { left: 38, right: 16, top: 16, bottom: 26 },
@@ -1613,7 +1617,7 @@ const StatisticsPage = (function () {
       },
       series: [
         {
-          name: '日戳',
+          name: '新增日戳',
           type: 'line',
           smooth: true,
           showSymbol: range.length <= 24,
@@ -1839,14 +1843,20 @@ const StatisticsPage = (function () {
       return monthMap.get(key);
     }
 
+    for (const stamp of RecordStore.stampInventory(provinceRecords)) {
+      const first = parseDate(stamp.first);
+      if (first) ensureMonth(first.monthKey).records++;
+    }
+
     provinceRecords.forEach((r) => {
       const districtName = recordAreaName(r, isMunicipality);
       const regionName = recordRegionName(r, isMunicipality);
       const district = ensureDistrict(districtName);
       const photos = Array.isArray(r.photos) ? r.photos.filter(Boolean) : [];
       const stamps = getRecordStamps(r);
-      const date = dateOnly(r.cancelDate);
-      const officeKey = clean(r.institutionCode) || clean(r.postOffice) || '未填写';
+      const dates = RecordStore.getStampDates(r);
+      const date = dateOnly(dates.at(-1));
+      const officeKey = Profile.officeKey(r.province, r.city, r.district, r.postOffice);
       const status = recordStatusKey(r);
 
       district.records++;
@@ -1871,14 +1881,15 @@ const StatisticsPage = (function () {
         item.records++;
         item.offices.add(officeKey);
         item.districts.add(districtName);
-        if (date && date > item.latest) item.latest = date;
+        const latest = getRecordStampsDetailed(r).filter(s => (s.number || '无戳号') === key)
+          .flatMap(s => s.cancelDates).map(dateOnly).sort().at(-1);
+        if (latest && latest > item.latest) item.latest = latest;
       });
 
-      const dt = parseDate(r.cancelDate);
-      if (dt) {
-        const month = ensureMonth(dt.monthKey);
-        month.records++;
-        month.photos += photos.length;
+      const months = new Set(dates.map(d => parseDate(d)?.monthKey).filter(Boolean));
+      for (const key of months) {
+        const month = ensureMonth(key);
+        if (months.size === 1) month.photos += photos.length;
         month.offices.add(officeKey);
       }
 

@@ -1111,6 +1111,37 @@ function _resolveDistrictGeoName(cityName, recordName, geoNameSet) {
   return hit;
 }
 
+/**
+ * Profile 覆盖率条目 → 地图着色字段。
+ * 只把「可收集网点」（参考库里未撤销的网点）当分母；
+ * 分子用与 achievement 点亮地图一致的 coveredCollectable。
+ */
+function _coverageMapFields(item) {
+  const collectable = item ? Math.max(0, Number(item.collectable) || 0) : 0;
+  const rawCovered = item
+    ? Number(item.coveredCollectable != null ? item.coveredCollectable : item.covered) || 0
+    : 0;
+  const covered = Math.max(0, Math.min(collectable, rawCovered));
+  const hasCoverage = collectable > 0;
+  return {
+    covered,
+    collectable,
+    hasCoverage,
+    value: hasCoverage ? Math.min(100, covered / collectable * 100) : 0
+  };
+}
+
+/** 与 Profile 的覆盖率 Map 键保持同一口径 */
+function _coverageRegionKey(province, city, district) {
+  if (typeof Profile !== 'undefined' && typeof Profile.coverageKey === 'function') {
+    return Profile.coverageKey(province, city, district);
+  }
+  return [province, city, district]
+    .map(v => String(v == null ? '' : v).trim())
+    .filter(Boolean)
+    .join('\u0001');
+}
+
 // ============================================================
 // 5. 邮政编码提示数据库
 // ============================================================
@@ -1587,7 +1618,7 @@ function _revokedOfficeKeys() {
  * @param {{strict: Set<string>, loose: Set<string>}} keys
  * @returns {Object<string, number>}
  */
-function _countRevokedRecords(keys) {
+function _countRevokedRecords(keys, groupFn) {
   const counts = Object.create(null);
   const all = (typeof RecordStore !== 'undefined' && typeof RecordStore.getAll === 'function')
     ? RecordStore.getAll()
@@ -1601,7 +1632,59 @@ function _countRevokedRecords(keys) {
     const code = String(r.postalCode == null ? '' : r.postalCode).trim();
     const hit = keys.strict.has([province, district, name, code].join('|'))
       || keys.loose.has([province, district, name].join('|'));
-    if (hit) counts[province] = (counts[province] || 0) + 1;
+    if (!hit) continue;
+    const key = groupFn ? groupFn(r) : province;
+    if (key == null || key === '') continue;
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * 排名表需要某一级行政区的参考库总数时，取当前库里的 POST 行。
+ * 不带历史归档，也不把 SPB（邮管局）网点算进邮政官网分母。
+ * 参考库不可用时返回 null，让上层显示「—」而不是 0。
+ */
+function _rankingPostRows(provinceName, cityName) {
+  if (typeof PODatabase === 'undefined' || typeof PODatabase.search !== 'function') return null;
+  try {
+    const query = {
+      includeHistory: false,
+      source: 'post',
+      limit: Infinity,
+      province: provinceName,
+    };
+    if (cityName) query.city = cityName;
+    const rows = PODatabase.search(query);
+    return Array.isArray(rows) ? rows : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 排名表排序。
+ * - count：先按已收集数量降序，数量相同时再按完成率；
+ * - rate：先按完成率降序（没有参考库分母的条目排在后面），相同时按数量。
+ */
+function _compareRankingRows(a, b, sortBy = 'rate') {
+  const ac = Number(a.collected) || 0;
+  const bc = Number(b.collected) || 0;
+  if (sortBy === 'count' && bc !== ac) return bc - ac;
+  const ar = a.hasTotal && typeof a.rate === 'number' ? a.rate : -1;
+  const br = b.hasTotal && typeof b.rate === 'number' ? b.rate : -1;
+  if (br !== ar) return br - ar;
+  if (bc !== ac) return bc - ac;
+  return String(a.name).localeCompare(String(b.name), 'zh');
+}
+
+/** 参考库行的区县名 → 当前 GeoJSON 的区县名计数。 */
+function _rankingGeoDistrictCounts(cityName, geoNameSet, rawCounts) {
+  const counts = Object.create(null);
+  for (const rawName of Object.keys(rawCounts || {})) {
+    const target = _resolveDistrictGeoName(cityName, rawName, geoNameSet);
+    if (!target) continue;
+    counts[target] = (counts[target] || 0) + (Number(rawCounts[rawName]) || 0);
   }
   return counts;
 }
@@ -1699,22 +1782,37 @@ const PostmarkData = {
     });
   },
 
-  /** 获取地图着色数据 (value = 已收集数量) */
-  getMapData(level = 'province', parentAdcode = null) {
+  /**
+   * 获取地图着色数据。
+   * 默认 mode='count'，value = 已收集数量；
+   * mode='coverage' 时由 options.coverage（Profile.build().coverage）提供网点
+   * 覆盖比例，value = 覆盖百分比（0~100），并附带 covered / collectable /
+   * hasCoverage 供图例与提示使用。
+   */
+  getMapData(level = 'province', parentAdcode = null, options = {}) {
     const hasRecs = _hasRecords();
     const provStats = hasRecs ? RecordStore.getProvinceStats() : {};
+    const mode = options && options.mode === 'coverage' ? 'coverage' : 'count';
+    const coverage = mode === 'coverage' && options.coverage ? options.coverage : null;
 
     if (level === 'province') {
       return PROVINCE_DATA.map(p => {
         const collected = hasRecs
           ? (provStats[p.name] ? provStats[p.name].collected : 0)
           : 0;
-        return {
+        const item = {
           name: p.name,
           value: collected,
           collected,
           adcode: p.adcode
         };
+        if (mode === 'coverage') {
+          const cov = _coverageMapFields(
+            coverage && coverage.provinces ? coverage.provinces.get(p.name) : null
+          );
+          Object.assign(item, cov);
+        }
+        return item;
       });
     }
 
@@ -1742,12 +1840,19 @@ const PostmarkData = {
         const collected = hasRecs
           ? (stats[c.name] ? stats[c.name].collected : 0)
           : 0;
-        return {
+        const item = {
           name: c.name,
           value: collected,
           collected,
           adcode: c.adcode
         };
+        if (mode === 'coverage') {
+          const regions = coverage && coverage.cities;
+          const key = _coverageRegionKey(prov.name, c.name);
+          const cov = _coverageMapFields(regions ? regions.get(key) : null);
+          Object.assign(item, cov);
+        }
+        return item;
       });
     }
     return [];
@@ -1762,9 +1867,10 @@ const PostmarkData = {
    * @param {number|string} provinceAdcode
    * @param {number|string} cityAdcode
    * @param {Array<{name: string, adcode: number|string}>} features
+   * @param {object} [options] mode='coverage' 时传 { mode: 'coverage', coverage }
    * @returns {{data: Array<{name: string, value: number, collected: number, adcode: number|string}>, unmatched: number}}
    */
-  getCityDistrictMapData(provinceAdcode, cityAdcode, features) {
+  getCityDistrictMapData(provinceAdcode, cityAdcode, features, options = {}) {
     const prov = this.getProvince(Number(provinceAdcode));
     const city = prov
       ? prov.cities.find(c => Number(c.adcode) === Number(cityAdcode))
@@ -1773,6 +1879,8 @@ const PostmarkData = {
     if (!prov || !city || list.length === 0) {
       return { data: [], unmatched: 0 };
     }
+    const mode = options && options.mode === 'coverage' ? 'coverage' : 'count';
+    const coverage = mode === 'coverage' && options.coverage ? options.coverage : null;
 
     const stats = _hasRecords()
       ? RecordStore.getDistrictStats(prov.name, city.name)
@@ -1791,45 +1899,253 @@ const PostmarkData = {
       collected.set(geoName, collected.get(geoName) + n);
     });
 
+    // 覆盖率按参考库里的区县行聚合；参考库使用旧名/新名时同样通过
+    // _resolveDistrictGeoName 归到 GeoJSON 的 feature 上。
+    const coverageByGeo = new Map(list.map(f => [f.name, { covered: 0, collectable: 0 }]));
+    if (mode === 'coverage' && coverage && coverage.counties) {
+      const prefix = _coverageRegionKey(prov.name, city.name) + '\u0001';
+      coverage.counties.forEach((entry, key) => {
+        const text = String(key);
+        if (!text.startsWith(prefix)) return;
+        const districtName = text.slice(prefix.length);
+        const geoName = _resolveDistrictGeoName(city.name, districtName, geoNameSet);
+        if (!geoName) return;
+        const agg = coverageByGeo.get(geoName);
+        const cov = _coverageMapFields(entry);
+        agg.covered += cov.covered;
+        agg.collectable += cov.collectable;
+      });
+    }
+
     return {
       data: list.map(f => {
         const value = collected.get(f.name) || 0;
-        return {
+        const item = {
           name: f.name,
           value,
           collected: value,
           adcode: f.adcode
         };
+        if (mode === 'coverage') {
+          const agg = coverageByGeo.get(f.name);
+          const collectable = agg ? agg.collectable : 0;
+          const covered = agg ? Math.min(collectable, agg.covered) : 0;
+          const hasCoverage = collectable > 0;
+          Object.assign(item, {
+            value: hasCoverage ? Math.min(100, covered / collectable * 100) : 0,
+            covered,
+            collectable,
+            hasCoverage
+          });
+        }
+        return item;
       }),
       unmatched
     };
   },
 
-  /** 按完成率排序，返回排名数据（total 优先取邮政官网条数） */
-  getRanking() {
+  /**
+   * 按指定口径排序，返回当前地图层级的排名数据。
+   * total 取当前 POST 参考库的分项条数；港澳台没有可拆分到区县的参考库条数时，
+   * hasTotal 为 false，由界面显示「—」，避免把 0 当作真实总数展示成 100%。
+   * @param {'nation'|'province'|'city'} [level]
+   * @param {number|null} [provinceAdcode]
+   * @param {number|null} [cityAdcode]
+   * @param {{districts?: Array<{name:string,adcode?:number|string}>, sortBy?: 'count'|'rate'}} [options]
+   */
+  getRanking(level = 'nation', provinceAdcode = null, cityAdcode = null, options = {}) {
+    const scope = level === 'province' || level === 'city' ? level : 'nation';
+    const sortBy = options && options.sortBy === 'count' ? 'count' : 'rate';
+    const compareRows = (a, b) => _compareRankingRows(a, b, sortBy);
     const hasRecs = _hasRecords();
-    const provStats = hasRecs ? RecordStore.getProvinceStats() : {};
-    const official = _officialProvinceCounts();
     // 参考库已撤销的网点不计入「已收集」：分母（总计）已经不含它们，
     // 分子再算就会超过 100%（见 _revokedOfficeKeys 注释）。
     const revoked = hasRecs ? _revokedOfficeKeys() : null;
-    const revokedCounts = revoked ? _countRevokedRecords(revoked) : null;
-    return PROVINCE_DATA
-      .map(p => {
-        let collected = provStats[p.name]?.collected ?? 0;
-        if (revokedCounts && revokedCounts[p.name]) {
-          collected = Math.max(0, collected - revokedCounts[p.name]);
+
+    if (scope === 'nation') {
+      const provStats = hasRecs ? RecordStore.getProvinceStats() : {};
+      const official = _officialProvinceCounts();
+      const revokedCounts = revoked ? _countRevokedRecords(revoked) : null;
+      return PROVINCE_DATA
+        .map(p => {
+          let collected = provStats[p.name]?.collected ?? 0;
+          if (revokedCounts && revokedCounts[p.name]) {
+            collected = Math.max(0, collected - revokedCounts[p.name]);
+          }
+          const total = _provinceTotal(p, official);
+          return {
+            name: p.name,
+            collected,
+            total,
+            rate: total > 0 ? +(collected / total * 100).toFixed(1) : 0,
+            hasTotal: total > 0,
+            adcode: p.adcode,
+            province: p.name,
+            city: '',
+            district: '',
+            scopeLabel: p.name,
+          };
+        })
+        .sort(compareRows);
+    }
+
+    const code = Number(provinceAdcode);
+    const prov = PROVINCE_DATA.find(p => Number(p.adcode) === code);
+    if (!prov) return [];
+    const isHmt = code >= 710000;
+
+    if (scope === 'province') {
+      const isMunicipality = MUNICIPALITIES.includes(prov.name);
+      const units = prov.cities || [];
+      if (units.length === 0) return [];
+
+      if (isMunicipality) {
+        const stats = hasRecs ? RecordStore.getDistrictStats(prov.name) : {};
+        const collectedRaw = {};
+        for (const rawName of Object.keys(stats)) {
+          collectedRaw[rawName] = stats[rawName]?.collected ?? 0;
         }
-        const total = _provinceTotal(p, official);
+        const revokedRaw = revoked
+          ? _countRevokedRecords(revoked, r => String(r.district == null ? '' : r.district).trim())
+          : null;
+        const postRows = isHmt ? null : _rankingPostRows(prov.name, null);
+        const totalRaw = {};
+        if (postRows) {
+          for (const row of postRows) {
+            const rawName = String(row.district || row.city || '').trim();
+            if (rawName) totalRaw[rawName] = (totalRaw[rawName] || 0) + 1;
+          }
+        }
+        const unitsByName = new Map(units.map(u => [u.name, u]));
+        const mapWithAlias = (raw) => {
+          const out = Object.create(null);
+          const alias = MAP_DISTRICT_ALIAS[prov.name] || {};
+          for (const rawName of Object.keys(raw || {})) {
+            const value = Number(raw[rawName]) || 0;
+            if (!value) continue;
+            const targets = alias[rawName] || [rawName];
+            for (const target of targets) {
+              if (unitsByName.has(target)) out[target] = (out[target] || 0) + value;
+            }
+          }
+          return out;
+        };
+        const collectedBy = mapWithAlias(collectedRaw);
+        const revokedBy = revokedRaw ? mapWithAlias(revokedRaw) : null;
+        const totalBy = postRows ? mapWithAlias(totalRaw) : {};
+        return units.map(u => {
+          const collected = Math.max(0, (collectedBy[u.name] || 0) - (revokedBy?.[u.name] || 0));
+          const total = totalBy[u.name] || 0;
+          const hasTotal = total > 0;
+          return {
+            name: u.name,
+            collected,
+            total,
+            rate: hasTotal ? +(collected / total * 100).toFixed(1) : null,
+            hasTotal,
+            adcode: u.adcode,
+            province: prov.name,
+            city: '',
+            district: u.name,
+            scopeLabel: `${prov.name} · ${u.name}`,
+          };
+        }).sort(compareRows);
+      }
+
+      const stats = hasRecs ? RecordStore.getCityStats(prov.name) : {};
+      const revokedBy = revoked
+        ? _countRevokedRecords(revoked, r => String(r.city == null ? '' : r.city).trim())
+        : null;
+      const postRows = isHmt ? null : _rankingPostRows(prov.name, null);
+      const totalBy = Object.create(null);
+      if (postRows) {
+        for (const row of postRows) {
+          const cityName = String(row.city || '').trim();
+          if (cityName) totalBy[cityName] = (totalBy[cityName] || 0) + 1;
+        }
+      }
+      return units.map(u => {
+        const collected = Math.max(0, (stats[u.name]?.collected ?? 0) - (revokedBy?.[u.name] || 0));
+        const total = postRows ? (totalBy[u.name] || 0) : 0;
+        const hasTotal = !isHmt && total > 0;
         return {
-          name: p.name,
+          name: u.name,
           collected,
           total,
-          rate: total > 0 ? +(collected / total * 100).toFixed(1) : 0,
-          adcode: p.adcode
+          rate: hasTotal ? +(collected / total * 100).toFixed(1) : null,
+          hasTotal,
+          adcode: u.adcode,
+          province: prov.name,
+          city: u.name,
+          district: '',
+          scopeLabel: `${prov.name} · ${u.name}`,
         };
-      })
-      .sort((a, b) => b.rate - a.rate);
+      }).sort(compareRows);
+    }
+
+    // 市级视图：按当前市级地图的区县边界排名
+    const cityCode = Number(cityAdcode);
+    const city = (prov.cities || []).find(c => Number(c.adcode) === cityCode);
+    if (!city) return [];
+    const units = (Array.isArray(options.districts) && options.districts.length)
+      ? options.districts.filter(d => d && d.name)
+      : PostmarkData.getDistricts(city.name).map(name => ({ name, adcode: null }));
+    if (units.length === 0) return [];
+
+    const geoNameSet = new Set(units.map(u => u.name));
+    const stats = hasRecs ? RecordStore.getDistrictStats(prov.name, city.name) : {};
+    const collectedRaw = {};
+    for (const rawName of Object.keys(stats)) {
+      collectedRaw[rawName] = stats[rawName]?.collected ?? 0;
+    }
+    const collectedBy = _rankingGeoDistrictCounts(city.name, geoNameSet, collectedRaw);
+    const revokedRaw = revoked
+      ? _countRevokedRecords(revoked, r => (
+        _resolveDistrictGeoName(
+          city.name,
+          String(r.district == null ? '' : r.district).trim(),
+          geoNameSet
+        ) || ''
+      ))
+      : null;
+    const postRows = isHmt ? null : _rankingPostRows(prov.name, city.name);
+    const totalRaw = {};
+    if (postRows) {
+      for (const row of postRows) {
+        const rawName = String(row.district || row.city || '').trim();
+        if (rawName) totalRaw[rawName] = (totalRaw[rawName] || 0) + 1;
+      }
+    }
+    const totalBy = postRows
+      ? _rankingGeoDistrictCounts(city.name, geoNameSet, totalRaw)
+      : {};
+    const alias = MAP_DISTRICT_ALIAS[city.name] || {};
+    const revokeByUnit = Object.create(null);
+    for (const rawName of Object.keys(revokedRaw || {})) {
+      const targets = alias[rawName] || [rawName];
+      for (const target of targets) {
+        if (geoNameSet.has(target)) {
+          revokeByUnit[target] = (revokeByUnit[target] || 0) + revokedRaw[rawName];
+        }
+      }
+    }
+    return units.map(u => {
+      const collected = Math.max(0, (collectedBy[u.name] || 0) - (revokeByUnit[u.name] || 0));
+      const total = totalBy[u.name] || 0;
+      const hasTotal = !isHmt && total > 0;
+      return {
+        name: u.name,
+        collected,
+        total,
+        rate: hasTotal ? +(collected / total * 100).toFixed(1) : null,
+        hasTotal,
+        adcode: u.adcode,
+        province: prov.name,
+        city: city.name,
+        district: u.name,
+        scopeLabel: `${prov.name} · ${city.name} · ${u.name}`,
+      };
+    }).sort(compareRows);
   },
 
   /** 获取邮政编码提示 */

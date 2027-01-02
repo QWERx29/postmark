@@ -25,9 +25,7 @@ const ImportPreview = (function () {
   function field(key, v) {
     if (v == null || v === '') return '空';
     if (key === 'status' && Object.hasOwn(statuses, v)) return statuses[v];
-    if (key === 'stamps' && Array.isArray(v)) return v.map(stamp =>
-      typeof stamp === 'object' && stamp ? [stamp.number || '无戳号', stamp.material].filter(Boolean).join(' / ') : String(stamp)
-    ).join('、') || '无';
+    if (key === 'stamps' && Array.isArray(v)) return RecordStore.datedStamps({ stamps: v }) || '无';
     if (typeof v === 'boolean') return v ? '是' : '否';
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   }
@@ -50,7 +48,7 @@ const ImportPreview = (function () {
   function describe(s, target) {
     const r = target.record;
     return [target.source == null ? '库内' : '文件第 ' + s.items[target.source].line + ' 行',
-      r.postOffice, r.cancelDate || '日期未填', RecordStore.formatStamps(r) || '未填戳号与材质',
+      r.postOffice, r.cancelDate || '日期未填', RecordStore.datedStamps(r) || '未填戳号与材质',
       r.institutionCode || '缺机构号', target.origin?.startsWith('db:') ? r.id : ''].filter(Boolean).join(' · ');
   }
 
@@ -63,7 +61,7 @@ const ImportPreview = (function () {
     const summary = [record.cancelDate || '日期未填', record.institutionCode || '缺机构号',
       record.institutionCode && record.instCodePending ? '待核号不参与按号查重' : ''].filter(Boolean).join(' · ');
     const input = `<strong>${esc(record.postOffice || '未填名称')}</strong>${note(info)}${note(summary)}
-      ${!row.error ? note(RecordStore.formatStamps(record) || '未填戳号与材质') + details(record) : ''}${note(item.lookup)}`;
+      ${!row.error ? note(RecordStore.datedStamps(record) || '未填戳号与材质') + details(record) : ''}${note(item.lookup)}`;
     const start = `<tr data-index="${i}"><td>${line}${s.format === 'json' ? note('第 ' + (i + 1) + ' 项') : ''}</td><td>${input}</td>`;
     if (row.error) return start + `<td>${warning('无效行 · ' + row.error)}</td><td>不导入</td></tr>`;
     const reasons = [];
@@ -173,7 +171,7 @@ const ImportPreview = (function () {
       s.items = await RecordImport.read(format, file);
       if (active !== s) return;
       s.snapshot = JSON.stringify(RecordStore.getAll());
-      $('message').textContent = '疑似重复或缺日期的行需要逐行选择，可筛选「待选择」集中处理。筛选不改变导入范围，跳过和无效行不参与补查。';
+      $('message').textContent = '疑似重复的行需要逐行选择，缺少日期的日戳须补齐后重新导入，可筛选「待选择」集中处理。筛选不改变导入范围，跳过和无效行不参与补查。';
       s.busy = false;
       refresh(s);
       $('scroll').scrollTop = 0;

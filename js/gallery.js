@@ -459,10 +459,8 @@
       }
 
       if (from || to) {
-        const digits = dateKey(it).slice(0, 8);
-        if (!digits) return false;
-        if (from && digits < from) return false;
-        if (to && digits > to) return false;
+        const dates = it.kind === 'record' ? RecordStore.getStampDates(rec) : [dateKey(it)];
+        if (!dates.some(d => d && (!from || d.slice(0,8) >= from) && (!to || d.slice(0,8) <= to))) return false;
       }
 
       if (!term) return true;
@@ -572,7 +570,7 @@
     const r = it.record;
     const meter = isMeterItem(it);
     const office = itemOffice(it);
-    const date = fmtCancelDate(itemDate(it));
+    const date = it.kind === 'record' ? RecordStore.dateSummary(it.record) : fmtCancelDate(itemDate(it));
     const photoKind = photoKindOf(it);
     const extra = meter
       ? [r.meterModel, r.meterNo].filter(Boolean).join(' · ')
@@ -813,7 +811,7 @@
       const stamp = stamps.length === 1 ? stamps[0] : {};
       return {
         src: photoUrl(it.relPath), file: it.fileName, office: itemOffice(it) || '',
-        date: fmtCancelDate(itemDate(it)), meter: isMeterItem(it),
+        date: it.kind === 'record' ? RecordStore.dateSummary(it.record) : fmtCancelDate(itemDate(it)), meter: isMeterItem(it),
         number: stamp.number || '', material: stamp.material || '',
       };
     });
@@ -889,8 +887,7 @@
       rows.push(row('邮政编码', r.postalCode, '-'));
       rows.push(row('机构号', r.institutionCode, '-'));
       rows.push(row('邮局类型/状态', STATUS_LABEL[r.status] || r.status, '-'));
-      rows.push(row('盖销日期', fmtCancelDate(r.cancelDate), '-'));
-      rows.push(row('戳号 / 材质', stampText(r, '、')));
+      rows.push(row('日戳及盖销日期', RecordStore.datedStamps(r), '-'));
       const photoKind = photoKindOf(it);
       rows.push(row('戳种类', photoKind ? photoKind.label : '', '未标记'));
       // 「已停用」是备注性质的标记，与戳种类并存，没标记时整行不出现

@@ -388,10 +388,15 @@
       btnBack.title = state.province ? `返回${state.province.name}` : '返回上一级';
     }
 
-    // 统计面板沿用原来的两级口径：全国视图用 nation，其余按省上下文。
+    // 统计面板随地图当前层级联动：全国省份 -> 省内城市/直辖市区县 -> 市区县。
     StatsView.update(
-      state.level === 'nation' ? 'nation' : 'city',
-      state.province ? state.province.adcode : null
+      state.level,
+      state.province ? state.province.adcode : null,
+      state.city ? state.city.adcode : null,
+      {
+        districts: state.districts || [],
+        sortBy: state.colorMode === 'count' ? 'count' : 'rate',
+      }
     );
   }
 
@@ -401,19 +406,35 @@
   /**
    * 只刷新统计面板。
    * 排名表的「总计」取自参考库里的邮政官网网点数，参考库一变就要重算；
-   * 地图着色只看已收集数量，与网点总数无关，因此这里不动地图。
+   * 地图的数量模式与网点总数无关，覆盖比例模式的分母来自参考库，
+   * 由 refreshMapIfCoverage() 单独触发重绘。
    */
   function refreshStatsOnly() {
     const state = MapView.getViewState();
     StatsView.update(
-      state.level === 'nation' ? 'nation' : 'city',
-      state.province ? state.province.adcode : null
+      state.level,
+      state.province ? state.province.adcode : null,
+      state.city ? state.city.adcode : null,
+      {
+        districts: state.districts || [],
+        sortBy: state.colorMode === 'count' ? 'count' : 'rate',
+      }
     );
   }
 
-  function refreshAllViews() {
+  /** 覆盖比例模式依赖参考库分母，参考库变化后重绘地图 */
+  function refreshMapIfCoverage() {
+    if (typeof MapView === 'undefined') return;
+    // 即使当前是数量模式也要作废覆盖率快照，避免之后切回覆盖模式时沿用旧分母
+    if (typeof MapView.invalidateCoverage === 'function') MapView.invalidateCoverage();
+    if (typeof MapView.getColorMode === 'function' && MapView.getColorMode() === 'coverage') {
+      MapView.refresh({ keepCoverage: true });
+    }
+  }
+
+  function refreshAllViews(options) {
     refreshStatsOnly();
-    MapView.refresh();
+    MapView.refresh(options);
   }
 
   /** 统计页可见时才重绘，隐藏时留到下次进入页面再汇总 */
@@ -488,6 +509,7 @@
   // 港澳台抓取完成/重新载入后，首页排名表的「总计」要跟着变
   window.addEventListener('postal-data-changed', () => {
     refreshStatsOnly();
+    refreshMapIfCoverage();
     refreshStatisticsIfVisible();
     if (postalSearchPageOpen && typeof PostalPage !== 'undefined') PostalPage.refreshSearch();
     if (typeof Achievements !== 'undefined') Achievements.scheduleEvaluate();
@@ -719,7 +741,7 @@
     bf.city       = $('bf-city');
     bf.district   = $('bf-district');
     bf.districtContainer = $('bf-district-container');
-    bf.cancelDate = $('bf-canceldate');
+    bf.cancelDate = $('bf-cancelDate');
     bf.material   = $('bf-material');
     bf.notes      = $('bf-notes');
     bf.status     = $('bf-status');
@@ -851,7 +873,7 @@
 
   /** 盖销日期统一成数字串（YYYYMMDDHH），用于排序与日期范围比较 */
   function recordDateDigits(rec) {
-    return String(rec && rec.cancelDate != null ? rec.cancelDate : '').replace(/\D/g, '');
+    return RecordStore.getStampDates(rec)[0] || '';
   }
 
   function dateInputToDigits(value) {
@@ -897,7 +919,7 @@
     return [
       rec.province, rec.city, rec.district, rec.postOffice,
       rec.institutionCode, rec.postalCode, rec.notes,
-      stamps,
+      stamps, RecordStore.getStampDates(rec).map(d => d + ' ' + RecordStore.displayStampDate(d)).join(' '),
       Array.isArray(rec.scenicNames) ? rec.scenicNames.join(' ') : '',
       rec.meterModel, rec.meterNo, rec.meterHeader, rec.meterLowerRing,
       RECORD_STATUS_LABEL[rec.status] || '',
@@ -952,12 +974,13 @@
     const dir = recordsSortDir === 'asc' ? 1 : -1;
     const key = recordsSortKey;
 
+    const dates = key === 'cancel' ? new Map(list.map(r => [r, recordDateDigits(r)])) : null;
     return list.slice().sort((a, b) => {
       let va = '';
       let vb = '';
       if (key === 'cancel') {
-        va = recordDateDigits(a);
-        vb = recordDateDigits(b);
+        va = dates.get(a);
+        vb = dates.get(b);
       } else if (key === 'office') {
         va = String(a.postOffice || '');
         vb = String(b.postOffice || '');
@@ -990,8 +1013,6 @@
     const to = range.to;
 
     return all.filter(r => {
-      // 文本搜索（范围见 recordHaystack；字段缺失按空串处理）
-      if (term && !recordHaystack(r).includes(term)) return false;
       // 省份 / 城市 / 区县
       if (filterProvince && r.province !== filterProvince) return false;
       if (filterCity && r.city !== filterCity) return false;
@@ -1011,12 +1032,22 @@
           : advancedFilter.tags.some((t) => recTags.includes(t));
         if (!matched) return false;
       }
+      let searchable = r;
       if (from || to) {
-        const d = recordDateDigits(r).slice(0, 8);
-        if (!d) return false;
-        if (from && d < from) return false;
-        if (to && d > to) return false;
+        const matches = value => {
+          const day = value.slice(0, 8);
+          return (!from || day >= from) && (!to || day <= to);
+        };
+        if (!RecordStore.getStampDates(r).some(matches)) return false;
+        // 联合筛选只在命中日期的戳项中搜索戳号、材质。原记录仍完整展示、导出。
+        if (term) {
+          const stamps = RecordStore.getStamps(r).map(s => ({
+            ...s, cancelDates: s.cancelDates.filter(d => RecordStore.importDate(d) && matches(d))
+          })).filter(s => s.cancelDates.length);
+          if (stamps.length) searchable = { ...r, stamps };
+        }
       }
+      if (term && !recordHaystack(searchable).includes(term)) return false;
       return true;
     });
   }
@@ -1108,19 +1139,16 @@
       return;
     }
 
-    const maxCount = groups.reduce((max, g) => Math.max(max, g.count), 1);
     const shown = groups.slice(0, RECORDS_GROUP_MAX_ROWS);
 
     recordsTbody.innerHTML = shown.map((g, i) => {
       const drillable = Boolean(g.province || g.city || g.district);
-      const pct = Math.max(2, Math.round(g.count / maxCount * 100));
       return `<tr class="rec-group-row${drillable ? '' : ' is-static'}"
           data-group-index="${i}"${drillable ? ' tabindex="0"' : ''}
           title="${drillable ? `查看 ${escAttr(g.label)} 的 ${g.count} 条记录` : `${escAttr(g.label)}：没有可用的省 / 市 / 县，无法筛选`}">
         <td colspan="9">
           <div class="rec-group-cell">
             <span class="rec-group-name">${escHtml(g.label)}</span>
-            <span class="rec-group-bar"><i style="width:${pct}%"></i></span>
             <span class="rec-group-count">${g.count} 条</span>
             <span class="rec-group-sub">${g.officeCount} 个网点</span>
             <span class="rec-group-go">查看 →</span>
@@ -1216,7 +1244,7 @@
         <td style="width:150px;">${escHtml(r.city)}</td>
         <td style="width:150px;">${escHtml(r.district || '')}</td>
         <td>${escHtml(r.postOffice)}${recordStatusTag(r.status)}${recordTagsHtml(r)}</td>
-        <td style="width:140px;">${fmtCancelDate(r.cancelDate)}</td>
+        <td style="width:140px;">${RecordStore.dateSummary(r)}</td>
         <td style="width:140px;">${escHtml(RecordStore.formatStampNumbers(r)) || '-'}</td>
         <td style="width:100px;" class="rec-actions">
           <button class="btn-detail" data-id="${r.id}">详情</button>
@@ -1359,19 +1387,6 @@
   /** 转义到 HTML 属性值里（escHtml 不处理引号） */
   function escAttr(s) {
     return escHtml(String(s == null ? '' : s)).replace(/"/g, '&quot;');
-  }
-
-  /** 格式化日期显示: 兼容 10 位整数 (YYYYMMDDHH) 和旧格式 (YYYY.MM.DD.HH) */
-  function fmtCancelDate(val) {
-    if (!val) return '-';
-    const s = String(val);
-    if (/^\d{10}$/.test(s)) {
-      return `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)} ${s.slice(8,10)}:00`;
-    }
-    if (/^\d{4}\.\d{2}\.\d{2}\.\d{2}$/.test(s)) {
-      return s.replace(/\./g, '-').replace(/-(\d{2})$/, ' $1:00');
-    }
-    return s;
   }
 
   // ---- 批量编辑模态框 ----
@@ -1553,11 +1568,21 @@
       return;
     }
 
+    if (updates.material && !updates.cancelDate && ids.some(id => {
+      const stamps = RecordStore.getStamps(RecordStore.getById(id));
+      return !stamps.length || stamps.some(s => !s.cancelDates.length || s.cancelDates.some(d => !RecordStore.importDate(d)));
+    })) {
+      return Dialog.alert('所选记录有缺少日期或日期异常的日戳，请先补齐日期再批量修改材质。');
+    }
+    if (updates.cancelDate) {
+      updates.cancelDate = RecordStore.importDate(updates.cancelDate);
+      if (!updates.cancelDate) return Dialog.alert('请填写有效的盖销日期，小时可留空');
+    }
     const changedLabels = Object.keys(updates).map(k => BATCH_FIELD_LABEL[k] || k);
     if (batchTagOp) {
       changedLabels.push(`标签（${batchTagOp.mode === 'remove' ? '移除' : '添加'}：${batchTagOp.names.join('、')}）`);
     }
-    if (!(await Dialog.confirm(`确定将更新 ${ids.length} 条记录的以下字段：\n${changedLabels.join('、')}？`))) return;
+    if (!(await Dialog.confirm(`确定将更新 ${ids.length} 条记录的以下字段：\n${changedLabels.join('、')}？${updates.cancelDate ? '\n将用 ' + RecordStore.displayStampDate(updates.cancelDate) + ' 覆盖所选记录中每把日戳的全部日期。' : ''}`))) return;
 
     ids.forEach(id => {
       const rec = RecordStore.getById(id);
@@ -1573,6 +1598,9 @@
         patch.stamps = stamps.length
           ? stamps.map(s => ({ ...s, material }))
           : [{ number: '', material }];
+      }
+      if (patch.cancelDate && patch.stamps) {
+        patch.stamps = patch.stamps.map(s => ({ ...s, cancelDates: [patch.cancelDate] }));
       }
       if (batchTagOp) {
         const current = RecordStore.getTags(rec);
@@ -2248,7 +2276,10 @@
   if (statsBody) {
     const openRankRow = (tr) => {
       if (!tr || !tr.dataset.province) return;
-      window.AppNav.showRecords({ province: tr.dataset.province });
+      const opts = { province: tr.dataset.province };
+      if (tr.dataset.city) opts.city = tr.dataset.city;
+      if (tr.dataset.district) opts.district = tr.dataset.district;
+      window.AppNav.showRecords(opts);
     };
     statsBody.addEventListener('click', (e) => {
       const tr = e.target.closest('tr.rank-row');
@@ -2267,7 +2298,7 @@
   // 主题切换：图表不读 CSS 变量，切换后按新配色重绘
   // ============================================================
   window.addEventListener('postmark-theme-changed', () => {
-    refreshAllViews();
+    refreshAllViews({ keepCoverage: true });
     refreshStatisticsIfVisible();
     if (typeof OfficeMapPage !== 'undefined' && OfficeMapPage.isVisible()) {
       OfficeMapPage.refresh();
@@ -3387,7 +3418,7 @@
   }
 
   // ---- 全字段导出：Excel / CSV ----
-  // 逐把戳号 / 材质各自占列（戳号1、材质1、戳号2…），图片路径、邮资机、风景戳、状态都导出。
+  // 逐把戳号 / 材质 / 盖销日期各自占列，图片路径、邮资机、风景戳、状态都导出。
 
   /** 盖销日期导出为 YYYY.MM.DD.HH（可读，且 Excel 导入能还原小时） */
   function fmtExportDate(val) {
@@ -3412,7 +3443,7 @@
       '省', '市', '县/区', '邮局名称', '邮政编码', '机构号',
       '邮局类型/状态', '盖销日期',
     ];
-    for (let i = 1; i <= maxStamps; i++) headers.push(`戳号${i}`, `材质${i}`);
+    for (let i = 1; i <= maxStamps; i++) headers.push(`戳号${i}`, `材质${i}`, `盖销日期${i}`);
     headers.push('邮资机型号', '邮资机编号', '表头', '下环', '风景日戳', '图片路径', '备注', '录入时间');
     // 待核占位号也是 8 位。仅在需要时追加标记列，保留旧表的列序。
     const includePending = records.some(r => r.instCodePending === true);
@@ -3432,7 +3463,8 @@
       ];
       for (let i = 0; i < maxStamps; i++) {
         const s = stamps[i];
-        row.push(s ? (s.number || '无戳号') : '', s ? (s.material || '') : '');
+        row.push(s ? (s.number || '无戳号') : '', s ? (s.material || '') : '',
+          s ? s.cancelDates.map(d => RecordStore.importDate(d) ? RecordStore.displayStampDate(d) : d).join('；') : '');
       }
       row.push(
         r.hasPostageMeter ? (r.meterModel || '') : '',
@@ -3478,12 +3510,12 @@
   // 模板和导出文件共用 js/record-import.js 的列名映射。
   const EXCEL_TEMPLATE_HEADERS = [
     '省', '市', '县', '邮局名称', '邮政编码', '机构号', '盖销日期',
-    '戳号', '材质', '邮局类型/状态',
+    '戳号1', '材质1', '盖销日期1', '邮局类型/状态',
     '邮资机型号', '邮资机编号', '表头', '下环', '风景日戳', '备注',
   ];
   const EXCEL_TEMPLATE_EXAMPLE = [
     '北京市', '北京市', '西城区', '中南海邮政支局', '100017', '10001701', '2026.09.30.15',
-    '1', '拨轮', '营业',
+    '1', '拨轮', '2026.09.30.15；2026.10.01.--', '营业',
     '', '', '', '', '', '示例行，导入前请删除',
   ];
   const EXCEL_TEMPLATE_NOTES = [
@@ -3494,14 +3526,15 @@
     ['邮局名称', '必填', '例如：中南海邮政支局'],
     ['邮政编码', '必填', '6 位数字'],
     ['机构号', '选填', '8 位数字，可在预览中按名称补查，查不到则留空待核'],
-    ['盖销日期', '必填', '支持 2026.09.30.15 / 2026093015 / 2026-09-30 三种写法'],
-    ['戳号', '选填', '多把日戳用顿号或逗号分隔，例如：1、2、无戳号'],
-    ['材质', '选填', '拨轮 / 字钉 / 回墨 / 储墨 / 光敏 / 其他；多把日戳会统一使用该材质'],
+    ['盖销日期', '旧模板必填', '旧格式共用日期。逐把填写时可留空，记录日期自动取最早日期。'],
+    ['戳号1', '选填', '空号可写无戳号'],
+    ['材质1', '选填', '拨轮 / 字钉 / 回墨 / 储墨 / 光敏 / 其他'],
+    ['盖销日期1', '必填', '多个日期用分号分隔。支持 2026.09.30.15、2026093015、2026-09-30，小时可省略或填 --'],
     ['邮局类型/状态', '选填', '营业 / 投递部 / 已撤销 / 主题邮局 / 临时邮局 / 假邮局（营业但不在参考库）；留空按营业'],
     ['风景日戳', '选填', '多个名称用顿号或逗号分隔'],
     ['备注', '选填', '自由文本'],
     [],
-    ['提示', '', '逐把填写不同材质时，请将戳号和材质两列替换为「戳号1、材质1、戳号2、材质2」等成对列。'],
+    ['提示', '', '更多日戳请继续添加「戳号2、材质2、盖销日期2」等成组列。'],
   ];
 
   async function downloadExcelTemplate() {
@@ -3757,7 +3790,9 @@
     loadingEl.classList.remove('active');
 
     // 更新统计数据
-    StatsView.update('nation', null);
+    StatsView.update('nation', null, null, {
+      sortBy: MapView.getColorMode() === 'count' ? 'count' : 'rate',
+    });
 
     // 成就：参考库与港澳台数据就绪后静默评估一次（首次不弹提示，只留红点）
     if (typeof Achievements !== 'undefined') Achievements.scheduleEvaluate();
@@ -3781,6 +3816,7 @@
   importBaseData().then(async (result) => {
     // 参考库已更新 → 排名表的「总计」（邮政官网网点数）跟着重算
     refreshStatsOnly();
+    refreshMapIfCoverage();
     refreshStatisticsIfVisible();
     // 参考库换过之后成就的完成度要重算（只补不删）
     if (typeof Achievements !== 'undefined') Achievements.scheduleEvaluate();

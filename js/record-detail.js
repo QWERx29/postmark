@@ -98,14 +98,6 @@
     return [rec.province, rec.city, rec.district].filter(Boolean).join(' / ');
   }
 
-  function stampText(rec) {
-    if (typeof RecordStore !== 'undefined' && typeof RecordStore.formatStamps === 'function') {
-      return RecordStore.formatStamps(rec, '、');
-    }
-    const list = Array.isArray(rec.stampNumbers) ? rec.stampNumbers : [];
-    return list.map((n) => n || '无戳号').join('、');
-  }
-
   function photoList(rec) {
     return Array.isArray(rec.photos)
       ? rec.photos.filter((p) => typeof p === 'string' && p.trim())
@@ -357,11 +349,13 @@
     } else {
       // 旧字段邮资机详情（hasPostageMeter / 型号 / 编号 / 表头 / 下环）不再在「日戳信息」里展示；
       // 尚未移植记录的旧字段标记仍由「网点关联内容」→「邮资机戳」行只读展示。
+      const stamps = RecordStore.getStamps(rec);
       rows = [
         row('机构号', rec.institutionCode),
         row('邮政编码', rec.postalCode),
-        row('盖销日期', fmtDate(rec.cancelDate)),
-        row('戳号 / 材质', stampText(rec)),
+        ...stamps.map(s => row(RecordStore.formatStamp(s),
+          s.cancelDates.map(RecordStore.displayStampDate).join('、') || '日期待补')),
+        ...(!stamps.length ? [row('盖销日期', RecordStore.dateSummary(rec))] : []),
         row('图片', currentPhotos.length ? `${currentPhotos.length} 张` : '', '无'),
         row('录入时间', fmtTime(rec.createdAt)),
         row('标签', tagsText(rec), '无'),
@@ -501,8 +495,7 @@
     if (!data) return '';
     const parts = [];
     if (data.institutionCode) parts.push(`机构号 ${data.institutionCode}`);
-    parts.push(fmtDate(data.cancelDate) || '未填盖销日期');
-    parts.push(stampText(data) || '无戳号');
+    parts.push(RecordStore.datedStamps(data) || RecordStore.dateSummary(data));
     if (data.postOffice) parts.push(data.postOffice);
     return parts.join(' · ');
   }

@@ -30,12 +30,12 @@ const RecordImport = (function () {
     const fields = new Set();
     const mapped = header.cells.map(value => {
       const name = clean(value);
-      const stamp = name.match(/^(戳号|材质)([1-9]\d*)$/);
+      const stamp = name.match(/^(戳号|材质|盖销日期)([1-9]\d*)$/);
       const key = stamp ? name : Object.hasOwn(columns, name) ? columns[name] : null;
       if (!key) return null;
       if (fields.has(key)) throw new Error('表头重复，请先核对列「' + name + '」');
       fields.add(key);
-      return stamp ? { index: Number(stamp[2]), field: stamp[1] === '戳号' ? 'number' : 'material' } : { field: key };
+      return stamp ? { index: Number(stamp[2]), field: stamp[1] === '戳号' ? 'number' : stamp[1] === '材质' ? 'material' : 'cancelDates' } : { field: key };
     });
     if (!fields.has('province') || !fields.has('postOffice')) throw new Error('表头需包含「省」和「邮局名称」，请参考导出文件或 Excel 模板');
     if (mapped.some(m => m?.index) && (fields.has('stampNumbers') || fields.has('material'))) {
@@ -53,7 +53,9 @@ const RecordImport = (function () {
       if (!m || !text) return;
       if (m.index) {
         if (!stamps.has(m.index)) stamps.set(m.index, { number: '', material: '' });
-        stamps.get(m.index)[m.field] = text;
+        if (m.field === 'cancelDates') {
+          stamps.get(m.index).cancelDates = text.split(/[；;]/).map(v => v.trim());
+        } else stamps.get(m.index)[m.field] = text;
         return;
       }
       const key = m.field;
@@ -79,6 +81,11 @@ const RecordImport = (function () {
         record[key] = text.padStart(key === 'postalCode' ? 6 : 8, '0');
       } else record[key] = key === 'notes' ? String(raw) : text;
     });
+    for (const m of mapped) {
+      if (m?.field === 'cancelDates' && stamps.has(m.index) && !stamps.get(m.index).cancelDates) {
+        throw new Error('请填写盖销日期' + m.index);
+      }
+    }
     if (stamps.size) record.stamps = [...stamps.keys()].sort((a, b) => a - b).map(i => stamps.get(i));
     if (record.scenicNames?.length) record.hasScenicPostmark = true;
     if (record.meterModel || record.meterNo || record.meterHeader || record.meterLowerRing) record.hasPostageMeter = true;
@@ -89,7 +96,7 @@ const RecordImport = (function () {
     if (record.id != null && (typeof record.id !== 'string' || (record.id && !record.id.trim()))) {
       throw new Error('记录 ID 应为非空文本');
     }
-    if (clean(record.cancelDate)) dateValue(record.cancelDate);
+    if (record.cancelDate != null) record.cancelDate = clean(record.cancelDate) ? dateValue(record.cancelDate) : "";
     if (record.postalCode != null && clean(record.postalCode) && !/^\d{6}$/.test(clean(record.postalCode))) {
       throw new Error('邮编应为 6 位数字');
     }
@@ -99,6 +106,20 @@ const RecordImport = (function () {
     }
     for (const field of ['stamps', 'scenicNames']) {
       if (record[field] != null && !Array.isArray(record[field])) throw new Error(field + ' 应为数组');
+    }
+    for (const [i, s] of (record.stamps || []).entries()) {
+      if (s && typeof s === 'object' && Object.hasOwn(s, 'cancelDates')) {
+        if (!Array.isArray(s.cancelDates) || !s.cancelDates.length || s.cancelDates.some(v => !RecordStore.importDate(v))) {
+          throw new Error('第 ' + (i+1) + ' 把日戳的盖销日期缺失或无效');
+        }
+      } else if (!record.cancelDate) throw new Error('第 ' + (i+1) + ' 把日戳缺少盖销日期');
+    }
+    const stamps = RecordStore.getStamps(record);
+    if (!stamps.length && !record.cancelDate) throw new Error('请填写盖销日期');
+    if (!stamps.length && record.cancelDate) stamps.push({ number: '', material: '', cancelDates: [record.cancelDate] });
+    if (stamps.length) {
+      record.stamps = stamps;
+      record.cancelDate = RecordStore.getStampDates(record)[0];
     }
   }
 

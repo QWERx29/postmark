@@ -1635,19 +1635,6 @@
     return escText(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  /** 盖销日期显示：兼容 10 位整数 YYYYMMDDHH 与旧格式 YYYY.MM.DD.HH */
-  function fmtCancelDateText(val) {
-    if (!val) return '';
-    const s = String(val);
-    if (/^\d{10}$/.test(s)) {
-      return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:00`;
-    }
-    if (/^\d{4}\.\d{2}\.\d{2}\.\d{2}$/.test(s)) {
-      return s.replace(/\./g, '-').replace(/-(\d{2})$/, ' $1:00');
-    }
-    return s;
-  }
-
   /**
    * 找出与参考库网点对应的已收集记录。
    * 匹配口径与表格里的绿色高亮一致（见 collectedKey），且只认 POST、不认历史归档。
@@ -1858,17 +1845,12 @@
 
     if (rec.source === 'post' && !rec.historical) {
       if (collected.length) {
-        const first = collected[0];
-        const bits = [];
-        if (first.institutionCode) bits.push('机构号 ' + first.institutionCode);
-        const date = fmtCancelDateText(first.cancelDate);
-        if (date) bits.push('盖销 ' + date);
-        const stampsText = (typeof RecordStore !== 'undefined' && typeof RecordStore.formatStamps === 'function')
-          ? RecordStore.formatStamps(first, '、')
-          : '';
-        if (stampsText) bits.push('日戳 ' + stampsText);
-        const more = collected.length > 1 ? `（共 ${collected.length} 条收集记录）` : '';
-        rows.push(row('收集记录', (bits.join(' · ') || '已收集') + more));
+        collected.forEach((record, i) => {
+          const bits = [];
+          if (record.institutionCode) bits.push('机构号 ' + record.institutionCode);
+          bits.push(RecordStore.datedStamps(record) || RecordStore.dateSummary(record));
+          rows.push(row(collected.length > 1 ? '收集记录 ' + (i+1) : '收集记录', bits.join(' · ')));
+        });
       } else {
         rows.push(row('收集记录', '', '尚无收集记录'));
       }
@@ -2046,17 +2028,19 @@
         const idx = start + i;
         // 省 + 区县 + 名称 + 邮编 与已收集记录一致的 POST 网点，名称标绿
         const hit = !r.historical && isCollected(r);
-        // 名称带「暂停」状态标注（如「XX邮政所（暂停）」）：整行高亮提示
+        // 名称带「暂停」状态标注（如「XX邮政所（暂停）」）：只提示名称单元格
         const paused = /暂停/.test(r.name || '');
         const badge = r.historical
           ? `<span class="po-history" title="${esc(historyTitle(r))}">历史</span>`
           : '';
         const rowClasses = [];
         if (r.historical) rowClasses.push('po-history-row');
-        if (paused) rowClasses.push('po-paused-row');
+        const nameCellClasses = [];
+        if (hit) nameCellClasses.push('po-collected');
+        if (paused) nameCellClasses.push('po-paused-cell');
         return `
         <tr${rowClasses.length ? ` class="${rowClasses.join(' ')}"` : ''}>
-          <td${hit ? ' class="po-collected"' : ''}>
+          <td${nameCellClasses.length ? ` class="${nameCellClasses.join(' ')}"` : ''}>
             <div class="po-name-line">
               <button type="button" class="po-name-btn" data-idx="${idx}"
                       title="单击查看该网点的详细信息（地址 / 开办业务 / 归档情况等）">${esc(r.name)}</button>${badge}

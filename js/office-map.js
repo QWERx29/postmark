@@ -87,7 +87,7 @@ const OfficeMapPage = (function () {
     (records || []).forEach((r) => {
       const s = clean(r && r.status) || 'open';
       counts[s] = (counts[s] || 0) + 1;
-      const d = String((r && r.cancelDate) || '');
+      const d = RecordStore.getStampDates(r).at(-1) || '';
       if (!latestStatus || d.localeCompare(latestDate) >= 0) {
         latestDate = d;
         latestStatus = s;
@@ -1245,7 +1245,7 @@ const OfficeMapPage = (function () {
     list.innerHTML = noPhotoHint + records.map((r) => `
       <button type="button" class="omap-item" data-record-id="${esc(r.id)}">
         <span class="omap-item-name">${esc(r.postOffice || '(无名称)')}${statusTag(r.status)}</span>
-        <span class="omap-item-meta">${esc(r.cancelDate || '未记录日期')} · ${esc(r.institutionCode || '无机构号')}</span>
+        <span class="omap-item-meta">${esc(RecordStore.dateSummary(r))} · ${esc(r.institutionCode || '无机构号')}</span>
       </button>
     `).join('');
 

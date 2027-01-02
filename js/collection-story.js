@@ -36,7 +36,7 @@ const CollectionStory = (() => {
     for (const link of links) {
       if (other.has(link.kind) || other.has(link.stampKind)) excluded.add(link.relPath);
     }
-    for (const {r} of data.records) {
+    for (const {r} of data.originals) {
       for (const [path,kind] of Object.entries(r.photoKinds || {})) {
         if (other.has(kind)) excluded.add(path);
       }
@@ -113,10 +113,23 @@ const CollectionStory = (() => {
         return { r, date, time:parsed?.digits || '' };
       });
     }
-    const records = dated(profile.records, 'cancelDate');
+    const inventory = profile.inventory || RecordStore.stampInventory(profile.records);
+    const records = [];
+    for (const stamp of inventory) {
+      if (!stamp.first) records.push({ r: stamp.r, stamp, date: '', time: '' });
+      for (const time of stamp.cancelDates) {
+        const date = validDate(time)?.dateKey;
+        if (!date) continue;
+        years.add(date.slice(0,4));
+        records.push({ r: stamp.sources.get(time), stamp, time, date });
+      }
+    }
+    const originals = profile.records.map(r => ({
+      r, years: new Set(RecordStore.getStampDates(r).map(d => d.slice(0,4)))
+    }));
     const meters = dated(profile.meters, 'printDate');
     const scenes = dated(window.ScenicStore?.getAll() || [], 'cancelDate');
-    return { records, meters, scenes, years, wishes: profile.wishes };
+    return { records, originals, meters, scenes, years, wishes: profile.wishes };
   }
 
   function summarize(data, year) {
@@ -135,7 +148,9 @@ const CollectionStory = (() => {
       if (r.province) sceneProvinces.add(r.province);
     }
     const leadingModels = [...models].sort((a,b)=>b[1]-a[1]).slice(0,4);
-    const images=dayPhotos(data,rows,year);
+    const originals = data.originals.filter(o => !year || o.years.has(year));
+    const images = dayPhotos(data, originals.filter(o => !year || o.years.size === 1), year);
+    const recordCount = originals.length;
     const materials = new Map(), cities = new Map(), stampsByOffice = new Map();
     const periods = new Map(), days = new Map(), points = new Map(), trail = new Map();
     const regions = [0,1,2,3].map(() => new Set());
@@ -149,16 +164,17 @@ const CollectionStory = (() => {
     if (year) for (const {r,date} of data.records) {
       if (date && date.slice(0,4) < year) keys(r).forEach((k,i) => { if (k) prior[i].add(k); });
     }
-    let count = 0;
-    for (const {r,date,time} of rows) {
-      const stamps = RecordStore.getStamps(r);
-      count += stamps.length;
-      stamps.forEach(s => add(materials,s.material));
+    const seen = new Set();
+    let added = 0;
+    for (const {r,date,time,stamp} of rows) {
       const k = keys(r);
       k.forEach((v,i) => { if (v) regions[i].add(v); });
-      if (stamps.length) {
-        add(cities,k[1],stamps.length);
-        add(stampsByOffice,k[3],stamps.length);
+      if (!seen.has(stamp.key)) {
+        seen.add(stamp.key);
+        if (year && stamp.first.startsWith(year)) added++;
+        add(materials,stamp.material);
+        add(cities,k[1]);
+        add(stampsByOffice,k[3]);
       }
       if (date) {
         add(days,date);
@@ -171,6 +187,7 @@ const CollectionStory = (() => {
         points.set(k[3],{...pos,name:r.postOffice,time});
       }
     }
+    const count = seen.size;
     const [provinces,citySet,counties,offices] = regions;
     const fresh = regions.map((set,i) => [...set].filter(k => !prior[i].has(k)).length);
     const dates = [...days.keys()], first = dates[0], last = dates.at(-1);
@@ -249,8 +266,8 @@ const CollectionStory = (() => {
         '收藏册里有 '+fmt(meters.length)+' 条邮资机戳记录。'],
       ['风景拾遗者',5*scenes.length/(count+scenes.length || 1),'每一幅小景，都是一张旅行记。',
         '风景与文化日戳合计 '+fmt(scenes.length)+' 条记录。'],
-      ['编号研究家',rows.length>=3 ? count/rows.length : 0,'同一处地名，也有不同的编号。',
-        '平均每条日戳记录包含 '+(count/(rows.length || 1)).toFixed(1)+' 把日戳。'],
+      ['编号研究家',recordCount>=3 ? count/recordCount : 0,'同一处地名，也有不同的编号。',
+        '平均每条日戳记录包含 '+(count/(recordCount || 1)).toFixed(1)+' 把日戳。'],
       ['远方通信人',Math.sqrt(replies)/2,'一次回信，一次跨越山海的相遇。',
         '愿望清单里有 '+fmt(replies)+' 条回件记录。']
     ];
@@ -259,19 +276,19 @@ const CollectionStory = (() => {
     const design=scores.indexOf(winner);
     const scope = year ? year+' 年度回顾' : '收藏生涯';
     const range = hasRange ? first+'  —  '+last : first || '';
-    const total = fmt(count)+' 把日戳';
+    const total = fmt(count)+' 把日戳' + (year ? ' · 新增 '+fmt(added)+' 把' : '');
     const coverage = provinces.size+' 省级地区 · '+citySet.size+' 地市 / 直辖市区县 · '+offices.size+' 网点';
     const distance = farthest(coords);
     const parts = [
       ['序章','邮路漫漫',scope,opening ? '翻开这一页，第一站是'+opening+'。' : '方寸之间，收藏远方。',range],
-      ['日积月累',total,fmt(rows.length)+' 条日戳记录 · '+fmt(images.size)+' 张日戳图片',
-        '一枚一枚，拼出你的收藏册。',''],
+      ['日积月累',total,fmt(recordCount)+' 条日戳记录 · '+fmt(images.size)+' 张日戳图片',
+        year ? '按最早盖销日期统计新增日戳。' : '一枚一枚，拼出你的收藏册。',''],
       ['足迹',provinces.size+' 个省级地区','方寸之间，山河万里。',citySet.size+' 地市 / 直辖市区县 · '+counties.size+' 区县',fmt(offices.size)+' 个不同网点 · '+fmt(coords.length)+' 个已定位'],
       ['天地四极',coords.length>1?'约 '+fmt(distance)+' 公里':'远方的坐标',coords.length>1?'已定位网点间的最远直线距离':'至少需要两个已定位网点',coords.length+' 个网点参与测算',''],
       ['念念不忘',city || '等待下一站',city?'这里留下了 '+fmt(hits)+' 把日戳。':'暂无可按地区统计的日戳。',material?'最常见的材质 · '+material:'',officeLine],
-      ['时间的形状',dates.length+' 个盖销日',peak?'日戳记录最多的一天 · '+peak+'（'+n+' 条）':'尚无可绘制的日期',period?'日戳记录最多的'+(year?'月份':'年份')+' · '+period+'（'+periodCount+' 条）':'',streak?'最长连续 '+streak+' 天有盖销记录。':''],
+      ['时间的形状',dates.length+' 个盖销日',peak?'盖销最多的一天 · '+peak+'（'+n+' 次）':'尚无可绘制的日期',period?'盖销最多的'+(year?'月份':'年份')+' · '+period+'（'+periodCount+' 次）':'',streak?'最长连续 '+streak+' 天有盖销记录。':''],
       ['岁月留痕',first || '待落印',first?(year?'这一年，最早的一枚日戳。':'收藏中最早的日戳。'):'还没有标明盖销日期的日戳。',hasRange?'最后一枚 · '+last:'',hasRange?'两端相隔 '+fmt(span(first,last))+' 天。':''],
-      ['初次相遇',year?fresh[3]+' 个新网点':'邮路里程碑',year?'按最早可查的盖销日期计算。':'按首次盖销日期排列的网点。',year?'新增 '+fresh[0]+' 省级地区 · '+fresh[1]+' 地市 / 直辖市区县':'有日期的网点共 '+trail.size+' 个',year?'新增 '+fresh[2]+' 区县':''],
+      ['初次相遇',year?fresh[3]+' 个新网点':'邮路里程碑',year?'按最早可查的盖销日期计算。':'按首次盖销日期排列的网点。',year?'新增 '+fresh[0]+' 省级地区 · '+fresh[1]+' 地市 / 直辖市区县':'有日期的网点共 '+trail.size+' 个',year?'新增 '+fresh[2]+' 区县 · 重访 '+(offices.size-fresh[3])+' 个网点':''],
       ['机器的印记',fmt(meters.length)+' 条机戳记录',
         meters.length?models.size+' 种已知型号 · '+printers.size+' 个打印网点':'这一页，留给第一枚邮资机戳。',
         leadingModels.length?'最常见型号 · '+leadingModels[0][0]+'（'+leadingModels[0][1]+' 条）':'',
@@ -347,7 +364,7 @@ const CollectionStory = (() => {
         if (k%skip===0) label(c,key,x,425,16,ink);
         if (bars.length<=10) label(c,fmt(n),x,380-h,17,ink,step*.9);
       });
-      label(c,'历年日戳记录  /  条',300,50,18,ink);
+      label(c,'历年盖销  /  次',300,50,18,ink);
       return;
     }
     const colors=['#e7dcca','#d99874','#c56548',ink];
@@ -366,7 +383,7 @@ const CollectionStory = (() => {
     });
     if (selected) {
       c.strokeStyle=ink; c.lineWidth=2; c.strokeRect(selected.x-2,selected.y-2,17,17);
-      label(c,selected.date+'　·　'+selected.count+' 条日戳记录',300,464,21,ink);
+      label(c,selected.date+'　·　'+selected.count+' 次盖销',300,464,21,ink);
       return;
     }
     label(c,'周一至周日',92,465,15,ink);
@@ -1210,7 +1227,7 @@ const CollectionStory = (() => {
     [...data.years].sort().reverse().forEach(y=>select.add(new Option(y+' 年度回顾',y)));
     select.value=year;
     const missing=data.records.filter(o=>!o.date).length;
-    $('ach-year-note').textContent='按盖销日期分年，机戳按打印日期。'+(missing?missing+' 条日戳缺有效日期，仅计入生涯。':'');
+    $('ach-year-note').textContent='新增按最早盖销日期，足迹按全部盖销日期，机戳按打印日期。'+(missing?missing+' 把日戳缺有效日期，仅计入生涯。':'');
     const s=summarize(data,year);
     const resume=playing && current?.year===year && !s.empty;
     const previous=resume?current.picks:null;
